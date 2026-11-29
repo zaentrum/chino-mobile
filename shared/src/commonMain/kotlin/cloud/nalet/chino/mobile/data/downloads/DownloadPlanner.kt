@@ -5,6 +5,8 @@ import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.api.ChinoApi
 import cloud.nalet.chino.mobile.data.api.PlayInfo
 import cloud.nalet.chino.mobile.data.auth.withoutStreamToken
+import cloud.nalet.chino.mobile.feedback.BugReporter
+import cloud.nalet.chino.mobile.feedback.backgroundFailures
 import cloud.nalet.chino.mobile.ui.player.AUTO_QUALITY
 import cloud.nalet.chino.mobile.ui.player.buildMasterUrl
 import kotlinx.coroutines.CancellationException
@@ -57,6 +59,9 @@ class DownloadPlanner(
     private val apiBase: () -> String,
     private val caps: () -> String,
     private val now: () -> Long = { currentTimeMillis() },
+    /** Where a failure of its scope's that no job caught is reported
+     *  ([backgroundFailures]); null: nowhere. */
+    reporter: () -> BugReporter? = { null },
 ) {
     private class Probe(val info: PlayInfo, val masterText: String?, val masterUrl: String?, val at: Long)
 
@@ -66,7 +71,7 @@ class DownloadPlanner(
     /** The reads under way, one per title: a season's control and its rows
      *  ask for the same episodes at once, and share each answer. */
     private val inFlight = HashMap<String, Deferred<Probe>>()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + backgroundFailures("DownloadPlanner", reporter))
 
     /** Three titles' requests at a time: a season's controls ask for all of
      *  theirs at once. */

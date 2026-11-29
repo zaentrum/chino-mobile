@@ -10,6 +10,7 @@ import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser
+import cloud.nalet.chino.mobile.feedback.backgroundFailures
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -50,7 +51,7 @@ class ZapPrefetcher(context: Context) {
     private val appContext = context.applicationContext
 
     private val sessionJob = SupervisorJob()
-    private val scope = CoroutineScope(Dispatchers.IO + sessionJob)
+    private val scope = CoroutineScope(Dispatchers.IO + sessionJob + appContext.backgroundFailures("ZapPrefetcher"))
     private val gate = Semaphore(MAX_CONCURRENT)
 
     /** ids already scheduled this session — dedup so a re-settle / refill that

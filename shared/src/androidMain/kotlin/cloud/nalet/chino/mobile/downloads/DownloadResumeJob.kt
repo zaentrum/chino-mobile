@@ -10,6 +10,7 @@ import android.content.Context
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.media3.exoplayer.offline.Download
+import cloud.nalet.chino.mobile.feedback.backgroundFailures
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,7 +30,7 @@ import kotlinx.coroutines.launch
  */
 @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 class DownloadResumeJob : JobService() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + backgroundFailures("DownloadResumeJob"))
     private var watching: Job? = null
 
     override fun onStartJob(params: JobParameters): Boolean {

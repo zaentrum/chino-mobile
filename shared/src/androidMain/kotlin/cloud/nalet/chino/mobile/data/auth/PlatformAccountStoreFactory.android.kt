@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import cloud.nalet.chino.mobile.feedback.backgroundFailures
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,7 +41,7 @@ actual class PlatformAccountStoreFactory(private val context: Context) {
  */
 private class AndroidAccountStore(private val context: Context) : BaseAccountStore() {
     private val key: Preferences.Key<String> = stringPreferencesKey(KEY_BLOB)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + context.backgroundFailures("AccountStore"))
 
     // Seed synchronously — runs once at factory.create() and the cost is the
     // first DataStore file read. Subsequent reads come from the cache.

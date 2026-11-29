@@ -13,12 +13,14 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.app.TaskStackBuilder
 import cloud.nalet.chino.mobile.shared.R
+import cloud.nalet.chino.mobile.feedback.backgroundFailures
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import com.google.android.gms.cast.framework.R as CastR
 
 /**
@@ -38,7 +40,7 @@ import com.google.android.gms.cast.framework.R as CastR
  * the system lists the app as active instead.
  */
 class CastPlaybackService : Service() {
-    private val scope = MainScope()
+    private val scope = MainScope() + backgroundFailures("CastPlaybackService")
     private var watching = false
 
     override fun onBind(intent: Intent?): IBinder? = null

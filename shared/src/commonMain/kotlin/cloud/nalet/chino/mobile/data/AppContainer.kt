@@ -32,6 +32,7 @@ import cloud.nalet.chino.mobile.data.downloads.ServerReach
 import cloud.nalet.chino.mobile.data.notices.NoticesRepository
 import cloud.nalet.chino.mobile.data.telemetry.Telemetry
 import cloud.nalet.chino.mobile.feedback.BugReporter
+import cloud.nalet.chino.mobile.feedback.backgroundFailures
 import cloud.nalet.chino.mobile.feedback.PendingReportStore
 import cloud.nalet.chino.mobile.ui.components.Toast
 import io.ktor.client.HttpClient
@@ -91,8 +92,12 @@ class AppContainer(
 ) {
     /** Application-lifetime scope for fire-and-forget POSTs (progress,
      *  watched, telemetry) that must outlive a screen-model's onCleared —
-     *  terminal saves race against view-model cancellation otherwise. */
-    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+     *  terminal saves race against view-model cancellation otherwise. A job
+     *  of it that got no answer and did not catch that - a sign-in renewal
+     *  the sign-in service did not answer - is reported, and closes nothing
+     *  ([backgroundFailures]). */
+    val appScope: CoroutineScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.Default + backgroundFailures("AppContainer") { bugReporter })
 
     /**
      * The graph's end: the app built another one for another server (Change
@@ -541,6 +546,7 @@ class AppContainer(
             streamToken = { streamTokenManager.valid() },
             apiBase = { serverBase },
             caps = { downloadsPlatform?.downloadCaps().orEmpty() },
+            reporter = { bugReporter },
         )
     }
 

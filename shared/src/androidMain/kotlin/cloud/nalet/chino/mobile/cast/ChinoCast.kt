@@ -13,6 +13,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.auth.StreamTokenManager
+import cloud.nalet.chino.mobile.feedback.backgroundFailures
 import com.google.android.gms.cast.CastStatusCodes
 import com.google.android.gms.cast.MediaError
 import com.google.android.gms.cast.MediaInfo
@@ -46,6 +47,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -76,7 +78,7 @@ internal data class CastSessionState(
  */
 internal object ChinoCast {
     private val main = Handler(Looper.getMainLooper())
-    private val scope = MainScope()
+    private val scope = MainScope() + backgroundFailures("ChinoCast") { container?.bugReporter }
 
     private val _state = MutableStateFlow(CastSessionState())
     val state: StateFlow<CastSessionState> = _state.asStateFlow()

@@ -21,6 +21,7 @@ import cloud.nalet.chino.mobile.data.downloads.DownloadsPlatform
 import cloud.nalet.chino.mobile.data.downloads.ProgressBook
 import cloud.nalet.chino.mobile.data.downloads.ProgressBookStore
 import cloud.nalet.chino.mobile.data.downloads.Reach
+import cloud.nalet.chino.mobile.feedback.backgroundFailures
 import cloud.nalet.chino.mobile.ui.player.CodecCaps
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -53,7 +54,7 @@ interface AppContainerHost {
 class AndroidDownloadsPlatform(context: Context) : DownloadsPlatform {
     private val context = context.applicationContext
     private val connectivity = this.context.getSystemService(ConnectivityManager::class.java)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + this.context.backgroundFailures("AndroidDownloadsPlatform"))
 
     override fun downloadCaps(): String = CodecCaps.stereoQueryParam
 

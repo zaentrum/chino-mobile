@@ -35,6 +35,7 @@ import cloud.nalet.chino.mobile.data.downloads.DownloadPreferences
 import cloud.nalet.chino.mobile.data.downloads.downloadKey
 import cloud.nalet.chino.mobile.data.downloads.pieceKey
 import cloud.nalet.chino.mobile.data.downloads.withoutStreamTokens
+import cloud.nalet.chino.mobile.feedback.backgroundFailures
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -97,7 +98,7 @@ internal class DownloadEngine private constructor(context: Context) {
     val titles = TitleFiles(File(root, "titles"))
     private val database = DownloadsDatabase(this.context)
     val cache = SimpleCache(File(root, "media"), NoOpCacheEvictor(), database)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + this.context.backgroundFailures("DownloadEngine"))
 
     /** The app's graph as it is now - the Application's, rebuilt when the
      *  server changes - or null before the Application has built it. Read

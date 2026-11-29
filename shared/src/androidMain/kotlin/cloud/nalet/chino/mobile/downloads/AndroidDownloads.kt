@@ -524,8 +524,15 @@ internal class AndroidDownloads(
         engine.titles.awaitReady()
         val ids = availabilityAsked(visibleTo(engine.titles.titles.value, owner), itemIds)
         if (ids.isEmpty()) return AvailabilityCheck.Done(emptyList())
-        // With the owner's own bearer, and only while it is signed in.
-        val bearer = container.tokenManager.validAccessToken()
+        // With the owner's own bearer, and only while it is signed in. A
+        // renewal of it that got no answer is no answer either, and no
+        // lapsed sign-in: the check asks again at its next turn.
+        val token = try {
+            container.tokenManager.validAccessToken()
+        } catch (e: IOException) {
+            null
+        }
+        val bearer = token
             ?.takeIf { container.accountStore.snapshotBlocking().activeAccount?.id == owner.subject }
             ?: return AvailabilityCheck.NotAnswered
         // No answer, a refusal of the request, a server without the route:

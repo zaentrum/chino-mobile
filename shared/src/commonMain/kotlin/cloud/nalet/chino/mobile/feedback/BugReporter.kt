@@ -40,7 +40,7 @@ class BugReporter(
 ) {
     /** Own supervisor scope (not appScope) so a failed auto report can never
      *  cancel siblings and reports outlive any screen-model's onCleared. */
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + backgroundFailures("BugReporter") { this })
 
     private val throttle = Mutex()
     private val sentFingerprints = mutableSetOf<String>()
@@ -89,6 +89,24 @@ class BugReporter(
                 )
             }
         }
+    }
+
+    /**
+     * A call that got no answer, which no job of [scope] caught - a scope
+     * that lives as long as the app ([backgroundFailures]): an auto report,
+     * throttled as every one is - once per process for the same failure in
+     * the same scope, and within the session's cap. The query of a URL in it
+     * is left out: a stream token rides there.
+     */
+    internal fun reportBackgroundFailure(scope: String, e: Throwable) {
+        val stack = e.stackTraceToString()
+        report(
+            kind = "error",
+            title = "A background job got no answer ($scope)",
+            description = stack.replace(QUERY_REGEX, "").take(MAX_STACK_CHARS),
+            fingerprint = bugFingerprint(name = "$scope ${e::class.simpleName}", message = e.message, stack = stack),
+            context = mapOf("scope" to scope),
+        )
     }
 
     /**
@@ -163,6 +181,8 @@ class BugReporter(
         private const val MAX_AUTO_PER_SESSION = 3
         /** Server-side multipart cap for the screenshot part. */
         private const val MAX_SCREENSHOT_BYTES = 3 * 1024 * 1024
+        /** As much of a stack as a report carries. */
+        private const val MAX_STACK_CHARS = 8 * 1024
     }
 }
 

@@ -1,6 +1,7 @@
 package cloud.nalet.chino.mobile.ui.zap
 
 import cloud.nalet.chino.mobile.data.AppContainer
+import cloud.nalet.chino.mobile.feedback.backgroundFailures
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,7 +40,10 @@ object ZapAppStartWarm {
     // [warmOnce] are effectively serialized; a benign double-fire is harmless
     // anyway (the prefetcher dedups by item id), so a plain flag is enough.
     private var warmed = false
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    // The scope is the process's, not a graph's: it has no reporter of its
+    // own, and its one job catches what it does itself.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + backgroundFailures("ZapAppStartWarm") { null })
 
     /** Fire once per process. Safe to call on every home composition. */
     fun warmOnce(container: AppContainer) {
