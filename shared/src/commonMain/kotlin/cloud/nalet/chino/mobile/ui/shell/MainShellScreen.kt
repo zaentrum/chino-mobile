@@ -76,9 +76,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -165,6 +169,29 @@ class MainShellScreen(
         // Saveable, as the tab is: back from a title opened from the
         // results, the search is as it was.
         var searchQuery by rememberSaveable { mutableStateOf("") }
+        // A tap on a tab, a tap on × and typing, by the one rule (shellStep,
+        // change 9.C11): a tab closes the search and the keyboard, × empties
+        // the field and gives it the focus and the keyboard.
+        val view = ShellView(section, searchQuery)
+        val focus = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        val searchFocus = remember { FocusRequester() }
+        val onInput: (ShellInput) -> Unit = { input ->
+            val step = shellStep(ShellView(section, searchQuery), input)
+            section = step.view.section
+            searchQuery = step.view.query
+            when (step.keyboard) {
+                Keyboard.Closes -> {
+                    focus.clearFocus()
+                    keyboard?.hide()
+                }
+                Keyboard.Opens -> {
+                    searchFocus.requestFocus()
+                    keyboard?.show()
+                }
+                Keyboard.AsItIs -> Unit
+            }
+        }
         // Each tab's own saveable state - its scroll, a grid's filters - kept
         // while another tab or the search results show: back on a tab, it is
         // where it was left. The grids' models are the shell's
@@ -185,12 +212,14 @@ class MainShellScreen(
             }
             ShellLayout(
                 isWide = isWide,
-                section = section,
-                onChange = { section = it },
+                currentTab = view.currentTab,
+                onChange = { onInput(ShellInput.Tab(it)) },
                 searchQuery = searchQuery,
-                onSearchChange = { searchQuery = it },
+                onSearchChange = { onInput(ShellInput.Typed(it)) },
+                onSearchClear = { onInput(ShellInput.Clear) },
+                searchFocus = searchFocus,
             ) {
-                SectionContent(this@MainShellScreen, section, tabStates, container, searchQuery, onNavigateToSection)
+                SectionContent(this@MainShellScreen, view, tabStates, container, onNavigateToSection)
             }
         }
     }
@@ -200,23 +229,22 @@ class MainShellScreen(
 private fun SectionContent(
     /** The shell itself: the screen its sections' models belong to. */
     screen: Screen,
-    section: Section,
+    /** The tab that is open and the search's words. */
+    view: ShellView,
     /** Keeps each tab's saveable state while it is not showing (not Zap's). */
     tabStates: SaveableStateHolder,
     container: cloud.nalet.chino.mobile.data.AppContainer,
-    searchQuery: String,
     onNavigateToSection: (String) -> Unit,
 ) {
     val nav = LocalNavigator.currentOrThrow
     val onItemSelected: (String) -> Unit = { id -> nav.push(DetailScreen(id)) }
     val onPlay: (String) -> Unit = { id -> nav.push(PlayerScreen(itemId = id, fromStart = false)) }
     // When the search field has text, results take over the content
-    // area. Switching tabs while searching keeps the search visible —
-    // user clears the query to return to the active section.
-    if (searchQuery.isNotBlank()) {
+    // area, until a tab closes the search or the field is emptied.
+    if (view.showsResults) {
         cloud.nalet.chino.mobile.ui.search.SearchResultsSection(
             container = container,
-            query = searchQuery,
+            query = view.query,
             onItemSelected = onItemSelected,
             onPersonSelected = { person ->
                 nav.push(cloud.nalet.chino.mobile.ui.person.PersonScreen(person.id, person.name))
@@ -224,7 +252,7 @@ private fun SectionContent(
         )
         return
     }
-    when (section) {
+    when (view.section) {
         Section.Home -> tabStates.SaveableStateProvider(Section.Home.name) {
             HomeSection(
                 container,
@@ -321,21 +349,24 @@ private fun shellTabs(): List<Section> {
 @Composable
 private fun ShellLayout(
     isWide: Boolean,
-    section: Section,
+    /** The tab marked as the current one: none while the results show. */
+    currentTab: Section?,
     onChange: (Section) -> Unit,
     searchQuery: String,
     onSearchChange: (String) -> Unit,
+    onSearchClear: () -> Unit,
+    searchFocus: FocusRequester,
     content: @Composable () -> Unit,
 ) {
     Row(modifier = Modifier.fillMaxSize()) {
-        if (isWide) SideRail(active = section, onChange = onChange)
+        if (isWide) SideRail(active = currentTab, onChange = onChange)
         Column(modifier = Modifier.fillMaxHeight().weight(1f)) {
-            TopBar(searchQuery = searchQuery, onSearchChange = onSearchChange)
+            TopBar(searchQuery = searchQuery, onSearchChange = onSearchChange, onSearchClear = onSearchClear, searchFocus = searchFocus)
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) { content() }
             // The bar while casting: above the bottom navigation, never over
             // it; wide, at the foot of the content.
             CastBar(padNavigationBar = isWide)
-            if (!isWide) BottomNav(active = section, onChange = onChange)
+            if (!isWide) BottomNav(active = currentTab, onChange = onChange)
         }
     }
 }
@@ -345,7 +376,7 @@ private fun ShellLayout(
 // BringIntoViewRequester is experimental in Compose Foundation 1.7.
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SideRail(active: Section, onChange: (Section) -> Unit) {
+private fun SideRail(active: Section?, onChange: (Section) -> Unit) {
     // Flat canvas chrome with a 1dp #30363D *right-edge-only* divider —
     // matches chino-web exactly (`aside.border-r border-[#30363d]`).
     // The divider is a structural 1dp Box pinned to the right edge of an
@@ -502,7 +533,7 @@ private fun RailButton(section: Section, isActive: Boolean, onClick: () -> Unit,
 /* ────────────────────────────  Narrow: bottom bar  ──────────────────────────── */
 
 @Composable
-private fun BottomNav(active: Section, onChange: (Section) -> Unit) {
+private fun BottomNav(active: Section?, onChange: (Section) -> Unit) {
     // Top-edge-only divider — structural 1dp Box (same pattern as the
     // TopBar bottom divider) so layout pins it pixel-perfectly. The
     // outer Column carries the canvas bg + edge-to-edge background; the
@@ -563,7 +594,7 @@ private fun BottomNavItem(section: Section, isActive: Boolean, onClick: () -> Un
 /* ───────────────────────────────  Top bar  ─────────────────────────────── */
 
 @Composable
-private fun TopBar(searchQuery: String, onSearchChange: (String) -> Unit) {
+private fun TopBar(searchQuery: String, onSearchChange: (String) -> Unit, onSearchClear: () -> Unit, searchFocus: FocusRequester) {
     val nav = LocalNavigator.currentOrThrow
     // Read the active account hot-flow so the top-right avatar reflects the
     // current user (initial set by an off-main snapshot read at App-root
@@ -609,6 +640,8 @@ private fun TopBar(searchQuery: String, onSearchChange: (String) -> Unit) {
                     modifier = Modifier.widthIn(max = 576.dp).fillMaxWidth(),
                     query = searchQuery,
                     onChange = onSearchChange,
+                    onClear = onSearchClear,
+                    focus = searchFocus,
                 )
             }
             Row(
@@ -646,7 +679,14 @@ private fun TopBar(searchQuery: String, onSearchChange: (String) -> Unit) {
 }
 
 @Composable
-private fun SearchField(modifier: Modifier = Modifier, query: String, onChange: (String) -> Unit) {
+private fun SearchField(
+    modifier: Modifier = Modifier,
+    query: String,
+    onChange: (String) -> Unit,
+    onClear: () -> Unit,
+    /** Gives the field the focus, and the keyboard with it. */
+    focus: FocusRequester,
+) {
     // Real text input — drives SearchResultsSection inline (chino-web's
     // inline-search behaviour). Clearing the query reverts the main
     // content area to the active section (Home/Movies/etc).
@@ -689,16 +729,17 @@ private fun SearchField(modifier: Modifier = Modifier, query: String, onChange: 
                 }
                 inner()
             },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).focusRequester(focus),
         )
         // Clear-X — only when the field has text. Tap clears the query
-        // and reverts the content area to the active section.
+        // and reverts the content area to the active section; the field
+        // stays open, with the keyboard, for other words.
         if (query.isNotEmpty()) {
             Box(
                 modifier = Modifier
                     .size(24.dp)
                     .clip(RectangleShape)
-                    .clickable { onChange("") },
+                    .clickable(onClick = onClear),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
