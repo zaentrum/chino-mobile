@@ -14,6 +14,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -240,6 +241,12 @@ class RenewalWithoutAnAnswerTest {
         assertEquals(listOf("an error in the app"), uncaught.filterIsInstance<IllegalStateException>().map { it.message })
         Thread.sleep(500)
         assertEquals(0, reports(), "no automatic report in its place")
+
+        // kotlinx-coroutines-test keeps the error as well, once a runTest has
+        // run in this sandbox before, and hands it to the next runTest, which
+        // fails on it as uncaught before it started - another class's test.
+        // An empty one here takes it.
+        runCatching { runTest { } }
     }
 
     @Test
