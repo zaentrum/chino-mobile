@@ -86,8 +86,9 @@ class TokenManager(
     /** Called by the Ktor Auth plugin on a 401. Always attempts a refresh
      *  even if the cached token looks fresh — server-side revocation can
      *  invalidate a not-yet-expired token. Returns null when there's
-     *  nothing to do (no refresh token, refresh failed, or the account may
-     *  not be renewed). */
+     *  nothing to do (no refresh token, the renewal was refused, or the
+     *  account may not be renewed); a renewal that got no answer - a server
+     *  error of the sign-in service among them - throws. */
     suspend fun forceRefresh(): String? = mutex.withLock {
         val latest = accounts.activeAccount.first() ?: return@withLock null
         renew(latest)

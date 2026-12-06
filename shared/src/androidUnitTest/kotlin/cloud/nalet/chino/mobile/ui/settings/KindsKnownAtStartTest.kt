@@ -103,6 +103,9 @@ class KindsKnownAtStartTest {
                         "/api/v1/me/watchlists/w?kind=movie" -> """{"id":"w","name":"Watchlist","items":["m1"]}"""
                         "/api/v1/me/watchlists/w?kind=series" -> """{"id":"w","name":"Watchlist","items":[]}"""
                         "/api/v1/items/m1" -> """{"id":"m1","title":"Lantern Field","type":"movie"}"""
+                        // The sign-in service refuses the refresh token.
+                        "/token" -> return MockResponse().setResponseCode(400).setHeader("Content-Type", "application/json")
+                            .setBody("""{"error":"invalid_grant"}""")
                         else -> return MockResponse().setResponseCode(404)
                     }
                     return MockResponse().setHeader("Content-Type", "application/json").setBody(body)
