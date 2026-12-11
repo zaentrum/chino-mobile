@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -42,6 +43,7 @@ import cloud.nalet.chino.mobile.ui.player.AutoCloseGuard
 import cloud.nalet.chino.mobile.ui.player.LocalAutoCloseGuard
 import cloud.nalet.chino.mobile.ui.settings.SettingsSection
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -71,8 +73,15 @@ import kotlin.test.assertTrue
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h2400dp")
 class NoticesAndSettingsDrawnTest {
+    /**
+     * The composition's coroutines on a dispatcher that runs them on the
+     * test's thread. With the rule's own, one resumed by another thread runs
+     * on that thread, as no phone runs it: then, about once in seven, the
+     * notices and the list never saw that another account was signed in.
+     */
     @get:Rule
-    val compose = createComposeRule()
+    @OptIn(ExperimentalTestApi::class)
+    val compose = createComposeRule(StandardTestDispatcher())
 
     private val app = RuntimeEnvironment.getApplication() as Application
 
@@ -204,8 +213,10 @@ class NoticesAndSettingsDrawnTest {
         useUnmergedTree = true,
     ).fetchSemanticsNodes().isNotEmpty()
 
-    private fun asked(method: String, prefix: String, bearer: String? = null) =
+    /** Read under the list's lock: the server's thread adds to it meanwhile. */
+    private fun asked(method: String, prefix: String, bearer: String? = null) = synchronized(seen) {
         seen.count { it.first == method && it.second.startsWith(prefix) && (bearer == null || it.third == bearer) }
+    }
 
     /** The list's answer for Anna came, and what shows of it drawn. */
     private fun listAnswered() {
