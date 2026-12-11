@@ -14,6 +14,7 @@ import cloud.nalet.chino.mobile.data.addons.KeptList
 import cloud.nalet.chino.mobile.data.addons.KeptLists
 import cloud.nalet.chino.mobile.data.addons.ListAnswer
 import cloud.nalet.chino.mobile.data.addons.ListSubject
+import cloud.nalet.chino.mobile.data.addons.Renewal
 import cloud.nalet.chino.mobile.data.downloads.Reach
 import cloud.nalet.chino.mobile.data.model.acceptLanguage
 import cloud.nalet.chino.mobile.preferredLanguageTags
@@ -308,6 +309,25 @@ class AppContainer(
         if (accountStore.snapshotBlocking().activeAccount?.id != accountId) return null
         val token = tokenManager.validAccessTokenOf(accountId)
         return token.takeIf { accountStore.snapshotBlocking().activeAccount?.id == accountId }
+    }
+
+    /**
+     * The sign-in of [accountId] renewed after its token [refused] was
+     * refused (401), while it is the account signed in: its first token that
+     * isn't the refused one - renewed by another call meanwhile, or now -
+     * or why there is none.
+     */
+    internal suspend fun renewalAfter(accountId: String, refused: String): Renewal {
+        if (accountNow() != accountId) return Renewal.OtherAccount
+        val token = try {
+            tokenManager.renewedAfter(accountId, refused)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return Renewal.NotAnswered
+        }
+        if (accountNow() != accountId) return Renewal.OtherAccount
+        return if (token == null) Renewal.Refused else Renewal.Token(token)
     }
 
     /** The settings the active account keeps on the server - Separate movies

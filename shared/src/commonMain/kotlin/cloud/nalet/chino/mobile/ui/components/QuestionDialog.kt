@@ -42,6 +42,7 @@ import androidx.compose.ui.window.DialogProperties
 import cloud.nalet.chino.mobile.ui.theme.ChinoBg2
 import cloud.nalet.chino.mobile.ui.theme.ChinoBorder
 import cloud.nalet.chino.mobile.ui.theme.ChinoBorder2
+import cloud.nalet.chino.mobile.ui.theme.ChinoCloudBlue
 import cloud.nalet.chino.mobile.ui.theme.ChinoFg
 import cloud.nalet.chino.mobile.ui.theme.ChinoFg2
 import cloud.nalet.chino.mobile.ui.theme.ChinoMono
@@ -78,8 +79,9 @@ fun QuestionDialog(
     onDismiss: () -> Unit,
     busy: Boolean = false,
     dismissLabel: String = "cancel",
+    danger: Boolean = true,
 ) {
-    QuestionDialog(title = title, action = action, onAction = onAction, onDismiss = onDismiss, busy = busy, dismissLabel = dismissLabel) {
+    QuestionDialog(title = title, action = action, onAction = onAction, onDismiss = onDismiss, busy = busy, dismissLabel = dismissLabel, danger = danger) {
         QuestionText(body)
     }
 }
@@ -87,8 +89,9 @@ fun QuestionDialog(
 /**
  * A question before an action: [title] (lowercase, the action's words),
  * what [body] says goes, [dismissLabel] ("cancel"; "close" once nothing is
- * left to do) and [action], the danger button - none where [action] is
- * null. [busy]: the action runs, and the question waits for it.
+ * left to do) and [action], the danger button - the emphasized one where it
+ * is no [danger] - none where [action] is null. [busy]: the action runs, and
+ * the question waits for it.
  */
 @Composable
 fun QuestionDialog(
@@ -98,6 +101,7 @@ fun QuestionDialog(
     onDismiss: () -> Unit,
     busy: Boolean = false,
     dismissLabel: String = "cancel",
+    danger: Boolean = true,
     body: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(
@@ -137,7 +141,9 @@ fun QuestionDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 QuietButton(label = dismissLabel, onClick = onDismiss, enabled = !busy)
-                if (action != null) DangerButton(label = action, onClick = onAction, busy = busy)
+                if (action != null) {
+                    if (danger) DangerButton(label = action, onClick = onAction, busy = busy) else PrimaryButton(label = action, onClick = onAction, busy = busy)
+                }
             }
         }
     }
@@ -195,6 +201,39 @@ fun DangerButton(
                 fontWeight = FontWeight.SemiBold,
                 style = ChinoMono,
             )
+        }
+    }
+}
+
+/**
+ * The design system's emphasized button, for the action a question asks
+ * about where it takes nothing away: filled in the accent, a dark label in
+ * monospace, lowercase. [busy]: a spinner before the label, further presses
+ * ignored.
+ */
+@Composable
+fun PrimaryButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    busy: Boolean = false,
+    enabled: Boolean = true,
+    height: Dp = BUTTON_HEIGHT,
+) {
+    val active = enabled && !busy
+    Box(
+        modifier = modifier
+            .heightIn(min = height)
+            .alpha(if (enabled) 1f else DISABLED_ALPHA)
+            .background(ChinoCloudBlue)
+            .clickable(enabled = active, role = Role.Button, onClick = onClick)
+            .semantics { if (busy) stateDescription = "busy" }
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (busy) CircularProgressIndicator(modifier = Modifier.size(14.dp), color = ChinoOnFill, strokeWidth = 2.dp)
+            Text(text = label, color = ChinoOnFill, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, style = ChinoMono)
         }
     }
 }

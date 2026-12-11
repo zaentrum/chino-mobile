@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -54,10 +55,13 @@ import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.data.addons.AddonRoute
 import cloud.nalet.chino.mobile.data.addons.BLOCKS_AFTER_MS
 import cloud.nalet.chino.mobile.data.addons.BarName
+import cloud.nalet.chino.mobile.data.addons.Contribution
+import cloud.nalet.chino.mobile.data.addons.ContributionContent
 import cloud.nalet.chino.mobile.data.addons.HEADING_DOT
 import cloud.nalet.chino.mobile.data.addons.PageLookup
 import cloud.nalet.chino.mobile.data.addons.Place
 import cloud.nalet.chino.mobile.data.addons.ScopeTimers
+import cloud.nalet.chino.mobile.data.addons.Shown
 import cloud.nalet.chino.mobile.data.addons.Slot
 import cloud.nalet.chino.mobile.data.addons.Timers
 import cloud.nalet.chino.mobile.data.addons.barName
@@ -82,7 +86,8 @@ import kotlinx.coroutines.launch
  * current; the back arrow and the page's name take the bar's place - the
  * addon's name and the page's title, or the addon's name over a page for one
  * thing (figures 19.8, 19.9, 19.12 and 19.15). A tab goes back to the shell
- * and opens there.
+ * and opens there. A list's rows and a page for one thing offer the addon's
+ * actions (19.7, figures 19.19 and 19.20; AddonActions.kt).
  *
  * The page is looked up in the person's list of the connected server. While
  * the list is still asked for, it waits as a page loads; where the list
@@ -159,20 +164,7 @@ fun AddonPage(route: AddonRoute, onBack: () -> Unit, onTab: (Section) -> Unit) {
             when (lookup) {
                 is PageLookup.Page -> {
                     val c = lookup.contribution
-                    key("${c.addon}/${c.key}") {
-                        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(PAGE_PADDING)) {
-                            AddonContent(
-                                contribution = c,
-                                place = Place.Page,
-                                values = lookup.values,
-                                cardWidth = PAGE_CARD_WIDTH,
-                                cardGap = 12.dp,
-                                headingSize = 24,
-                                opens = rememberAddonOpens(c.addon),
-                                onGone = gone,
-                            )
-                        }
-                    }
+                    key("${c.addon}/${c.key}") { PageShown(c, lookup.values, onGone = gone) }
                 }
                 PageLookup.Waiting -> Box(modifier = Modifier.padding(PAGE_PADDING)) { ListWaited(detail = route.values.isNotEmpty()) }
                 is PageLookup.Failed -> {
@@ -185,6 +177,44 @@ fun AddonPage(route: AddonRoute, onBack: () -> Unit, onTab: (Section) -> Unit) {
             }
         }
     }
+}
+
+/**
+ * The page of [c], opened with [values], once the list names it: its
+ * content, read for as long as the page shows, with its actions (19.7) -
+ * the warning banner at its head, or under a page for one thing's name; the
+ * toasts at its foot, in the middle, above the tabs; the question over it.
+ * [onGone] hears that the contribution is gone.
+ */
+@Composable
+private fun PageShown(c: Contribution, values: Map<String, String>, onGone: () -> Unit) {
+    val timers = LocalPageTimers.current
+    val reads = rememberContentPlace(c, Place.Page, values, timers)
+    val shown by reads.shown.collectAsState()
+    LaunchedEffect(shown is Shown.Gone) { if (shown is Shown.Gone) onGone() }
+    val actions = rememberPageActions(c, reads, timers)
+    // A page for one thing has the banner under its name, in the template;
+    // any other page, and one for one thing not drawn yet, at its head.
+    val within = (shown as? Shown.Drawn)?.content is ContributionContent.OneThing
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(PAGE_PADDING)) {
+            if (!within) AddonWarning(actions.failure)
+            AddonShown(
+                contribution = c,
+                shown = shown,
+                onRetry = reads::retry,
+                cardWidth = PAGE_CARD_WIDTH,
+                cardGap = 12.dp,
+                headingSize = 24,
+                opens = rememberAddonOpens(c.addon),
+                onAction = actions::onAction,
+                busy = actions::busy,
+                notice = { AddonWarning(actions.failure) },
+            )
+        }
+        AddonToaster(actions.shownToasts, modifier = Modifier.align(Alignment.BottomCenter))
+    }
+    actions.asking?.let { AddonQuestion(it, onCancel = actions::cancel, onConfirm = actions::confirm) }
 }
 
 /** A page whose list is still asked for: nothing for 0.4 seconds, then the

@@ -21,6 +21,7 @@ import cloud.nalet.chino.mobile.data.addons.Place
 import cloud.nalet.chino.mobile.data.addons.ScopeTimers
 import cloud.nalet.chino.mobile.data.addons.Shown
 import cloud.nalet.chino.mobile.data.addons.Template
+import cloud.nalet.chino.mobile.data.addons.Timers
 import cloud.nalet.chino.mobile.data.addons.contentPath
 import cloud.nalet.chino.mobile.data.addons.reachableOpens
 import cloud.nalet.chino.mobile.data.addons.readContent
@@ -45,10 +46,16 @@ internal fun AppContainer.picturesOrigin(): String? = serverOrigin(config.apiBas
  * the composition and stopped when it leaves: for as long as the place
  * shows, and again for other values or another account. Held where the
  * place is, so a group in search keeps its answer while the grid scrolls it
- * out of sight and back.
+ * out of sight and back. Its timers are [timers] where given - a test's
+ * clock - else the place's own.
  */
 @Composable
-fun rememberContentPlace(contribution: Contribution, place: Place, values: Map<String, String> = emptyMap()): ContentPlace {
+fun rememberContentPlace(
+    contribution: Contribution,
+    place: Place,
+    values: Map<String, String> = emptyMap(),
+    timers: Timers? = null,
+): ContentPlace {
     val container = LocalAppContainer.current
     val scope = rememberCoroutineScope()
     val accountId by container.accountStore.activeAccountId.collectAsState(initial = null)
@@ -59,7 +66,7 @@ fun rememberContentPlace(contribution: Contribution, place: Place, values: Map<S
     val reads = remember(container, address, accountId) {
         ContentPlace(
             scope = scope,
-            timers = ScopeTimers(scope),
+            timers = timers ?: ScopeTimers(scope),
             place = place,
             addonTitle = contribution.addonTitle,
             account = { accountNow },
@@ -102,7 +109,7 @@ fun AddonContent(
     val reads = rememberContentPlace(contribution, place, values)
     val shown by reads.shown.collectAsState()
     LaunchedEffect(shown is Shown.Gone) { if (shown is Shown.Gone) onGone?.invoke() }
-    AddonShown(contribution, shown, onRetry = reads::retry, cardWidth, cardGap, headingSize, opens, onAction, busy, modifier)
+    AddonShown(contribution, shown, onRetry = reads::retry, cardWidth, cardGap, headingSize, opens, onAction, busy, modifier = modifier)
 }
 
 /**
@@ -110,7 +117,8 @@ fun AddonContent(
  * its state. On a phone a page's own name is in the bar above it, so a page
  * for one thing has no byline of its own. With [opens], a card or a row
  * opens where its open leads, and one whose open leads nowhere is drawn as
- * one without an open; without, nothing opens.
+ * one without an open; without, nothing opens. [notice] stands under a
+ * page for one thing's name: the banner of an action that failed.
  */
 @Composable
 fun AddonShown(
@@ -123,6 +131,7 @@ fun AddonShown(
     opens: AddonOpens? = null,
     onAction: OnAction? = null,
     busy: Busy? = null,
+    notice: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val container = LocalAppContainer.current
@@ -165,6 +174,7 @@ fun AddonShown(
                     onAction = onAction,
                     busy = busy,
                     byline = false,
+                    notice = notice,
                 )
             }
         }

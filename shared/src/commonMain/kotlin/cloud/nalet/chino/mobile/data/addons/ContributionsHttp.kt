@@ -4,8 +4,12 @@ import cloud.nalet.chino.mobile.data.absoluteUrl
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.contentType
 import kotlinx.io.IOException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -96,6 +100,20 @@ class ContributionsHttp(
         // An answer that couldn't be read is a read that failed.
         val body = jsonOf(response.bodyAsText()) ?: return ListAnswer(0)
         return ListAnswer(200, response.headers[HttpHeaders.ETag].orEmpty(), body)
+    }
+
+    /** POST an action at [path] ([actionPath]) with its values as [body]:
+     *  the status, and for a 2xx its body - null where it couldn't be read.
+     *  Throws where nothing answered. */
+    suspend fun action(path: String, body: String, bearer: String): ContentAnswer {
+        val response = http.post(addressOf(path)) {
+            person(bearer)
+            contentType(ContentType.Application.Json)
+            setBody(body)
+        }
+        val status = response.status.value
+        if (status !in 200..299) return ContentAnswer(status, null)
+        return ContentAnswer(status, jsonOf(runCatching { response.bodyAsText() }.getOrDefault("")))
     }
 
     /** GET a contribution's content at [path] ([contentPath]). Throws where

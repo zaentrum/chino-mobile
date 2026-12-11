@@ -94,6 +94,17 @@ class TokenManager(
         renew(latest)
     }
 
+    /** [accountId]'s token after [refused] was refused (401): the one it holds
+     *  now where another call renewed it meanwhile, else renewed under the
+     *  mutex - whoever is active, never another account's. Null where the
+     *  account isn't on this device or the renewal was refused; a renewal
+     *  that got no answer throws. */
+    suspend fun renewedAfter(accountId: String, refused: String): String? = mutex.withLock {
+        val target = accounts.accounts.first().firstOrNull { it.id == accountId } ?: return@withLock null
+        if (target.accessToken != refused) return@withLock target.accessToken
+        renew(target)
+    }
+
     /** [target]'s token renewed and kept, under [mutex]; the one it replaces
      *  is remembered with its account ([accountOf]). Null where it may not be
      *  renewed ([mayRenew]), has no refresh token, or the renewal was

@@ -237,6 +237,43 @@ class ContentPlaceTest {
     }
 
     @Test
+    fun aReadAgainAnsweredForAnotherAccountChangesNothing() = runTest {
+        val clock = HandClock()
+        val reads = Reads()
+        val phone = Phone()
+        val page = place(Place.Page, phone, clock, reads)
+        page.open()
+        reads.answers[0].complete(answered)
+        // An action asked for the page to be read again; another account
+        // signs in before the answer, which says the page is gone.
+        page.readAgain()
+        assertEquals(listOf("a", "a"), reads.asked)
+        phone.account = "b"
+        reads.answers[1].complete(ContentRead.Failed(404))
+        assertEquals(Shown.Drawn(answered.content), page.shown.value)
+        assertEquals(0, clock.armed)
+    }
+
+    @Test
+    fun aReadAskedAgainTwiceSettlesOnlyTheLater() = runTest {
+        val clock = HandClock()
+        val reads = Reads()
+        val page = place(Place.Page, Phone(), clock, reads)
+        page.open()
+        reads.answers[0].complete(answered)
+        page.readAgain()
+        page.readAgain()
+        // The first read again was stopped when the second was asked:
+        // its answer, that the page is gone, settles nothing.
+        assertEquals(1, reads.stopped)
+        reads.answers[1].complete(ContentRead.Failed(404))
+        assertEquals(Shown.Drawn(answered.content), page.shown.value)
+        reads.answers[2].complete(ContentRead.Failed(404))
+        assertEquals(Shown.Gone, page.shown.value)
+        assertEquals(0, clock.armed)
+    }
+
+    @Test
     fun noOneSignedInAsksNothing() = runTest {
         val clock = HandClock()
         val reads = Reads()
