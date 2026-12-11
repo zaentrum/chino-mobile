@@ -120,9 +120,11 @@ fun AddonSearchGroup(group: SearchGroupNow, modifier: Modifier = Modifier) {
 }
 
 /** What a screen reader hears, politely, when [said] changes - the web's
- *  role="status": never drawn, as the headings say it. */
+ *  role="status": never drawn, as the headings say it. On iOS it is posted
+ *  to VoiceOver as well ([announcePolitely]). */
 @Composable
 fun SaidPolitely(said: String, modifier: Modifier = Modifier) {
+    LaunchedEffect(said) { announcePolitely(said) }
     Box(
         modifier = modifier.size(1.dp).semantics {
             liveRegion = LiveRegionMode.Polite

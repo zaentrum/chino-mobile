@@ -368,7 +368,7 @@ class DetailScreen(private val itemId: String) : Screen {
 }
 
 @Composable
-private fun ReadyContent(
+internal fun ReadyContent(
     ready: DetailUiState.Ready,
     /** The viewer's lists, for the title's and its episodes' add to list. */
     listState: TitleListState,
@@ -394,6 +394,8 @@ private fun ReadyContent(
     onEpisodeAddToList: ((String) -> Unit)? = null,
     /** A series' first button: the episode it names, from its start or not. */
     onSeriesPlay: (episodeId: String, fromStart: Boolean) -> Unit = { _, _ -> },
+    /** The Cast button in the page's top bar; a test draws the page without. */
+    cast: @Composable (Modifier) -> Unit = { PageCastButton(it) },
 ) {
     val item = ready.item
     val uriHandler = LocalUriHandler.current
@@ -429,6 +431,7 @@ private fun ReadyContent(
             },
             onBack = onBack,
             onHome = onHome,
+            cast = cast,
         ) {
             // Backdrop hero — web uses `aspect-[21/9] max-h-[60vh]`.
             Box(modifier = Modifier.fillMaxWidth().height(backdropH)) {
@@ -959,7 +962,7 @@ private fun ActionRow(
 
 /** The Watchlist as a page's add-to-list controls read it: whether a title
  *  is in it, and it toggled for one. */
-private class TitleListState(
+internal class TitleListState(
     val inWatchlistOf: (String) -> Boolean,
     val toggleWatchlist: (String) -> Unit,
 )

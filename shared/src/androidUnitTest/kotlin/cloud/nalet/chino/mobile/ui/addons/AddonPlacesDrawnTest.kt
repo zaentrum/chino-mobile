@@ -4,6 +4,9 @@ import android.app.Application
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -23,9 +26,15 @@ import cloud.nalet.chino.mobile.data.addons.ABOUT_SINTEL
 import cloud.nalet.chino.mobile.data.addons.FIND_EL
 import cloud.nalet.chino.mobile.data.addons.LIST
 import cloud.nalet.chino.mobile.data.addons.LIST_ETAG
+import cloud.nalet.chino.mobile.data.addons.Place
+import cloud.nalet.chino.mobile.data.model.Item
 import cloud.nalet.chino.mobile.data.auth.Account
 import cloud.nalet.chino.mobile.data.auth.PlatformAccountStoreFactory
 import cloud.nalet.chino.mobile.data.auth.PlatformTokenStoreFactory
+import cloud.nalet.chino.mobile.ui.detail.DetailUiState
+import cloud.nalet.chino.mobile.ui.detail.OfflineDetail
+import cloud.nalet.chino.mobile.ui.detail.ReadyContent
+import cloud.nalet.chino.mobile.ui.detail.TitleListState
 import cloud.nalet.chino.mobile.ui.search.SearchResultsSection
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
@@ -199,13 +208,25 @@ class AddonPlacesDrawnTest {
 
     @Test
     fun oneCharacterAsksNoGroup() {
-        searchFor("e")
+        val c = phone()
+        var query by mutableStateOf("e")
+        compose.setContent {
+            CompositionLocalProvider(LocalAppContainer provides c) {
+                SearchResultsSection(container = c, query = query, onItemSelected = {})
+            }
+        }
         compose.waitUntil(20_000) { shows("2 results for \"e\"") }
+        // Longer than the pause after a key, on the page's clock: no group.
+        compose.mainClock.advanceTimeBy(600)
         compose.waitForIdle()
-        Thread.sleep(600)
-        compose.waitForIdle()
-        assertTrue(seen.none { it.first.contains("/sample/find") }, seen.toString())
         assertTrue(!shows("Sample addon · open titles"))
+
+        // A second character asks: the group's one request is for both -
+        // none was asked for the first alone, before it.
+        query = "el"
+        compose.waitUntil(20_000) { shows("Sample addon · open titles") }
+        val asked = seen.map { it.first }.filter { it.contains("/sample/find") }
+        assertEquals(listOf("/api/portal/contributions/chino/sample/find?words=el"), asked.distinct(), seen.toString())
     }
 
     @Test
@@ -213,7 +234,7 @@ class AddonPlacesDrawnTest {
         extensions = false
         searchFor("el")
         compose.waitUntil(20_000) { shows("Cosmos Laundromat") }
-        Thread.sleep(600)
+        compose.mainClock.advanceTimeBy(600)
         compose.waitForIdle()
         assertTrue(seen.none { it.first.startsWith("/api/portal/") }, seen.toString())
         assertTrue(!shows("Sample addon · open titles"))
@@ -242,6 +263,56 @@ class AddonPlacesDrawnTest {
             ),
             asked,
         )
+    }
+
+    @Test
+    fun aTitlesPageFromThePhoneAsksForNoSectionAndTheServersPageDoes() {
+        val c = phone()
+        val discover = c.contributions.view.value.contributions.first { it.key == "discover" }
+        var offline by mutableStateOf<OfflineDetail?>(OfflineDetail(posterUrl = null, backdropUrl = null))
+        compose.setContent {
+            CompositionLocalProvider(LocalAppContainer provides c) {
+                Column(Modifier.fillMaxWidth()) {
+                    ReadyContent(
+                        ready = DetailUiState.Ready(
+                            item = Item(id = "demo-sintel", title = "Sintel", kind = "movie"),
+                            resumePositionSec = 0,
+                            baseUrl = web.url("/api").toString(),
+                            streamToken = "",
+                            offline = offline,
+                        ),
+                        listState = TitleListState(inWatchlistOf = { false }, toggleWatchlist = {}),
+                        liked = false,
+                        watched = false,
+                        episodeWatched = emptyMap(),
+                        episodeResume = emptyMap(),
+                        onBack = {},
+                        onHome = {},
+                        onPlay = {},
+                        onPlayTrailer = {},
+                        onToggleWatchlist = {},
+                        onOpenAddToList = {},
+                        onToggleLike = {},
+                        onToggleWatched = {},
+                        onToggleEpisodeWatched = { _, _ -> },
+                        cast = {},
+                    )
+                    // Composed after the page: its read is asked after any
+                    // the page would ask.
+                    AddonContent(discover, Place.Page)
+                }
+            }
+        }
+        // The page from the phone: the server can't be reached, and none of
+        // its sections is asked for.
+        compose.waitUntil(20_000) { seen.any { it.first.startsWith("/api/portal/contributions/chino/sample/discover") } }
+        compose.waitForIdle()
+        assertTrue(seen.none { it.first.contains("/sample/about") || it.first.contains("/sample/more") }, seen.toString())
+        assertTrue(!shows("Sample addon · about this open title"))
+
+        // The server's page: its sections are asked for and show.
+        compose.runOnIdle { offline = null }
+        compose.waitUntil(20_000) { shows("Sample addon · about this open title") }
     }
 
     @Test
