@@ -333,6 +333,9 @@ fun SettingsSection() {
                 choices = subtitleSettingChoices(serverSubtitleLanguages, s.preferredSubLang, cloud.nalet.chino.mobile.preferredLanguageTags().firstOrNull()),
                 onSelect = { code -> scope.launch { container.settings.setPreferredSubLang(code) } },
             )
+
+            // What the server's addons add (19.10): last, where about follows.
+            AddonsGroup()
         }
 
         bugReportDraft?.let { draft ->

@@ -45,12 +45,17 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.currentTimeMillis
+import cloud.nalet.chino.mobile.data.addons.AddonRoute
 import cloud.nalet.chino.mobile.data.notices.Notice
+import cloud.nalet.chino.mobile.data.notices.OPEN_PAGE
 import cloud.nalet.chino.mobile.data.notices.ageText
 import cloud.nalet.chino.mobile.data.notices.fromText
-import cloud.nalet.chino.mobile.data.notices.noticeHref
 import cloud.nalet.chino.mobile.data.notices.noticeItemId
+import cloud.nalet.chino.mobile.data.notices.noticeLink
+import cloud.nalet.chino.mobile.data.notices.noticePage
 import cloud.nalet.chino.mobile.data.notices.noticeText
+import cloud.nalet.chino.mobile.ui.addons.AddonPageScreen
+import cloud.nalet.chino.mobile.ui.addons.contributionsView
 import cloud.nalet.chino.mobile.ui.detail.DetailScreen
 import cloud.nalet.chino.mobile.ui.theme.ChinoBorder2
 import cloud.nalet.chino.mobile.ui.theme.ChinoCloudBlue
@@ -73,10 +78,14 @@ import kotlinx.coroutines.delay
  * addon's title and text, as plain text with the text's line breaks kept.
  *
  * Opening a notice reads it and takes the person where it leads: the title
- * it is about to its detail page, else its link — a page of this server,
- * nothing else — to the system browser. A notice with both offers the link
- * as well. Mark All Read reads every one; X deletes one. Each change shows at
- * once and is sent ([cloud.nalet.chino.mobile.data.notices.NoticesRepository]).
+ * it is about to its detail page; else the page of its addon's it names, in
+ * the app, while the person's list names it as a page for one thing (19.5.6,
+ * "open page"); else its link — a page of this server, nothing else — to the
+ * system browser. A notice with a title and a page or a link offers that as
+ * well. One that names a page the list doesn't name only reads it, and never
+ * falls back to its link. Mark All Read reads every one; X deletes one. Each
+ * change shows at once and is sent
+ * ([cloud.nalet.chino.mobile.data.notices.NoticesRepository]).
  *
  * Asked for again as it opens. While notices are not available it shows
  * nothing, not an error.
@@ -103,6 +112,9 @@ class NoticesScreen : Screen {
         // No browser to open it in is no reason to fail.
         val openLink: (String) -> Unit = { href -> runCatching { uriHandler.openUri(href) } }
         val list = state.list
+        // A notice's page is looked up in the person's list of the server
+        // connected, as the account signed in has it.
+        val pages = contributionsView().contributions
 
         BoxWithConstraints(
             modifier = Modifier
@@ -132,7 +144,9 @@ class NoticesScreen : Screen {
                     }
                     else -> itemsIndexed(list.notices, key = { _, it -> it.id }) { index, notice ->
                         val itemId = noticeItemId(notice)
-                        val href = noticeHref(notice.link, apiBaseUrl)
+                        val page = noticePage(notice, pages)
+                        val href = noticeLink(notice, apiBaseUrl)
+                        val openPage: (AddonRoute) -> Unit = { r -> nav.push(AddonPageScreen(r.addon, r.key, r.values)) }
                         Column(modifier = Modifier.fillMaxWidth().background(ChinoSurface)) {
                             if (index > 0) {
                                 Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(ChinoBorder2))
@@ -141,13 +155,19 @@ class NoticesScreen : Screen {
                                 notice = notice,
                                 now = now,
                                 opensTitle = itemId != null,
+                                opensPage = page != null,
                                 opensLink = href != null,
                                 onOpen = {
                                     notices.read(notice)
                                     when {
                                         itemId != null -> nav.push(DetailScreen(itemId))
+                                        page != null -> openPage(page)
                                         href != null -> openLink(href)
                                     }
+                                },
+                                onOpenPage = {
+                                    notices.read(notice)
+                                    if (page != null) openPage(page)
                                 },
                                 onOpenLink = {
                                     notices.read(notice)
@@ -222,12 +242,14 @@ private fun NoticesHeader(unread: Int, onBack: () -> Unit, onReadAll: () -> Unit
  * X deletes it without opening it.
  */
 @Composable
-private fun NoticeRow(
+internal fun NoticeRow(
     notice: Notice,
     now: Long,
     opensTitle: Boolean,
+    opensPage: Boolean,
     opensLink: Boolean,
     onOpen: () -> Unit,
+    onOpenPage: () -> Unit,
     onOpenLink: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -273,12 +295,13 @@ private fun NoticeRow(
             if (body.isNotBlank()) {
                 Text(text = body, color = ChinoMuted, fontSize = 14.sp, lineHeight = 20.sp)
             }
-            if (opensTitle || opensLink) {
+            if (opensTitle || opensPage || opensLink) {
                 Row(
                     modifier = Modifier.padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     if (opensTitle) NoticeAction(label = "Open Title", onClick = onOpen)
+                    if (opensPage) NoticeAction(label = OPEN_PAGE, onClick = onOpenPage)
                     if (opensLink) NoticeAction(label = "Open Link", onClick = onOpenLink)
                 }
             }

@@ -1,5 +1,11 @@
 package cloud.nalet.chino.mobile.data.notices
 
+import cloud.nalet.chino.mobile.data.addons.AddonRoute
+import cloud.nalet.chino.mobile.data.addons.ContentOpen
+import cloud.nalet.chino.mobile.data.addons.Contribution
+import cloud.nalet.chino.mobile.data.addons.Leads
+import cloud.nalet.chino.mobile.data.addons.leadsTo
+import cloud.nalet.chino.mobile.data.addons.pageOpenOf
 import cloud.nalet.chino.mobile.data.ownServerHref
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -16,7 +22,10 @@ import kotlinx.serialization.json.intOrNull
  * reads, counts, dates and changes them as the portal does. What a notice
  * says is the addon's: plain text, shown as text and never as markup, and its
  * link is followed only to this server — portal-api checks both when a notice
- * is posted, and the app checks again before it follows one.
+ * is posted, and the app checks again before it follows one. A page of its
+ * addon's that it names opens in the app, where the person's list of the
+ * server connected names it as a page for one thing (docs/chino, addons in
+ * the apps, 19.5.6), as chino-web's lib/notices.ts has it.
  */
 
 /** What an addon told the person (portal-api's model.Notice). */
@@ -38,6 +47,9 @@ data class Notice(
     val createdAt: String,
     /** RFC 3339; null while unread. */
     val readAt: String?,
+    /** The page for one thing of its addon's it opens, in place of a link,
+     *  with the values it takes; null for none (19.5.6). */
+    val open: ContentOpen.Page? = null,
 )
 
 /** The person's notices, newest first, and how many of theirs are unread. */
@@ -58,8 +70,10 @@ fun noticesAnswer(raw: JsonElement?): NoticeList? {
 }
 
 /** The list read as it came: what is no notice — no id, no title, an id
- *  listed already — is left out, a field missing is empty, and the unread
- *  count is never below the unread notices listed. */
+ *  listed already — is left out, a field missing is empty, a page it opens
+ *  is read as a card's open is (none where it is of no shape the chapter
+ *  allows), and the unread count is never below the unread notices
+ *  listed. */
 fun noticeListOf(raw: JsonElement?): NoticeList {
     val doc = raw as? JsonObject
     val ids = mutableSetOf<String>()
@@ -81,6 +95,7 @@ fun noticeListOf(raw: JsonElement?): NoticeList {
             itemId = n.text("itemId"),
             createdAt = n.text("createdAt"),
             readAt = n.text("readAt").ifEmpty { null },
+            open = pageOpenOf(n["open"]),
         )
     }
     val listed = notices.count { it.readAt == null }
@@ -151,6 +166,30 @@ fun noticeItemId(notice: Notice): String? =
     notice.itemId.takeIf { ITEM_ID.matches(it) && it.any { c -> c != '.' } }
 
 private val ITEM_ID = Regex("^[A-Za-z0-9._:-]{1,128}$")
+
+/** The words under a notice that opens a page of its addon's (19.13). */
+const val OPEN_PAGE = "open page"
+
+/**
+ * The page of its addon's [notice] opens (19.5.6), as a card of that addon
+ * opens it ([leadsTo]): the addon's page for one thing, with the notice's
+ * values, where the person's [list] - of the account signed in, on the
+ * server connected - names it as one. Null where the notice names none, and
+ * where the list names no such page: switched off, the addon removed,
+ * approved for others alone, a server that offers no list, a key of the
+ * addon's own page; and while the list is still asked for or couldn't be
+ * read, as nothing then says the key is a page for one thing. Opening the
+ * notice then only reads it.
+ */
+fun noticePage(notice: Notice, list: List<Contribution>): AddonRoute? {
+    val open = notice.open ?: return null
+    return (leadsTo(open, notice.addon, list) as? Leads.Page)?.route
+}
+
+/** The link [notice] leads to ([noticeHref]): none for one that names a page
+ *  of its addon's, which never falls back to its link (19.5.6). */
+fun noticeLink(notice: Notice, apiBaseUrl: String): String? =
+    if (notice.open != null) null else noticeHref(notice.link, apiBaseUrl)
 
 // ─── changing ────────────────────────────────────────────────────────────────
 
