@@ -1,5 +1,8 @@
 package cloud.nalet.chino.mobile.ui.shell
 
+import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.coroutines.flow.MutableStateFlow
+
 /**
  * What the shell shows: the tab that is open and the words in the search
  * field. While the field has words, the results take the page's place and no
@@ -43,3 +46,15 @@ internal fun shellStep(view: ShellView, input: ShellInput): ShellStep = when (in
     ShellInput.Clear -> ShellStep(view.copy(query = ""), Keyboard.Opens)
     is ShellInput.Typed -> ShellStep(view.copy(query = input.words), Keyboard.AsItIs)
 }
+
+/**
+ * A tab asked for on a screen over the shell that keeps the frame - an
+ * addon's page (19.5.3): the screen goes back to the shell, and the shell
+ * opens the tab, as a tab pressed on it does.
+ */
+class ShellTabs {
+    val asked = MutableStateFlow<Section?>(null)
+}
+
+/** The app's one [ShellTabs]. */
+val LocalShellTabs = staticCompositionLocalOf { ShellTabs() }

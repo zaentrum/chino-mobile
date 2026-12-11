@@ -2,6 +2,8 @@ package cloud.nalet.chino.mobile.ui.profile
 
 import cloud.nalet.chino.mobile.data.model.episodeCode
 import cloud.nalet.chino.mobile.data.model.oneRowPerFile
+import cloud.nalet.chino.mobile.ui.addons.AddonPageScreen
+import cloud.nalet.chino.mobile.ui.addons.AddonPagesGroup
 import cloud.nalet.chino.mobile.ui.theme.ChinoBg
 import cloud.nalet.chino.mobile.ui.theme.ChinoBg2
 import cloud.nalet.chino.mobile.ui.theme.ChinoBorder
@@ -218,6 +220,12 @@ class ProfileScreen : Screen {
                                 val summary = activeAccount?.id?.let { downloadsOf(container, it) }
                                 if (asksBeforeLeaving(summary, container, activeAccount?.id)) signOutDownloads = summary ?: DownloadsSummary(0, 0L) else signOut(false)
                             },
+                        )
+                        // The server's addon pages, a group of their own
+                        // after the account and its sign out (19.5.5).
+                        AddonPagesGroup(
+                            onOpen = { c -> nav.push(AddonPageScreen(c.addon, c.key)) },
+                            modifier = Modifier.padding(top = 16.dp),
                         )
                         signOutDownloads?.let { summary ->
                             // While it casts: casting stops too, the question says.

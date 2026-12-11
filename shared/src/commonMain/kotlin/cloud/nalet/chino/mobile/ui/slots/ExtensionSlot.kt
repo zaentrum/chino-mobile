@@ -150,7 +150,7 @@ private fun SlotButtonView(button: SlotButton, resting: Boolean, onClick: () -> 
 
 /** A palette name as its glyph — the portal's icons, as chino-web draws
  *  them; any other name is the puzzle. */
-private fun slotIcon(name: String): ImageVector = when (name) {
+internal fun slotIcon(name: String): ImageVector = when (name) {
     "library" -> Lucide.Library
     "radar" -> Lucide.Radar
     "download" -> Lucide.Download

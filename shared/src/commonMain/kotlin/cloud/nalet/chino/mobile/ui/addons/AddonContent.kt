@@ -22,6 +22,7 @@ import cloud.nalet.chino.mobile.data.addons.ScopeTimers
 import cloud.nalet.chino.mobile.data.addons.Shown
 import cloud.nalet.chino.mobile.data.addons.Template
 import cloud.nalet.chino.mobile.data.addons.contentPath
+import cloud.nalet.chino.mobile.data.addons.reachableOpens
 import cloud.nalet.chino.mobile.data.addons.readContent
 import cloud.nalet.chino.mobile.data.addons.serverOrigin
 
@@ -92,7 +93,7 @@ fun AddonContent(
     cardWidth: Dp = 128.dp,
     cardGap: Dp = 16.dp,
     headingSize: Int = 24,
-    onOpen: OnOpen? = null,
+    opens: AddonOpens? = null,
     onAction: OnAction? = null,
     busy: Busy? = null,
     onGone: (() -> Unit)? = null,
@@ -101,13 +102,15 @@ fun AddonContent(
     val reads = rememberContentPlace(contribution, place, values)
     val shown by reads.shown.collectAsState()
     LaunchedEffect(shown is Shown.Gone) { if (shown is Shown.Gone) onGone?.invoke() }
-    AddonShown(contribution, shown, onRetry = reads::retry, cardWidth, cardGap, headingSize, onOpen, onAction, busy, modifier)
+    AddonShown(contribution, shown, onRetry = reads::retry, cardWidth, cardGap, headingSize, opens, onAction, busy, modifier)
 }
 
 /**
  * What [contribution]'s place shows ([shown]), drawn with its template, in
  * its state. On a phone a page's own name is in the bar above it, so a page
- * for one thing has no byline of its own.
+ * for one thing has no byline of its own. With [opens], a card or a row
+ * opens where its open leads, and one whose open leads nowhere is drawn as
+ * one without an open; without, nothing opens.
  */
 @Composable
 fun AddonShown(
@@ -117,13 +120,14 @@ fun AddonShown(
     cardWidth: Dp = 128.dp,
     cardGap: Dp = 16.dp,
     headingSize: Int = 24,
-    onOpen: OnOpen? = null,
+    opens: AddonOpens? = null,
     onAction: OnAction? = null,
     busy: Busy? = null,
     modifier: Modifier = Modifier,
 ) {
     val container = LocalAppContainer.current
     val origin = remember(container) { container.picturesOrigin() }
+    val onOpen: OnOpen? = opens?.onOpen
 
     Column(modifier = modifier) {
         when (val s = shown) {
@@ -138,7 +142,7 @@ fun AddonShown(
             )
             is Shown.Empty -> AddonEmpty(s.sentence)
             is Shown.Failed -> AddonFailed(s.reason, onRetry = onRetry)
-            is Shown.Drawn -> when (val content = s.content) {
+            is Shown.Drawn -> when (val content = opens?.let { o -> reachableOpens(s.content, o.leads) } ?: s.content) {
                 is ContributionContent.Cards -> CardsTemplate(
                     addonTitle = contribution.addonTitle,
                     title = contribution.title,

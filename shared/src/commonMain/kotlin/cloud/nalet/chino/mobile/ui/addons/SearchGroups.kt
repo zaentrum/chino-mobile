@@ -103,8 +103,8 @@ fun rememberSearchGroups(query: String, libraryDone: Boolean): SearchGroupsNow {
 }
 
 /** A group drawn, its cards as wide as the library's posters in the width
- *  it is given; 32 dp under what stands above it. Its cards open nothing
- *  yet: where a card leads comes with an addon's pages. */
+ *  it is given; 32 dp under what stands above it. A card opens a library
+ *  title's page, or the addon's page for one thing where the list names it. */
 @Composable
 fun AddonSearchGroup(group: SearchGroupNow, modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier = modifier.padding(top = 16.dp)) {
@@ -115,6 +115,7 @@ fun AddonSearchGroup(group: SearchGroupNow, modifier: Modifier = Modifier) {
             cardWidth = searchPosterWidth(maxWidth.value).dp,
             cardGap = SEARCH_POSTER_GAP_DP.dp,
             headingSize = 18,
+            opens = rememberAddonOpens(group.contribution.addon),
         )
     }
 }

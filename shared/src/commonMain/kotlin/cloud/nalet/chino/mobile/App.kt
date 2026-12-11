@@ -33,7 +33,10 @@ import cloud.nalet.chino.mobile.ui.auth.StartOverWhenAccountDeleted
 import cloud.nalet.chino.mobile.ui.downloads.ProvideDeviceKind
 import cloud.nalet.chino.mobile.ui.shell.Section
 import cloud.nalet.chino.mobile.ui.notices.NoticesPolling
+import cloud.nalet.chino.mobile.ui.addons.AddonPageScreen
 import cloud.nalet.chino.mobile.ui.addons.ContributionsReading
+import cloud.nalet.chino.mobile.ui.addons.LocalAddonGo
+import cloud.nalet.chino.mobile.ui.addons.NavigatorGo
 import cloud.nalet.chino.mobile.ui.onboarding.AddServerScreen
 import cloud.nalet.chino.mobile.ui.player.AutoCloseGuard
 import cloud.nalet.chino.mobile.ui.player.HoldInputAfterAutoClose
@@ -180,10 +183,16 @@ fun App(
                             // the notices. The shell draws its own above its
                             // bottom navigation, and the player none.
                             val top = navigator.lastItem
-                            val ownBar = top is MainShellScreen || top is PlayerScreen
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                Box(modifier = Modifier.fillMaxWidth().weight(1f)) { CurrentScreen() }
-                                if (!ownBar) CastBar(padNavigationBar = true)
+                            val ownBar = top is MainShellScreen || top is PlayerScreen ||
+                                top is AddonPageScreen
+                            // Where a card or a row of an addon leads: a title
+                            // page or an addon's page, over the screen it is on.
+                            val addonGo = remember(navigator) { NavigatorGo(navigator) }
+                            CompositionLocalProvider(LocalAddonGo provides addonGo) {
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    Box(modifier = Modifier.fillMaxWidth().weight(1f)) { CurrentScreen() }
+                                    if (!ownBar) CastBar(padNavigationBar = true)
+                                }
                             }
                         }
                     }

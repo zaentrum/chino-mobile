@@ -198,6 +198,17 @@ class MainShellScreen(
         // (BrowseSection), so their titles are there at once; Home and
         // Watchlist load theirs again and scroll back once they are in.
         // Not Zap: it starts a new session each time it opens.
+        // A tab pressed on a screen that keeps the frame over the shell - an
+        // addon's page: that screen went, and the tab opens here.
+        val tabs = LocalShellTabs.current
+        androidx.compose.runtime.LaunchedEffect(tabs) {
+            tabs.asked.collect { asked ->
+                if (asked != null) {
+                    tabs.asked.value = null
+                    onInput(ShellInput.Tab(asked))
+                }
+            }
+        }
         val tabStates = rememberSaveableStateHolder()
         BoxWithConstraints(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             val isWide = maxWidth >= 600.dp
@@ -358,10 +369,34 @@ private fun ShellLayout(
     searchFocus: FocusRequester,
     content: @Composable () -> Unit,
 ) {
+    FrameLayout(
+        isWide = isWide,
+        currentTab = currentTab,
+        onChange = onChange,
+        topBar = { TopBar(searchQuery = searchQuery, onSearchChange = onSearchChange, onSearchClear = onSearchClear, searchFocus = searchFocus) },
+        content = content,
+    )
+}
+
+/**
+ * The frame around [content], with [topBar] over it: the shell's, or a
+ * screen that keeps the frame and puts its own bar in place of the shell's -
+ * an addon's page, with its back arrow and its name (19.5.3). Wide, the side
+ * rail at the left; narrow, the tabs at the foot.
+ */
+@Composable
+internal fun FrameLayout(
+    isWide: Boolean,
+    /** The tab marked as the current one: none while the results or a page show. */
+    currentTab: Section?,
+    onChange: (Section) -> Unit,
+    topBar: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
     Row(modifier = Modifier.fillMaxSize()) {
         if (isWide) SideRail(active = currentTab, onChange = onChange)
         Column(modifier = Modifier.fillMaxHeight().weight(1f)) {
-            TopBar(searchQuery = searchQuery, onSearchChange = onSearchChange, onSearchClear = onSearchClear, searchFocus = searchFocus)
+            topBar()
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) { content() }
             // The bar while casting: above the bottom navigation, never over
             // it; wide, at the foot of the content.

@@ -53,6 +53,7 @@ fun TitleSections(titleId: String) {
                     cardWidth = SECTION_CARD_WIDTH,
                     cardGap = SECTION_CARD_GAP,
                     headingSize = 24,
+                    opens = rememberAddonOpens(c.addon),
                 )
             }
         }
