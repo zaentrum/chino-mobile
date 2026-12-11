@@ -231,3 +231,7 @@ object HttpClientFactory {
 /** A request that carries an account's own bearer ([asAccount]): the auth
  *  plugin neither replaces it nor renews it with the one signed in now's. */
 internal val AccountBearer = io.ktor.util.AttributeKey<String>("chino-account-bearer")
+
+/** Keeps no answer on disk: no HTTP cache under the engine - an addon's
+ *  pictures, sealed for a person for 24 h, leave nothing behind. */
+internal expect fun HttpClientEngineConfig.keepNothingOnDisk()

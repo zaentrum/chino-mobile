@@ -99,8 +99,10 @@ val NO_CONTRIBUTIONS = ContributionsView(emptyList(), "", ListKnown.Waiting)
 
 /** The parts of the phone a store reads through. */
 interface ContributionsParts {
-    /** The server says features.extensions in /api/config. */
-    fun offered(): Boolean
+    /** What the server says of features.extensions in /api/config: true
+     *  where it says so, false where it answered without it, null where it
+     *  hasn't answered yet - a cold start without the server. */
+    fun offered(): Boolean?
 
     /** Asks the server what it offers where it hasn't said yet. */
     suspend fun learnOffered() {}
@@ -168,7 +170,7 @@ class ContributionsStore(private val parts: ContributionsParts) {
     }
 
     private fun known(subject: ListSubject?): ListKnown = when {
-        !parts.offered() -> ListKnown.Off
+        parts.offered() == false -> ListKnown.Off
         subject == null -> ListKnown.Waiting
         unreachable || parts.serverUnreachable() -> ListKnown.Unreachable
         subject in settled -> ListKnown.Answered
@@ -223,27 +225,40 @@ class ContributionsStore(private val parts: ContributionsParts) {
     }
 
     /** The app's look at the server changed: contributions show, or don't. */
-    fun reachChanged() {
-        publish()
+    suspend fun reachChanged() {
+        lock.withLock { publish() }
     }
 
     /**
      * Asks for the list again, for the account signed in; nothing where the
      * server doesn't offer it - and a copy kept from before it stopped
-     * offering it goes - and nothing without an account signed in.
+     * offering it goes - and nothing without an account signed in. Where the
+     * server hasn't said yet and doesn't answer the question, the copy stays
+     * for when it does, and nothing shows meanwhile: the server can't be
+     * reached.
      */
     suspend fun read() {
-        if (!parts.offered()) parts.learnOffered()
+        if (parts.offered() == null) parts.learnOffered()
         val me = parts.subject()
-        if (!parts.offered()) {
-            lock.withLock {
-                if (me != null) {
-                    if (answered?.subject == me) answered = null
-                    runCatching { parts.kept.drop(me) }
+        when (parts.offered()) {
+            false -> {
+                lock.withLock {
+                    if (me != null) {
+                        if (answered?.subject == me) answered = null
+                        runCatching { parts.kept.drop(me) }
+                    }
+                    publish()
                 }
-                publish()
+                return
             }
-            return
+            null -> {
+                lock.withLock {
+                    unreachable = true
+                    publish()
+                }
+                return
+            }
+            true -> Unit
         }
         if (me == null) return
         val bearer = parts.bearer(me.account) ?: return
@@ -258,7 +273,10 @@ class ContributionsStore(private val parts: ContributionsParts) {
             throw e
         } catch (e: Exception) {
             lock.withLock {
-                if (lastAsked[me] != mine) return
+                // As an answer: a later read, the account gone meanwhile, or
+                // another signed in - this one marks nothing.
+                if (lastAsked[me] != mine || (leftAt[me] ?: 0) >= mine) return
+                if (parts.subject() != me) return
                 if (!unreachable) {
                     unreachable = true
                     publish()
@@ -304,7 +322,10 @@ class ContributionsStore(private val parts: ContributionsParts) {
      *  keeps anything. */
     suspend fun forget(account: String) {
         lock.withLock {
-            val subjects = (lastAsked.keys + settled + failedAs.keys + listOfNotNull(answered?.subject, parts.subject()))
+            // The copy kept from an earlier start too, which no read of this
+            // one may have touched.
+            val keptBefore = runCatching { parts.kept.read()?.subject }.getOrNull()
+            val subjects = (lastAsked.keys + settled + failedAs.keys + listOfNotNull(answered?.subject, parts.subject(), keptBefore))
                 .filter { it.account == account }
                 .toSet()
             for (s in subjects) {

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -22,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +60,7 @@ import cloud.nalet.chino.mobile.data.addons.NOTHING_HERE_YET
 import cloud.nalet.chino.mobile.data.addons.StatusState
 import cloud.nalet.chino.mobile.data.addons.Status
 import cloud.nalet.chino.mobile.data.addons.Tone
+import cloud.nalet.chino.mobile.ui.theme.ArtworkPlaceholder
 import cloud.nalet.chino.mobile.ui.theme.ChinoBorder
 import cloud.nalet.chino.mobile.ui.theme.ChinoBorder2
 import cloud.nalet.chino.mobile.ui.theme.ChinoBorderControl
@@ -73,7 +76,8 @@ import cloud.nalet.chino.mobile.ui.theme.ChinoRed
 import cloud.nalet.chino.mobile.ui.theme.ChinoSurface
 import cloud.nalet.chino.mobile.ui.theme.ChinoSurfaceHi
 import cloud.nalet.chino.mobile.ui.theme.ChinoWarning
-import cloud.nalet.chino.mobile.ui.theme.PosterImage
+import coil3.compose.LocalPlatformContext
+import coil3.compose.SubcomposeAsyncImage
 
 /*
  * The parts an addon's templates are drawn with on a phone (docs/chino,
@@ -230,12 +234,21 @@ fun AddonStatus(status: Status, modifier: Modifier = Modifier) {
  */
 @Composable
 fun AddonPicture(picture: String, title: String, origin: String?, modifier: Modifier = Modifier) {
-    PosterImage(
-        model = if (picture.isNotEmpty() && origin != null) origin + picture else null,
-        title = title,
+    if (picture.isEmpty() || origin == null) {
+        ArtworkPlaceholder(title = title, modifier = modifier)
+        return
+    }
+    // Through a loader of its own that keeps nothing on disk (AddonPictures).
+    val context = LocalPlatformContext.current
+    val loader = remember(context) { AddonPictures.loader(context) }
+    val request = remember(context, origin, picture) { AddonPictures.request(context, origin + picture) }
+    SubcomposeAsyncImage(
+        model = request,
+        imageLoader = loader,
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier = modifier,
+        error = { ArtworkPlaceholder(title = title, modifier = Modifier.fillMaxSize()) },
     )
 }
 

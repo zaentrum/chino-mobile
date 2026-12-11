@@ -132,6 +132,8 @@ class AddServerScreenModel(
                     // The phone's copy of its choices goes with the account,
                     // after it: no read begun meanwhile brings it back.
                     container.accountSettings.forget(it.id)
+                    // Its list of what the addons add, too (19.8).
+                    container.contributions.forget(it.id)
                 }
             }
         }

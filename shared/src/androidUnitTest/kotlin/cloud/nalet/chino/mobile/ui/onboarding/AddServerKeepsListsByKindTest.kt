@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Looper
 import cloud.nalet.chino.mobile.AppConfig
 import cloud.nalet.chino.mobile.data.AppContainer
+import cloud.nalet.chino.mobile.data.KeptContributions
 import cloud.nalet.chino.mobile.data.PlatformServerConfigStoreFactory
 import cloud.nalet.chino.mobile.data.PlatformSettingsStoreFactory
 import cloud.nalet.chino.mobile.data.ServerConfigStore
@@ -33,7 +34,8 @@ import kotlin.test.assertTrue
  * Connecting to a server keeps what its /api/config said of lists by kind
  * with it (sections 16.4.7 and 8.8.1 of the specification): the app's next
  * start knows it before it asks the server anything, on every platform.
- * Change server takes every account's copy of its choice off the phone.
+ * Change server takes every account's copy of its choice off the phone,
+ * and its list of what the addons add.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -118,6 +120,8 @@ class AddServerKeepsListsByKindTest {
                 setActive = true,
             )
             c.serverConfigStore.saveWatchlistByKind(base, "anna", true)
+            // Her list of what the addons add, kept from an earlier start.
+            c.serverConfigStore.saveContributions(KeptContributions(base, "anna", "\"t1\"", "{}"))
         }
 
         // Change server, to the same server: the accounts go, and their
@@ -127,6 +131,7 @@ class AddServerKeepsListsByKindTest {
         waitFor { change.state.value is AddServerState.Done }
         assertTrue(c.accountStore.snapshotBlocking().accounts.isEmpty())
         assertNull(c.serverConfigStore.watchlistByKindBlocking(base, "anna"))
+        assertNull(c.serverConfigStore.contributionsBlocking())
         assertEquals(true, c.serverConfigStore.watchlistKindsBlocking(base))
     }
 

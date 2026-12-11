@@ -234,18 +234,38 @@ class ContributionContentTest {
 
     @Test
     fun aReadComesToItsContentOrWhyNot() = runTest {
-        val asked = mutableListOf<String>()
-        suspend fun readWith(answer: ContentAnswer) = readContent({ asked += it; answer }, find, mapOf("words" to "el"))
+        val asked = mutableListOf<Pair<String, String>>()
+        val anna: suspend () -> String? = { "tok-anna" }
+        suspend fun readWith(answer: ContentAnswer) =
+            readContent(anna, { path, bearer -> asked += path to bearer; answer }, find, mapOf("words" to "el"))
         assertIs<ContentRead.Answered>(readWith(ContentAnswer(200, json(FIND_EL))))
-        assertEquals("/api/portal/contributions/chino/sample/find?words=el", asked.single())
+        assertEquals("/api/portal/contributions/chino/sample/find?words=el" to "tok-anna", asked.single())
         assertEquals(ContentRead.Failed(502), readWith(ContentAnswer(502, null)))
         assertEquals(ContentRead.Failed(404), readWith(ContentAnswer(404, null)))
         assertEquals(ContentRead.Failed(302), readWith(ContentAnswer(302, null)))
         assertEquals(ContentRead.Failed(0), readWith(ContentAnswer(200, null)))
         assertEquals(ContentRead.Failed(0), readWith(ContentAnswer(200, json(ABOUT_SINTEL))))
-        assertEquals(ContentRead.Failed(null), readContent({ throw IOException("no route") }, find, emptyMap()))
+        assertEquals(ContentRead.Failed(null), readContent(anna, { _, _ -> throw IOException("no route") }, find, emptyMap()))
         // A read stopped is stopped, never failed.
-        assertFailsWith<CancellationException> { readContent({ throw CancellationException("stopped") }, find, emptyMap()) }
+        assertFailsWith<CancellationException> { readContent(anna, { _, _ -> throw CancellationException("stopped") }, find, emptyMap()) }
+    }
+
+    @Test
+    fun aBearerThatCantBeHadFailsTheReadAndNeverThrows() = runTest {
+        val asked = mutableListOf<String>()
+        val fetch: suspend (String, String) -> ContentAnswer = { path, _ -> asked += path; ContentAnswer(200, json(FIND_EL)) }
+        // The sign-in service didn't answer the renewal: failed as no
+        // answer, and nothing asked of portal-api.
+        assertEquals(
+            ContentRead.Failed(null),
+            readContent({ throw IllegalStateException("the sign-in service didn't answer") }, fetch, find, emptyMap()),
+        )
+        // The account isn't the one signed in any more: nothing asked, and
+        // nothing to settle.
+        assertNull(readContent({ null }, fetch, find, emptyMap()))
+        assertEquals(emptyList(), asked)
+        // Stopped while the bearer was renewed: stopped, never failed.
+        assertFailsWith<CancellationException> { readContent({ throw CancellationException("stopped") }, fetch, find, emptyMap()) }
     }
 
     @Test

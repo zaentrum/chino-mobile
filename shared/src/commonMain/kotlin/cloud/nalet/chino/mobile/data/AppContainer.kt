@@ -387,7 +387,7 @@ class AppContainer(
         val server = serverBase
         ContributionsStore(
             object : ContributionsParts {
-                override fun offered(): Boolean = serverReach.features.value?.extensions == true
+                override fun offered(): Boolean? = serverReach.features.value?.extensions
 
                 override suspend fun learnOffered() {
                     if (serverReach.features.value == null) runCatching { serverReach.check() }

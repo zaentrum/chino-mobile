@@ -485,16 +485,26 @@ sealed interface ContentRead {
 }
 
 /**
- * Reads a contribution's content at portal-api: what it came to. A read
- * nothing answered is failed without a status; an answer that isn't 200, or
+ * Reads a contribution's content at portal-api: what it came to. [bearer]
+ * gives the person's bearer at the moment of the read - renewed where it ran
+ * out - or null where the account it is asked for isn't the one signed in
+ * any more: then nothing is asked, and the read is null. A read nothing
+ * answered is failed without a status: no answer, or no bearer because the
+ * sign-in service didn't answer its renewal; an answer that isn't 200, or
  * whose body isn't a content of the contribution's template, is failed with
  * its status (0 for a body the app can't read or draw). [fetch] asks the
- * server for a path, with the person's bearer; a read stopped is stopped,
- * never failed.
+ * server for a path with the bearer. Nothing but a read stopped leaves it:
+ * a stopped read is stopped, never failed.
  */
-suspend fun readContent(fetch: suspend (path: String) -> ContentAnswer, c: Contribution, values: Map<String, String>): ContentRead {
+suspend fun readContent(
+    bearer: suspend () -> String?,
+    fetch: suspend (path: String, bearer: String) -> ContentAnswer,
+    c: Contribution,
+    values: Map<String, String>,
+): ContentRead? {
     val answer = try {
-        fetch(contentPath(c, values))
+        val b = bearer() ?: return null
+        fetch(contentPath(c, values), b)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

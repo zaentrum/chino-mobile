@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -267,7 +268,10 @@ fun ListRow(item: ListItem, origin: String?, onOpen: OnOpen?, onAction: OnAction
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            item.status?.let { AddonStatus(it) }
+                            // The time is measured first and keeps its room:
+                            // a long status shortens, it never pushes the
+                            // time out of the row.
+                            item.status?.let { AddonStatus(it, Modifier.weight(1f, fill = false)) }
                             if (ago.isNotEmpty()) Text(ago, color = ChinoDim, fontSize = 12.sp, style = ChinoMono, maxLines = 1)
                         }
                     }
@@ -306,9 +310,10 @@ fun buttonLook(action: ContentAction, first: Boolean): ButtonLook = when {
 
 /**
  * An action as a button on a page for one thing, across the page's width
- * on a phone, 48 dp high, in the mono face. While it is sent it rests, as
- * the design system's busy button: the spinner at its start, and a press
- * sends nothing (19.7).
+ * on a phone, at least 48 dp high, in the mono face; a label too long for
+ * one line takes more. While it is sent it rests, as the design system's
+ * busy button: the spinner before the label, and a press sends nothing
+ * (19.7).
  */
 @Composable
 fun AddonActionButton(action: ContentAction, look: ButtonLook, onAction: OnAction?, busy: Boolean, modifier: Modifier = Modifier) {
@@ -327,21 +332,29 @@ fun AddonActionButton(action: ContentAction, look: ButtonLook, onAction: OnActio
             .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center,
     ) {
-        if (busy) {
-            CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.CenterStart).size(14.dp),
-                strokeWidth = 2.dp,
-                color = text,
+        // The spinner has a place of its own before the label, and the label
+        // wraps: at a large font size it takes more lines, not less of it.
+        Row(
+            modifier = Modifier.padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (busy) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = text,
+                )
+            }
+            Text(
+                action.label,
+                color = if (busy) text.copy(alpha = 0.45f) else text,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                style = ChinoMono,
+                textAlign = TextAlign.Center,
             )
         }
-        Text(
-            action.label,
-            color = if (busy) text.copy(alpha = 0.45f) else text,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            style = ChinoMono,
-            maxLines = 1,
-        )
     }
 }
 

@@ -32,3 +32,9 @@ internal actual fun HttpClientEngineConfig.followNoRedirects() {
         followSslRedirects(false)
     }
 }
+
+internal actual fun HttpClientEngineConfig.keepNothingOnDisk() {
+    // OkHttp keeps nothing unless given a cache: said so, whatever the
+    // client it starts from.
+    (this as? OkHttpConfig)?.config { cache(null) }
+}

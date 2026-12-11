@@ -77,8 +77,12 @@ fun AddonContent(
             addonTitle = contribution.addonTitle,
             account = { accountNow },
             read = { account ->
-                val bearer = container.bearerWhileActive(account) ?: return@ContentPlace null
-                readContent({ path -> container.contributionsHttp.content(path, bearer) }, contribution, values)
+                readContent(
+                    bearer = { container.bearerWhileActive(account) },
+                    fetch = { path, bearer -> container.contributionsHttp.content(path, bearer) },
+                    c = contribution,
+                    values = values,
+                )
             },
         )
     }

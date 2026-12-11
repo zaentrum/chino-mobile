@@ -46,7 +46,7 @@ class ContributionsStoreTest {
      *  it answers, who is signed in, and the list's reads, each answered by
      *  the test. */
     private class Phone(var server: String, override val kept: MemoryKept = MemoryKept()) : ContributionsParts {
-        var offeredNow = true
+        var offeredNow: Boolean? = true
         var learned = 0
         var learnsOffered: Boolean? = null
         var account: String? = "account-a"
@@ -292,22 +292,72 @@ class ContributionsStoreTest {
         assertEquals(emptyList(), store.keys())
         assertEquals(ListKnown.Off, store.view.value.known)
 
+        // It said so: it isn't asked again what it offers, nor the list.
         store.read()
         assertTrue(phone.asked.isEmpty())
         assertNull(phone.kept.copy)
-        assertEquals(1, phone.learned)
+        assertEquals(0, phone.learned)
     }
 
     @Test
     fun whatTheServerOffersIsAskedFirstWhereItHasntSaid() = runTest {
         val phone = Phone(server)
-        phone.offeredNow = false
+        phone.offeredNow = null
         phone.learnsOffered = true
         val store = ContributionsStore(phone)
         store.accountChanged()
         reads().launch { store.read() }
         assertEquals(1, phone.learned)
         assertEquals(1, phone.asked.size)
+    }
+
+    @Test
+    fun aColdStartWithoutTheServerKeepsTheCopyAndShowsNothingUntilItAnswers() = runTest {
+        // The app starts again; /api/config hasn't answered in this process.
+        val phone = Phone(server, MemoryKept(keptList(server)))
+        phone.offeredNow = null
+        val store = ContributionsStore(phone)
+        store.accountChanged()
+        // Drawn at once from the copy, as 19.8 has it.
+        assertEquals(6, store.keys().size)
+        assertEquals(ListKnown.Waiting, store.view.value.known)
+
+        // The question gets no answer: nothing asked, nothing shows, and
+        // the copy stays for when the server answers.
+        store.read()
+        assertEquals(1, phone.learned)
+        assertTrue(phone.asked.isEmpty())
+        assertEquals(ListKnown.Unreachable, store.view.value.known)
+        assertEquals(emptyList(), store.keys())
+        assertEquals(LIST_ETAG, phone.kept.copy?.tag)
+
+        // The server answers: the list is asked with the copy's tag.
+        phone.learnsOffered = true
+        reads().launch { store.read() }
+        assertEquals(listOf<Pair<String, String?>>("bearer-of-account-a" to LIST_ETAG), phone.asked)
+        phone.answer(ListAnswer(304))
+        assertEquals(ListKnown.Answered, store.view.value.known)
+        assertEquals(6, store.keys().size)
+    }
+
+    @Test
+    fun aReadOfTheAccountBeforeThatGotNoAnswerLeavesTheNewAccountsListAlone() = runTest {
+        val phone = Phone(server)
+        val store = ContributionsStore(phone)
+        store.accountChanged()
+        reads().launch { store.read() }
+
+        // Another account signs in while the first one's read waits.
+        phone.account = "account-b"
+        store.accountChanged()
+        reads().launch { store.read() }
+        phone.answers.removeAt(1).complete(ok(LIST))
+        assertEquals(6, store.keys().size)
+
+        // The first account's read gets no answer: the second's list stays.
+        phone.noAnswer()
+        assertEquals(ListKnown.Answered, store.view.value.known)
+        assertEquals(6, store.keys().size)
     }
 
     @Test
@@ -405,6 +455,33 @@ class ContributionsStoreTest {
         phone.answer(ok(LIST))
         assertNull(phone.kept.copy)
         assertEquals(emptyList(), store.keys())
+    }
+
+    @Test
+    fun anAccountThatLeftDuringAReadThatGotNoAnswerMarksNothing() = runTest {
+        val phone = Phone(server)
+        val store = ContributionsStore(phone)
+        store.accountChanged()
+        reads().launch { store.read() }
+        store.forget("account-a")
+        phone.noAnswer()
+        assertEquals(ListKnown.Waiting, store.view.value.known)
+    }
+
+    @Test
+    fun aCopyKeptFromAnEarlierStartGoesWithItsAccount() = runTest {
+        // Nothing read since the app started: the copy alone names her.
+        val phone = Phone(server, MemoryKept(keptList(server)))
+        phone.account = null
+        val store = ContributionsStore(phone)
+        store.forget("account-a")
+        assertNull(phone.kept.copy)
+
+        // Another's stays.
+        val other = Phone(server, MemoryKept(keptList(server, account = "account-b")))
+        other.account = null
+        ContributionsStore(other).forget("account-a")
+        assertEquals(ListSubject(server, "account-b"), other.kept.copy?.subject)
     }
 
     @Test
