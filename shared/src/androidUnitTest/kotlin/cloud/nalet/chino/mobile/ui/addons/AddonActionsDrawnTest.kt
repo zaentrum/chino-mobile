@@ -102,6 +102,10 @@ class AddonActionsDrawnTest {
 
     private val seen: MutableList<Seen> = Collections.synchronizedList(mutableListOf())
 
+    /** The requests so far, copied under the list's lock: the server's
+     *  thread adds to it meanwhile. */
+    private fun log(): List<Seen> = synchronized(seen) { seen.toList() }
+
     private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
 
     private val web = MockWebServer().apply {
@@ -185,7 +189,7 @@ class AddonActionsDrawnTest {
 
     private fun button(label: String) = compose.onNode(hasText(label).and(hasClickAction()))
 
-    private fun actions() = seen.filter { "/actions/" in it.path }
+    private fun actions() = log().filter { "/actions/" in it.path }
 
     /** Whether an action was sent, once the app had its turn: its sends run
      *  on the main thread. */
@@ -200,7 +204,7 @@ class AddonActionsDrawnTest {
         return actionsAnswered.get() == n
     }
 
-    private fun reads(prefix: String) = seen.count { it.method == "GET" && it.path.startsWith(prefix) }
+    private fun reads(prefix: String) = log().count { it.method == "GET" && it.path.startsWith(prefix) }
 
     private val sintelsReads get() = reads("/api/portal/contributions/chino/sample/title?")
 
@@ -238,7 +242,7 @@ class AddonActionsDrawnTest {
         compose.waitUntil(10_000) { shows("Kept Sintel") && shows("kept") }
         assertEquals(1, actions().size)
         assertEquals(2, sintelsReads)
-        assertTrue(seen.filter { it.path.startsWith("/api/portal/contributions/chino/sample/title?") }.all { it.bearer == "Bearer tok-anna" })
+        assertTrue(log().filter { it.path.startsWith("/api/portal/contributions/chino/sample/title?") }.all { it.bearer == "Bearer tok-anna" })
         assertEquals(null, warningHeard())
     }
 
@@ -419,8 +423,8 @@ class AddonActionsDrawnTest {
         button("keep").performClick()
         compose.waitUntil(10_000) { shows("Kept Sintel") }
         assertEquals(listOf("Bearer tok-anna", "Bearer tok-anna-2"), actions().map { it.bearer })
-        assertEquals(1, seen.count { it.path == "/auth/protocol/openid-connect/token" })
-        val renewal = seen.single { it.path == "/auth/protocol/openid-connect/token" }
+        assertEquals(1, log().count { it.path == "/auth/protocol/openid-connect/token" })
+        val renewal = log().single { it.path == "/auth/protocol/openid-connect/token" }
         assertTrue("grant_type=refresh_token" in renewal.body && "refresh_token=refresh-anna" in renewal.body, renewal.body)
         assertFalse(shows("That didn't work: Sample addon refused it."))
     }
@@ -449,7 +453,7 @@ class AddonActionsDrawnTest {
         compose.waitUntil(10_000) { shows("Kept Sintel") }
         // Sent once more with that token, and the sign-in service not asked.
         assertEquals(listOf("Bearer tok-anna", "Bearer tok-anna-3"), actions().map { it.bearer })
-        assertEquals(0, seen.count { it.path == "/auth/protocol/openid-connect/token" })
+        assertEquals(0, log().count { it.path == "/auth/protocol/openid-connect/token" })
     }
 
     @Test
@@ -459,7 +463,7 @@ class AddonActionsDrawnTest {
         sintelsPageDrawn()
         button("keep").performClick()
         compose.waitUntil(10_000) { shows("That didn't work: Sample addon refused it.") }
-        assertEquals(1, seen.count { it.path == "/auth/protocol/openid-connect/token" })
+        assertEquals(1, log().count { it.path == "/auth/protocol/openid-connect/token" })
         assertEquals(listOf("Bearer tok-anna"), actions().map { it.bearer })
     }
 
@@ -491,7 +495,7 @@ class AddonActionsDrawnTest {
             c.contributions.read()
         }
         // The page is read again as Ben.
-        compose.waitUntil(10_000) { seen.any { it.path.startsWith("/api/portal/contributions/chino/sample/title?") && it.bearer == "Bearer tok-ben" } }
+        compose.waitUntil(10_000) { log().any { it.path.startsWith("/api/portal/contributions/chino/sample/title?") && it.bearer == "Bearer tok-ben" } }
         compose.waitUntil(10_000) { shows("keep") }
         val asBen = sintelsReads
         actionHeld?.countDown()
