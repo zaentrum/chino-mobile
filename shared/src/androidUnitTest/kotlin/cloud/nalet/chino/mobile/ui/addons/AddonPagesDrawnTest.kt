@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.test.SemanticsMatcher
@@ -477,6 +478,32 @@ class AddonPagesDrawnTest {
         compose.waitUntil(20_000) { isHeading("Sample addon · kept") }
         assertEquals(2, nav().size)
         assertTrue(nav().lastItem is AddonPageScreen)
+    }
+
+    @Test
+    fun onTheAccountScreenSignOutIsTheLastEntrySetApart() {
+        navigating(ProfileScreen())
+        compose.waitUntil(20_000) { says("kept · Sample addon") && shows("Watch history") }
+        // What can be pressed above the watch history, top to bottom, as the
+        // avatar's menu has it on a computer (19.5.5): the pages under the
+        // account, and sign out last.
+        val history = compose.onNodeWithText("Watch history").fetchSemanticsNode().boundsInRoot.top
+        val entries = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
+            .fetchSemanticsNodes()
+            .filter { it.boundsInRoot.top < history }
+            .sortedBy { it.boundsInRoot.top }
+        val named = entries.map { n ->
+            n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
+                ?: n.config.getOrNull(SemanticsProperties.Text)?.joinToString()
+        }
+        assertEquals(listOf("Back", "discover · Sample addon", "kept · Sample addon", "Sign out"), named)
+        // The account above them all, sign out under it.
+        val account = compose.onNodeWithText("Anna").fetchSemanticsNode().boundsInRoot
+        assertTrue(account.bottom <= entries[1].boundsInRoot.top)
+        // Set apart: a gap of 16 dp under the group.
+        val gap = entries.last().boundsInRoot.top - entries[entries.size - 2].boundsInRoot.bottom
+        val sixteen = with(compose.density) { 16.dp.toPx() }
+        assertTrue(gap >= sixteen - 1f, "sign out $gap px under the group")
     }
 
     @Test

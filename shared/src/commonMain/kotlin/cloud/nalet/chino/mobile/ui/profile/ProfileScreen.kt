@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -55,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -214,17 +216,22 @@ class ProfileScreen : Screen {
                         IdentityCard(
                             displayName = activeAccount?.displayName ?: "Account",
                             email = activeAccount?.email.orEmpty(),
-                            signOutEnabled = !signingOut,
-                            onSignOut = {
+                        )
+                        // What the avatar's menu holds on a computer, in its
+                        // order (19.5.5): the account, the server's addon
+                        // pages in a group of their own, and sign out last,
+                        // set apart. The watch history is the screen's own.
+                        AddonPagesGroup(
+                            onOpen = { c -> nav.push(AddonPageScreen(c.addon, c.key)) },
+                            modifier = Modifier.padding(top = 16.dp),
+                        )
+                        SignOutItem(
+                            enabled = !signingOut,
+                            onClick = {
                                 // Its downloads go with it: asked first. None: as before.
                                 val summary = activeAccount?.id?.let { downloadsOf(container, it) }
                                 if (asksBeforeLeaving(summary, container, activeAccount?.id)) signOutDownloads = summary ?: DownloadsSummary(0, 0L) else signOut(false)
                             },
-                        )
-                        // The server's addon pages, a group of their own
-                        // after the account and its sign out (19.5.5).
-                        AddonPagesGroup(
-                            onOpen = { c -> nav.push(AddonPageScreen(c.addon, c.key)) },
                             modifier = Modifier.padding(top = 16.dp),
                         )
                         signOutDownloads?.let { summary ->
@@ -357,10 +364,10 @@ private fun ProfileHeader(onBack: () -> Unit) {
 }
 
 @Composable
-private fun IdentityCard(displayName: String, email: String, onSignOut: () -> Unit, signOutEnabled: Boolean = true) {
+private fun IdentityCard(displayName: String, email: String) {
     // Mirrors web's identity card: #161B22 fill, #30363D hairline, avatar +
-    // name/email + a pill Sign out button. On a phone the row stays single-
-    // line; the email truncates rather than wrapping the button off-screen.
+    // name/email. On a phone the row stays single-line; the name and the
+    // email truncate. Sign out is an item of its own, last ([SignOutItem]).
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -391,23 +398,34 @@ private fun IdentityCard(displayName: String, email: String, onSignOut: () -> Un
                 )
             }
         }
-        Row(
-            modifier = Modifier
-                .clip(RectangleShape)
-                .background(Color(0x1AFFFFFF))
-                .clickable(enabled = signOutEnabled, onClick = onSignOut)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = Lucide.LogOut,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(text = "Sign out", color = Color.White, fontSize = 13.sp)
-        }
+    }
+}
+
+/**
+ * Sign out: last on the screen's items, set apart in a box of its own, as
+ * the avatar's menu has it on a computer (19.5.5) - an item as the addon
+ * pages' are, its icon and its word. It takes no press while a sign-out runs.
+ */
+@Composable
+private fun SignOutItem(enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(ChinoSurface)
+            .border(width = 1.dp, color = ChinoBorder, shape = RectangleShape)
+            .heightIn(min = 48.dp)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = Lucide.LogOut,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(text = "Sign out", color = Color.White, fontSize = 15.sp)
     }
 }
 

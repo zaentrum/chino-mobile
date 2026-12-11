@@ -37,9 +37,10 @@ import cloud.nalet.chino.mobile.ui.theme.ChinoSurface
  * An addon's pages where the avatar leads on a phone (docs/chino, addons in
  * the apps, 19.5.5): the phone app's avatar opens the account page, which
  * holds what its menu would - so the pages are there, in a group of their
- * own after the account and its sign out: each with its icon, its title, and
- * the addon's name, quieter, at its end. The group is there while the server
- * offers a page, four at the most, and goes with them; nothing else moves.
+ * own under the account, and sign out stays last, set apart: each with its
+ * icon, its title, and the addon's name, quieter, at its end. The group is
+ * there while the server offers a page, four at the most, and goes with
+ * them; nothing else moves.
  */
 
 /** The server's pages in the list's order, four at the most; nothing at all
