@@ -1,6 +1,7 @@
 package cloud.nalet.chino.mobile.ui.addons
 
 import android.app.Application
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.CompositionLocalProvider
@@ -78,6 +79,7 @@ class AddonPlacesDrawnTest {
     private val nothing = """{"product":"chino","items":[],"people":[],"source":"katalog"}"""
 
     @Volatile private var search = titlesAndPeople
+    @Volatile private var searchTakesMs = 0L
     @Volatile private var extensions = true
     @Volatile private var more = """{"addon":"sample","key":"more","template":"cards","items":[]}"""
 
@@ -93,7 +95,7 @@ class AddonPlacesDrawnTest {
                 seen += path to request.getHeader("Authorization")
                 return when {
                     path == "/api/config" -> json("""{"product":"chino","features":{"extensions":$extensions}}""")
-                    path.startsWith("/api/v1/search") -> json(search)
+                    path.startsWith("/api/v1/search") -> json(search).setHeadersDelay(searchTakesMs, java.util.concurrent.TimeUnit.MILLISECONDS)
                     // An addon's button for a search that found nothing.
                     path.startsWith("/api/v1/extensions?slot=search.empty") ->
                         json("""[{"key":"sample.ask","kind":"link","label":"Ask for it","url":"/portal/app/sample?q={q}","enabled":true}]""")
@@ -197,6 +199,18 @@ class AddonPlacesDrawnTest {
     }
 
     @Test
+    fun aGroupIsSaidOnlyOnceTheLibrarysSearchIsDone() {
+        searchTakesMs = 3_000
+        searchFor("el")
+        // The group shows while the library still searches; it isn't said yet.
+        compose.waitUntil(20_000) { shows("Sample addon · open titles") }
+        assertTrue(shows("Searching for \"el\"…"))
+        assertTrue(saidPolitely().none { it.contains("open titles") }, saidPolitely().toString())
+        // The library's results: now it is said, after them.
+        compose.waitUntil(20_000) { saidPolitely().contains("Sample addon · open titles, 3 results") }
+    }
+
+    @Test
     fun whereTheLibraryFoundNothingTheGroupStandsUnderNoResults() {
         search = nothing
         searchFor("el")
@@ -227,6 +241,27 @@ class AddonPlacesDrawnTest {
         compose.waitUntil(20_000) { shows("Sample addon · open titles") }
         val asked = seen.map { it.first }.filter { it.contains("/sample/find") }
         assertEquals(listOf("/api/portal/contributions/chino/sample/find?words=el"), asked.distinct(), seen.toString())
+    }
+
+    @Test
+    fun wordsThatAreTheSameOnceTrimmedKeepTheGroupAndAskNothingAgain() {
+        val c = phone()
+        var query by mutableStateOf("el")
+        compose.setContent {
+            CompositionLocalProvider(LocalAppContainer provides c) {
+                SearchResultsSection(container = c, query = query, onItemSelected = {})
+            }
+        }
+        compose.waitUntil(20_000) { shows("Sample addon · open titles") }
+
+        // A space typed after them: the same words for the groups. The group
+        // stays as it is, and its words are asked as they were, trimmed.
+        compose.runOnIdle { query = "el " }
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitUntil(20_000) { shows("Sample addon · open titles") }
+        val asked = seen.map { it.first }.filter { it.contains("/sample/find") }
+        assertEquals(listOf("/api/portal/contributions/chino/sample/find?words=el"), asked.distinct(), seen.toString())
+        assertEquals(1, asked.size, seen.toString())
     }
 
     @Test
@@ -297,9 +332,11 @@ class AddonPlacesDrawnTest {
                         onToggleEpisodeWatched = { _, _ -> },
                         cast = {},
                     )
-                    // Composed after the page: its read is asked after any
-                    // the page would ask.
-                    AddonContent(discover, Place.Page)
+                    // Composed after the page - which draws its content in a
+                    // subcomposition, so this one is too, in the order they
+                    // are measured: its read is asked after any the page's
+                    // own would ask.
+                    BoxWithConstraints { AddonContent(discover, Place.Page) }
                 }
             }
         }
@@ -313,6 +350,21 @@ class AddonPlacesDrawnTest {
         // The server's page: its sections are asked for and show.
         compose.runOnIdle { offline = null }
         compose.waitUntil(20_000) { shows("Sample addon · about this open title") }
+    }
+
+    @Test
+    fun anotherTitleShownAsksItsOwnSections() {
+        val c = phone()
+        var title by mutableStateOf("demo-sintel")
+        compose.setContent {
+            CompositionLocalProvider(LocalAppContainer provides c) {
+                Column(Modifier.fillMaxWidth()) { TitleSections(title) }
+            }
+        }
+        compose.waitUntil(20_000) { shows("Sample addon · about this open title") }
+        compose.runOnIdle { title = "demo-tears" }
+        compose.waitForIdle()
+        compose.waitUntil(20_000) { seen.any { it.first == "/api/portal/contributions/chino/sample/about?title=demo-tears" } }
     }
 
     @Test
