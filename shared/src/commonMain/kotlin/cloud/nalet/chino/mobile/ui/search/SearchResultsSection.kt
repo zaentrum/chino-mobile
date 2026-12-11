@@ -63,7 +63,12 @@ import cloud.nalet.chino.mobile.data.api.LoadFailure
 import cloud.nalet.chino.mobile.data.api.loadFailure
 import cloud.nalet.chino.mobile.data.api.loadDetails
 import cloud.nalet.chino.mobile.data.model.Item
+import cloud.nalet.chino.mobile.data.addons.SEARCH_POSTER_GAP_DP
+import cloud.nalet.chino.mobile.data.addons.SEARCH_POSTER_MIN_DP
 import cloud.nalet.chino.mobile.data.slots.SLOT_SEARCH_EMPTY
+import cloud.nalet.chino.mobile.ui.addons.SaidPolitely
+import cloud.nalet.chino.mobile.ui.addons.AddonSearchGroup
+import cloud.nalet.chino.mobile.ui.addons.rememberSearchGroups
 import cloud.nalet.chino.mobile.ui.person.PersonAvatar
 import cloud.nalet.chino.mobile.ui.person.titleCount
 import cloud.nalet.chino.mobile.ui.slots.ExtensionSlot
@@ -93,8 +98,12 @@ import kotlinx.coroutines.flow.asStateFlow
  * "· N titles" + their portrait (initials without one). Tapping a person
  * opens the Person / Filmography surface.
  *
- * A search that finds no titles and no people shows what addons contribute
- * to the `search.empty` slot, the query carried as {q} ([ExtensionSlot]).
+ * After the library's own results stand the groups of the server's addons
+ * (docs/chino, addons in the apps, 19.5.1; [rememberSearchGroups]): asked
+ * with the same words, and shown when they are answered, never holding the
+ * library's back. A search that finds no titles and no people then shows
+ * what addons contribute to the `search.empty` slot, the query carried as
+ * {q} ([ExtensionSlot]).
  */
 @Composable
 fun SearchResultsSection(
@@ -111,6 +120,8 @@ fun SearchResultsSection(
 
     // "try again" asks once more for the same words.
     var attempt by remember { mutableStateOf(0) }
+    // The words the library's search answered for last.
+    var searchedFor by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(query, attempt) {
         if (query.isBlank()) {
             state.value = SearchState.Idle
@@ -119,6 +130,7 @@ fun SearchResultsSection(
         }
         delay(250)
         state.value = SearchState.Loading
+        searchedFor = null
         // Titles and people in one answer, the titles in the server's order.
         // People stay a best-effort sidebar: none when they could not be had,
         // and never a reason to blank the titles.
@@ -128,7 +140,13 @@ fun SearchResultsSection(
             onSuccess = { SearchState.Ready(it) },
             onFailure = { SearchState.Error(it.loadFailure(singleThing = false), it.loadDetails()) },
         )
+        searchedFor = query
     }
+
+    // The groups of the server's addons for the same words; a screen reader
+    // hears them once the library's search is done for the words.
+    val libraryDone = (ui is SearchState.Ready || ui is SearchState.Error) && searchedFor == query
+    val addonGroups = rememberSearchGroups(query, libraryDone)
 
     val baseUrl = container.config.apiBaseUrl.trimEnd('/')
     val token = streamToken ?: ""
@@ -137,91 +155,107 @@ fun SearchResultsSection(
     val castAndCrewAt = searchGroupOrder(titlesFound = (ui as? SearchState.Ready)?.items?.size, peopleFound = people.size)
         .indexOf(SearchGroup.CastAndCrew)
 
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 168.dp),
-        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        // Cast & crew — the matching people, across the grid's width.
-        val castAndCrew = {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                PeopleSection(
-                    people = people,
-                    portraitUrl = { person ->
-                        if (person.hasProfile) artworkUrl(baseUrl, person.profileUrl, token) else null
-                    },
-                    onPersonClick = onPersonSelected,
-                )
-            }
-        }
-        if (castAndCrewAt == 0) castAndCrew()
-
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            val count = (ui as? SearchState.Ready)?.items?.size ?: 0
-            // SearchPage.tsx's headline: `h1.text-2xl font-semibold`.
-            Text(
-                text = when (ui) {
-                    SearchState.Idle -> "Search the chino catalogue…"
-                    SearchState.Loading -> "Searching for \"$query\"…"
-                    is SearchState.Ready -> when (count) {
-                        0 -> "No results for \"$query\""
-                        1 -> "1 result for \"$query\""
-                        else -> "$count results for \"$query\""
-                    }
-                    is SearchState.Error -> "Results for \"$query\""
-                },
-                color = Color.White,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.SemiBold,
-                style = ChinoHeading,
-                modifier = Modifier.padding(bottom = 8.dp),
-            )
-        }
-
-        when (val s = ui) {
-            SearchState.Idle -> {}
-            SearchState.Loading -> item(span = { GridItemSpan(maxLineSpan) }) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
-                    contentAlignment = Alignment.Center,
-                ) { CircularProgressIndicator(color = ChinoCloudBlue) }
-            }
-            // The design system's "couldn't load": what, why - the reason
-            // only - and "try again"; the status under details. A refused
-            // sign-in is the sign-in, no access its own heading.
-            is SearchState.Error -> item(span = { GridItemSpan(maxLineSpan) }) {
-                cloud.nalet.chino.mobile.ui.components.ListCouldntLoad(
-                    title = "couldn't load the results",
-                    failure = s.failure,
-                    details = s.details,
-                    onTryAgain = { attempt += 1 },
-                    modifier = Modifier.padding(vertical = 32.dp),
-                )
-            }
-            is SearchState.Ready -> {
-                // As the server ranked them, best first: films and series together.
-                items(s.items, key = { it.id }) { item ->
-                    SearchCard(
-                        item = item,
-                        baseUrl = baseUrl,
-                        streamToken = token,
-                        onClick = { onItemSelected(item.id) },
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            // The posters' width is the one a group's cards take (searchPosterWidth).
+            columns = GridCells.Adaptive(minSize = SEARCH_POSTER_MIN_DP.dp),
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(SEARCH_POSTER_GAP_DP.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            // Cast & crew — the matching people, across the grid's width.
+            val castAndCrew = {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    PeopleSection(
+                        people = people,
+                        portraitUrl = { person ->
+                            if (person.hasProfile) artworkUrl(baseUrl, person.profileUrl, token) else null
+                        },
+                        onPersonClick = onPersonSelected,
                     )
                 }
-                // No titles and no people: what addons offer for a search
-                // that found nothing — nothing on a server without them. Not
-                // after a failed search: a catalogue that could not be asked
-                // is not one without the title.
-                if (s.items.isEmpty() && people.isEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        ExtensionSlot(slot = SLOT_SEARCH_EMPTY, vars = mapOf("q" to query))
+            }
+            if (castAndCrewAt == 0) castAndCrew()
+
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                val count = (ui as? SearchState.Ready)?.items?.size ?: 0
+                // SearchPage.tsx's headline: `h1.text-2xl font-semibold`.
+                Text(
+                    text = when (ui) {
+                        SearchState.Idle -> "Search the chino catalogue…"
+                        SearchState.Loading -> "Searching for \"$query\"…"
+                        is SearchState.Ready -> when (count) {
+                            0 -> "No results for \"$query\""
+                            1 -> "1 result for \"$query\""
+                            else -> "$count results for \"$query\""
+                        }
+                        is SearchState.Error -> "Results for \"$query\""
+                    },
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    style = ChinoHeading,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
+
+            when (val s = ui) {
+                SearchState.Idle -> {}
+                SearchState.Loading -> item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { CircularProgressIndicator(color = ChinoCloudBlue) }
+                }
+                // The design system's "couldn't load": what, why - the reason
+                // only - and "try again"; the status under details. A refused
+                // sign-in is the sign-in, no access its own heading.
+                is SearchState.Error -> item(span = { GridItemSpan(maxLineSpan) }) {
+                    cloud.nalet.chino.mobile.ui.components.ListCouldntLoad(
+                        title = "couldn't load the results",
+                        failure = s.failure,
+                        details = s.details,
+                        onTryAgain = { attempt += 1 },
+                        modifier = Modifier.padding(vertical = 32.dp),
+                    )
+                }
+                is SearchState.Ready -> {
+                    // As the server ranked them, best first: films and series together.
+                    items(s.items, key = { it.id }) { item ->
+                        SearchCard(
+                            item = item,
+                            baseUrl = baseUrl,
+                            streamToken = token,
+                            onClick = { onItemSelected(item.id) },
+                        )
                     }
                 }
             }
+            if (castAndCrewAt > 0) castAndCrew()
+
+            // The groups of the server's addons, after the library's own
+            // results and before an addon's buttons: each that shows, across
+            // the grid's width.
+            addonGroups.groups.forEach { group ->
+                item(key = "addon-group ${group.key}", span = { GridItemSpan(maxLineSpan) }) {
+                    AddonSearchGroup(group)
+                }
+            }
+
+            // No titles and no people: what addons offer for a search that
+            // found nothing — nothing on a server without them. Not after a
+            // failed search: a catalogue that could not be asked is not one
+            // without the title.
+            val found = ui as? SearchState.Ready
+            if (found != null && found.items.isEmpty() && people.isEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    ExtensionSlot(slot = SLOT_SEARCH_EMPTY, vars = mapOf("q" to query))
+                }
+            }
         }
-        if (castAndCrewAt > 0) castAndCrew()
+        // Said after the library's results, as the groups are answered.
+        SaidPolitely(addonGroups.said)
     }
 }
 

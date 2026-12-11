@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import cloud.nalet.chino.mobile.data.addons.Badge
 import cloud.nalet.chino.mobile.data.addons.COULDNT_LOAD_PAGE
 import cloud.nalet.chino.mobile.data.addons.Card
+import cloud.nalet.chino.mobile.data.addons.HEADING_DOT
 import cloud.nalet.chino.mobile.data.addons.ContentOpen
 import cloud.nalet.chino.mobile.data.addons.NOTHING_HERE_YET
 import cloud.nalet.chino.mobile.data.addons.StatusState
@@ -93,9 +94,6 @@ typealias OnOpen = (ContentOpen) -> Unit
 
 /** The text "Loading", as a screen reader hears a page that loads. */
 const val LOADING_NAME = "Loading"
-
-/** The words of a heading's dot, between the addon's name and the title. */
-internal const val HEADING_DOT = " · "
 
 /** The heading's words: "requests · not in the library". */
 fun headingText(addonTitle: String, title: String): String = "$addonTitle$HEADING_DOT$title"

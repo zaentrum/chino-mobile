@@ -3,6 +3,8 @@ package cloud.nalet.chino.mobile.ui.detail
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.style.TextAlign
+import cloud.nalet.chino.mobile.data.addons.sectionTitleId
+import cloud.nalet.chino.mobile.ui.addons.TitleSections
 import cloud.nalet.chino.mobile.data.downloads.hasDownloadControl
 import cloud.nalet.chino.mobile.data.model.episodeCode
 import cloud.nalet.chino.mobile.data.model.fileEntries
@@ -623,6 +625,14 @@ private fun ReadyContent(
                         streamToken = ready.streamToken,
                         onItemClick = { id -> onItemNavigate?.invoke(id) },
                     )
+                }
+                // The sections of the server's addons, after "More like
+                // this" or last: asked once the page's own parts show - a
+                // page is Ready with them - for the title, or an episode's
+                // show (docs/chino, addons in the apps, 19.5.2). Not on the
+                // page from the phone: the server can't be reached.
+                if (ready.offline == null) {
+                    sectionTitleId(item.kind, item.parentId, item.id)?.let { TitleSections(it) }
                 }
                 Box(modifier = Modifier.height(32.dp))
             }

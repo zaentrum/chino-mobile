@@ -21,7 +21,6 @@ import cloud.nalet.chino.mobile.data.addons.Place
 import cloud.nalet.chino.mobile.data.addons.ScopeTimers
 import cloud.nalet.chino.mobile.data.addons.Shown
 import cloud.nalet.chino.mobile.data.addons.Template
-import cloud.nalet.chino.mobile.data.addons.cardsShown
 import cloud.nalet.chino.mobile.data.addons.contentPath
 import cloud.nalet.chino.mobile.data.addons.readContent
 import cloud.nalet.chino.mobile.data.addons.serverOrigin
@@ -40,36 +39,23 @@ import cloud.nalet.chino.mobile.data.addons.serverOrigin
 internal fun AppContainer.picturesOrigin(): String? = serverOrigin(config.apiBaseUrl)
 
 /**
- * [contribution] in its [place], with the [values] the place hands over:
- * `words`, `title`, or an open's values. [onCount] hears how many cards the
- * place shows, 0 while it shows none - a group's count, which search says
- * to a screen reader; [onGone] that the contribution is no longer there for
- * the person (a page goes back one step). On a phone a page's own name is in
- * the bar above it, so a page for one thing has no byline of its own.
+ * The read of [contribution] for its [place], with the [values] the place
+ * hands over - `words`, `title`, or an open's values - asked when it enters
+ * the composition and stopped when it leaves: for as long as the place
+ * shows, and again for other values or another account. Held where the
+ * place is, so a group in search keeps its answer while the grid scrolls it
+ * out of sight and back.
  */
 @Composable
-fun AddonContent(
-    contribution: Contribution,
-    place: Place,
-    values: Map<String, String> = emptyMap(),
-    cardWidth: Dp = 128.dp,
-    cardGap: Dp = 16.dp,
-    headingSize: Int = 24,
-    onOpen: OnOpen? = null,
-    onAction: OnAction? = null,
-    busy: Busy? = null,
-    onCount: ((Int) -> Unit)? = null,
-    onGone: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
-) {
+fun rememberContentPlace(contribution: Contribution, place: Place, values: Map<String, String> = emptyMap()): ContentPlace {
     val container = LocalAppContainer.current
     val scope = rememberCoroutineScope()
     val accountId by container.accountStore.activeAccountId.collectAsState(initial = null)
     val accountNow by rememberUpdatedState(accountId)
     // One read for one address: the template, the addon, the key and the
-    // values, for the account signed in.
+    // values, on the server connected, for the account signed in.
     val address = "${contribution.template.wire} ${contentPath(contribution, values)}"
-    val reads = remember(address, accountId) {
+    val reads = remember(container, address, accountId) {
         ContentPlace(
             scope = scope,
             timers = ScopeTimers(scope),
@@ -90,10 +76,53 @@ fun AddonContent(
         reads.open()
         onDispose { reads.close() }
     }
+    return reads
+}
+
+/**
+ * [contribution] in its [place], with the [values] the place hands over
+ * ([rememberContentPlace]). [onGone] hears that the contribution is no
+ * longer there for the person (a page goes back one step).
+ */
+@Composable
+fun AddonContent(
+    contribution: Contribution,
+    place: Place,
+    values: Map<String, String> = emptyMap(),
+    cardWidth: Dp = 128.dp,
+    cardGap: Dp = 16.dp,
+    headingSize: Int = 24,
+    onOpen: OnOpen? = null,
+    onAction: OnAction? = null,
+    busy: Busy? = null,
+    onGone: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val reads = rememberContentPlace(contribution, place, values)
     val shown by reads.shown.collectAsState()
-    val count = cardsShown(shown)
-    LaunchedEffect(count) { onCount?.invoke(count) }
     LaunchedEffect(shown is Shown.Gone) { if (shown is Shown.Gone) onGone?.invoke() }
+    AddonShown(contribution, shown, onRetry = reads::retry, cardWidth, cardGap, headingSize, onOpen, onAction, busy, modifier)
+}
+
+/**
+ * What [contribution]'s place shows ([shown]), drawn with its template, in
+ * its state. On a phone a page's own name is in the bar above it, so a page
+ * for one thing has no byline of its own.
+ */
+@Composable
+fun AddonShown(
+    contribution: Contribution,
+    shown: Shown,
+    onRetry: () -> Unit,
+    cardWidth: Dp = 128.dp,
+    cardGap: Dp = 16.dp,
+    headingSize: Int = 24,
+    onOpen: OnOpen? = null,
+    onAction: OnAction? = null,
+    busy: Busy? = null,
+    modifier: Modifier = Modifier,
+) {
+    val container = LocalAppContainer.current
     val origin = remember(container) { container.picturesOrigin() }
 
     Column(modifier = modifier) {
@@ -108,7 +137,7 @@ fun AddonContent(
                 cardWidth = cardWidth,
             )
             is Shown.Empty -> AddonEmpty(s.sentence)
-            is Shown.Failed -> AddonFailed(s.reason, onRetry = { reads.retry() })
+            is Shown.Failed -> AddonFailed(s.reason, onRetry = onRetry)
             is Shown.Drawn -> when (val content = s.content) {
                 is ContributionContent.Cards -> CardsTemplate(
                     addonTitle = contribution.addonTitle,
