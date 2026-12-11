@@ -52,6 +52,22 @@ data class ServerConfigBlob(
     /** What the connected server said of its features the last time it
      *  answered /api/config ([ServerConfigStore.watchlistKindsBlocking]). */
     @SerialName("features") val features: KeptServerFeatures? = null,
+    /** The list of what the server's addons add, of one server and one
+     *  account: the one connected and signed in when it was answered
+     *  ([ServerConfigStore.contributionsBlocking]). */
+    @SerialName("contributions") val contributions: KeptContributions? = null,
+)
+
+/** The list of what the server at [baseUrl]'s addons add for the account
+ *  [accountId], as it was answered - its ETag ([tag]) and its body - kept so
+ *  that it is drawn at once while it is asked again. Every field has a
+ *  default, as [KeptServerFeatures]' do. */
+@Serializable
+data class KeptContributions(
+    @SerialName("base_url") val baseUrl: String = "",
+    @SerialName("account") val accountId: String = "",
+    @SerialName("tag") val tag: String = "",
+    @SerialName("body") val body: String = "",
 )
 
 /** What the server at [baseUrl] said of its features the last time it
@@ -144,6 +160,14 @@ interface ServerConfigStore {
     /** Keeps what the server at [baseUrl] said ([watchlistKindsBlocking]):
      *  one server's, the one connected. */
     suspend fun saveWatchlistKinds(baseUrl: String, on: Boolean) {}
+
+    /** The one list of what a server's addons add the phone keeps, of
+     *  whichever server and account it was answered for; null for none.
+     *  Another server saved, or the server forgotten, takes it with it. */
+    fun contributionsBlocking(): KeptContributions? = null
+
+    /** Keeps [kept] in the place of any other list; null drops the one kept. */
+    suspend fun saveContributions(kept: KeptContributions?) {}
 }
 
 /** Per-platform factory — Android gives us a Context, iOS gives us a suite

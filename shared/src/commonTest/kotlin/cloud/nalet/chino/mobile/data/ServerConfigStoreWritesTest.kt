@@ -85,6 +85,38 @@ class ServerConfigStoreWritesTest {
     }
 
     @Test
+    fun theKeptListOfWhatTheAddonsAddGoesWithItsServer() = runTest {
+        val store = SlowStore()
+        val one = ServerConfig(baseUrl = "https://media.example.com/api", issuer = "", clientId = "chino")
+        val two = ServerConfig(baseUrl = "https://other.example.org/api", issuer = "", clientId = "chino")
+        val kept = KeptContributions(baseUrl = one.baseUrl, accountId = "anna", tag = "\"t1\"", body = "{}")
+        store.save(one)
+        store.saveContributions(kept)
+        assertEquals(kept, store.contributionsBlocking())
+
+        // Its config refreshed, with or without the trailing slash: kept.
+        store.save(one.copy(baseUrl = "${one.baseUrl}/"))
+        assertEquals(kept, store.contributionsBlocking())
+
+        // Another account's list takes its place; none drops it.
+        val ben = kept.copy(accountId = "ben", tag = "\"t2\"")
+        store.saveContributions(ben)
+        assertEquals(ben, store.contributionsBlocking())
+        store.saveContributions(null)
+        assertNull(store.contributionsBlocking())
+
+        // A change of server: gone.
+        store.saveContributions(kept)
+        store.save(two)
+        assertNull(store.contributionsBlocking())
+
+        // The server forgotten: gone too.
+        store.saveContributions(kept.copy(baseUrl = two.baseUrl))
+        store.clear()
+        assertNull(store.contributionsBlocking())
+    }
+
+    @Test
     fun whatTheServerOffersAndAnAccountsChoiceWrittenAtOnceAreBothKept() = runTest {
         val store = SlowStore()
         val server = "https://media.example.com"

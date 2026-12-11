@@ -31,6 +31,10 @@ data class ServerFeatures(
      *  by kind (changes 8.C18 and 16.C25 of the specification); off where
      *  the server doesn't say. */
     @SerialName("watchlist_kinds") val watchlistKinds: Boolean = false,
+    /** The server serves what its addons add to the apps, at portal-api's
+     *  /api/portal/contributions/chino (19.4.1): without it the app asks
+     *  nothing of them. Off where the server doesn't say. */
+    val extensions: Boolean = false,
 )
 
 @Serializable

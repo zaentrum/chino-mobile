@@ -7,6 +7,16 @@ import cloud.nalet.chino.mobile.data.account.ACCOUNT_DELETION_NOT_REACHED
 import cloud.nalet.chino.mobile.data.account.AccountLeft
 import cloud.nalet.chino.mobile.data.account.accountDeletionAnswer
 import cloud.nalet.chino.mobile.data.account.deleteAccountThenSignOut
+import cloud.nalet.chino.mobile.data.addons.ContributionsHttp
+import cloud.nalet.chino.mobile.data.addons.ContributionsParts
+import cloud.nalet.chino.mobile.data.addons.ContributionsStore
+import cloud.nalet.chino.mobile.data.addons.KeptList
+import cloud.nalet.chino.mobile.data.addons.KeptLists
+import cloud.nalet.chino.mobile.data.addons.ListAnswer
+import cloud.nalet.chino.mobile.data.addons.ListSubject
+import cloud.nalet.chino.mobile.data.downloads.Reach
+import cloud.nalet.chino.mobile.data.model.acceptLanguage
+import cloud.nalet.chino.mobile.preferredLanguageTags
 import cloud.nalet.chino.mobile.data.api.ChinoApi
 import cloud.nalet.chino.mobile.data.api.HttpClientFactory
 import cloud.nalet.chino.mobile.data.api.forgetBearer
@@ -361,6 +371,70 @@ class AppContainer(
      *  signed-in account changes. */
     val notices: NoticesRepository by lazy { NoticesRepository(chinoApi, appScope) }
 
+    /** portal-api's contribution routes on this server's origin, with the
+     *  bearer each call is given and no redirect followed. */
+    val contributionsHttp: ContributionsHttp by lazy {
+        ContributionsHttp(HttpClientFactory.createContributions(), config.apiBaseUrl) { acceptLanguage(preferredLanguageTags()) }
+    }
+
+    /**
+     * What the server's addons add, for the account signed in (19.8): the
+     * list of this server and that account, kept on the phone with them and
+     * dropped when either changes; nothing while the server can't be
+     * reached. Asked by [cloud.nalet.chino.mobile.ui.addons.ContributionsReading].
+     */
+    val contributions: ContributionsStore by lazy {
+        val server = serverBase
+        ContributionsStore(
+            object : ContributionsParts {
+                override fun offered(): Boolean = serverReach.features.value?.extensions == true
+
+                override suspend fun learnOffered() {
+                    if (serverReach.features.value == null) runCatching { serverReach.check() }
+                }
+
+                override fun subject(): ListSubject? = accountNow()?.let { ListSubject(server, it) }
+
+                override fun serverUnreachable(): Boolean = serverReach.state.value == Reach.Unreachable
+
+                override suspend fun bearer(account: String): String? = runCatching { bearerWhileActive(account) }.getOrNull()
+
+                override suspend fun fetch(bearer: String, tag: String?): ListAnswer = contributionsHttp.list(bearer, tag)
+
+                override val kept: KeptLists = object : KeptLists {
+                    override fun read(): KeptList? =
+                        serverConfigStore.contributionsBlocking()?.let { KeptList(it.baseUrl, it.accountId, it.tag, it.body) }
+
+                    override suspend fun keep(copy: KeptList) =
+                        serverConfigStore.saveContributions(KeptContributions(copy.server, copy.account, copy.tag, copy.body))
+
+                    override suspend fun drop(subject: ListSubject) {
+                        if (read()?.subject == subject) serverConfigStore.saveContributions(null)
+                    }
+
+                    override suspend fun dropAllBut(subject: ListSubject?) {
+                        val kept = read() ?: return
+                        if (kept.subject != subject) serverConfigStore.saveContributions(null)
+                    }
+                }
+            },
+        ).also { store ->
+            // Another account signed in, or none: the other's list goes.
+            appScope.launch { accountStore.activeAccountId.collect { store.accountChanged() } }
+            // The server out of reach shows none; back, the list is asked again.
+            appScope.launch {
+                var was = serverReach.state.value
+                serverReach.state.collect { reach ->
+                    store.reachChanged()
+                    if (reach == Reach.Reachable && was == Reach.Unreachable) runCatching { store.read() }
+                    was = reach
+                }
+            }
+            // What the server offers, once it said it.
+            appScope.launch { serverReach.features.collect { store.reachChanged() } }
+        }
+    }
+
     /** The subtitle languages the server is set up for, asked once for the
      *  graph's life - a server, a session - and kept: the subtitles menu's
      *  top level after the viewer's own language. The last answer is kept
@@ -506,6 +580,8 @@ class AppContainer(
         // The copy of its choices goes with it, once it is no longer signed
         // in: no read begun meanwhile brings the copy back.
         accountSettings.forget(accountId)
+        // Its list of what the addons add, too (19.8).
+        contributions.forget(accountId)
         if (!wasActive) return false
         http.forgetBearer()
         streamTokenManager.invalidate()

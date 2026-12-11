@@ -123,6 +123,22 @@ internal fun HttpClientConfig<*>.apiTimeouts() {
 internal expect fun HttpClientEngineConfig.shareConnections()
 
 /**
+ * The engine follows no redirect of its own: Android's OkHttp would, on the
+ * shared connections ([shareConnections]), with the request's headers. iOS's
+ * engine hands every redirect to Ktor, which [HttpClientFactory.createContributions]
+ * tells to follow none.
+ */
+internal expect fun HttpClientEngineConfig.followNoRedirects()
+
+/** How the contributions client talks, whatever its engine: no redirect
+ *  followed, and every status an answer ([HttpClientFactory.createContributions]). */
+internal fun HttpClientConfig<*>.contributionsClient() {
+    followRedirects = false
+    expectSuccess = false
+    apiTimeouts()
+}
+
+/**
  * Drops the bearer the Auth plugin holds. The plugin keeps what loadTokens
  * returned first (until a 401 renews it), so after the active account
  * changes it would go on sending the previous one's token; the next request
@@ -179,6 +195,21 @@ object HttpClientFactory {
             connectTimeoutMillis = 6_000
             requestTimeoutMillis = 15_000
         }
+    }
+
+    /**
+     * The client of portal-api's contribution routes
+     * ([cloud.nalet.chino.mobile.data.addons.ContributionsHttp]): it carries
+     * the bearer each call is given and nothing of its own, follows no
+     * redirect - neither Ktor's nor the engine's own - and throws on no
+     * status: a 3xx, a 4xx and a 5xx are answers the caller reads.
+     */
+    fun createContributions(): HttpClient = HttpClient {
+        engine {
+            shareConnections()
+            followNoRedirects()
+        }
+        contributionsClient()
     }
 
     /** Unauthenticated client used by [cloud.nalet.chino.mobile.data.auth.OidcDeviceClient]

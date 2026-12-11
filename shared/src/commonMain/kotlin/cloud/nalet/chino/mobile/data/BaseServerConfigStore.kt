@@ -69,6 +69,7 @@ abstract class BaseServerConfigStore : ServerConfigStore {
                 config = config,
                 watchlistByKind = blob.watchlistByKind.takeIf { same },
                 features = blob.features.takeIf { same },
+                contributions = blob.contributions.takeIf { same },
             ),
         )
     }
@@ -77,7 +78,16 @@ abstract class BaseServerConfigStore : ServerConfigStore {
         // Keep recents so the user can re-pick a recent after "Change server".
         // A server's subtitle languages go with it, its accounts' choices and
         // what it said it offers.
-        writeBlob(readBlobBlocking().copy(config = null, subtitleLanguages = null, watchlistByKind = null, features = null))
+        writeBlob(
+            readBlobBlocking().copy(config = null, subtitleLanguages = null, watchlistByKind = null, features = null, contributions = null),
+        )
+    }
+
+    override fun contributionsBlocking(): KeptContributions? = readBlobBlocking().contributions
+
+    override suspend fun saveContributions(kept: KeptContributions?) = writes.withLock {
+        val blob = readBlobBlocking()
+        if (blob.contributions != kept) writeBlob(blob.copy(contributions = kept))
     }
 
     override fun watchlistKindsBlocking(baseUrl: String): Boolean? =

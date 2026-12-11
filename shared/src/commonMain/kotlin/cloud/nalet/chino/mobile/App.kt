@@ -33,6 +33,7 @@ import cloud.nalet.chino.mobile.ui.auth.StartOverWhenAccountDeleted
 import cloud.nalet.chino.mobile.ui.downloads.ProvideDeviceKind
 import cloud.nalet.chino.mobile.ui.shell.Section
 import cloud.nalet.chino.mobile.ui.notices.NoticesPolling
+import cloud.nalet.chino.mobile.ui.addons.ContributionsReading
 import cloud.nalet.chino.mobile.ui.onboarding.AddServerScreen
 import cloud.nalet.chino.mobile.ui.player.AutoCloseGuard
 import cloud.nalet.chino.mobile.ui.player.HoldInputAfterAutoClose
@@ -190,6 +191,10 @@ fun App(
                     // the navigator — whichever screen it shows — while the
                     // app is in the foreground.
                     NoticesPolling()
+                    // What the server's addons add, asked for the same way
+                    // (19.8): once signed in, in front again, and every five
+                    // minutes while in front.
+                    ContributionsReading()
                     // Short confirmations, over whichever screen shows.
                     cloud.nalet.chino.mobile.ui.components.ToastHost(container.toasts)
                 }

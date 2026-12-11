@@ -59,6 +59,7 @@ suspend fun signOutOfThisPhone(container: AppContainer, accountId: String, casti
     dropDownloadsOf(container, accountId)
     container.accountStore.remove(accountId)
     container.accountSettings.forget(accountId)
+    container.contributions.forget(accountId)
 }
 
 /** [accountId] removed from this phone in the account picker: as a
@@ -77,6 +78,7 @@ suspend fun removeFromThisPhone(container: AppContainer, accountId: String, cast
 suspend fun signInAgain(container: AppContainer, accountId: String) = toItsEnd {
     leaveCastingOf(container, accountId)
     container.accountStore.remove(accountId)
+    container.contributions.forget(accountId)
 }
 
 /** [to] made the account signed in, in [from]'s place where another was:

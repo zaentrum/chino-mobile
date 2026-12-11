@@ -23,3 +23,12 @@ internal actual fun HttpClientEngineConfig.shareConnections() {
     // when it closes, and the player's must go on.
     (this as? OkHttpConfig)?.preconfigured = SharedConnections.client.newBuilder().dispatcher(Dispatcher()).build()
 }
+
+internal actual fun HttpClientEngineConfig.followNoRedirects() {
+    // Applied over the client shareConnections gave: OkHttp follows a
+    // redirect by itself unless told not to.
+    (this as? OkHttpConfig)?.config {
+        followRedirects(false)
+        followSslRedirects(false)
+    }
+}

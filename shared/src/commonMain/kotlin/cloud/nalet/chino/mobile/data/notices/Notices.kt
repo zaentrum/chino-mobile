@@ -239,6 +239,20 @@ private fun daysInMonth(year: Int, month: Int): Int = when (month) {
     else -> 31
 }
 
+/**
+ * The day of a time, short, as [ageText] says it from a week on: "28 Oct",
+ * with its year where it isn't this one, "28 Oct 2025" - in the zone
+ * [utcOffsetMillis] gives for each instant (the device's; UTC when none is
+ * given). "" for a time that is none.
+ */
+fun dayText(time: String, now: Long, utcOffsetMillis: (Long) -> Long = { 0L }): String {
+    val t = parseInstant(time) ?: return ""
+    val day = civilDate((t + utcOffsetMillis(t)).floorDiv(DAY))
+    val thisYear = civilDate((now + utcOffsetMillis(now)).floorDiv(DAY)).year
+    val text = "${day.day} ${MONTHS[day.month - 1]}"
+    return if (day.year == thisYear) text else "$text ${day.year}"
+}
+
 /** Days since 1970-01-01 of a Gregorian date (Howard Hinnant's
  *  days_from_civil). */
 private fun daysFromCivil(year: Int, month: Int, day: Int): Long {
