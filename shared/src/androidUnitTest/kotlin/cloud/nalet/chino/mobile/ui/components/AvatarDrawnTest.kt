@@ -15,11 +15,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Density
@@ -162,16 +160,13 @@ class AvatarDrawnTest {
     @Test
     fun change3_C12_aScreenReaderHearsWhoseAvatarItIsNotItsLetters() {
         screenReaderOn(compose.activity)
-        var presses = 0
-        show { Avatar("Alex Urban", "alex.urban@example.com", onClick = { presses++ }) }
-        val avatar = compose.onNode(hasContentDescription("Avatar for Alex Urban") and hasClickAction())
+        show { Avatar("Alex Urban", "alex.urban@example.com") }
+        val avatar = compose.onNode(hasContentDescription("Avatar for Alex Urban"))
         val said = checkNotNull(AccessibilityNodes(compose.activity).of(avatar.fetchSemanticsNode()))
         assertEquals("Avatar for Alex Urban", said.contentDescription)
         assertEquals(null, said.text)
         assertEquals(0, said.childCount, "nothing of its own under it")
         compose.onAllNodes(hasText("au")).assertCountEquals(0)
-        avatar.performClick()
-        assertEquals(1, presses)
     }
 
     @Test

@@ -15,6 +15,7 @@ import cloud.nalet.chino.mobile.data.addons.BarName
 import cloud.nalet.chino.mobile.data.addons.Contribution
 import cloud.nalet.chino.mobile.data.addons.Slot
 import cloud.nalet.chino.mobile.data.addons.Template
+import cloud.nalet.chino.mobile.ui.shell.AddonPageItem
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,7 +26,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * 19.C15: an addon's page's bar and its item where the avatar leads, at twice
+ * 19.C15: an addon's page's bar and its item in the avatar's menu, at twice
  * the font size, as a person who set the largest text sees them: the page's
  * title whole, the addon's name cut first, and an item's words wrapped, not
  * cut.
@@ -78,7 +79,7 @@ class AddonPagesScaleTest {
     }
 
     @Test
-    fun anItemWhereTheAvatarLeadsWrapsItsWords() {
+    fun anItemInTheAvatarsMenuWrapsItsWords() {
         val c = Contribution(
             addon = "sample",
             addonTitle = "Sample addon",

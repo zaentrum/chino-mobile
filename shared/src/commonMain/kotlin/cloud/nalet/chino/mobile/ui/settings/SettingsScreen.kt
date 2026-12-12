@@ -76,16 +76,9 @@ import cloud.nalet.chino.mobile.data.auth.Account
 import cloud.nalet.chino.mobile.feedback.captureScreenshot
 import cloud.nalet.chino.mobile.ui.auth.AccountPickerScreen
 import cloud.nalet.chino.mobile.ui.auth.AuthScreen
+import cloud.nalet.chino.mobile.ui.auth.SignOutQuestion
+import cloud.nalet.chino.mobile.ui.auth.rememberSignOut
 import cloud.nalet.chino.mobile.ui.downloads.DownloadSettings
-import cloud.nalet.chino.mobile.ui.downloads.DownloadsGoQuestion
-import cloud.nalet.chino.mobile.ui.downloads.LocalDeviceKind
-import cloud.nalet.chino.mobile.ui.downloads.downloadsOf
-import cloud.nalet.chino.mobile.ui.downloads.signOutOfThisPhone
-import cloud.nalet.chino.mobile.ui.downloads.asksBeforeLeaving
-import cloud.nalet.chino.mobile.ui.downloads.withCastingSentence
-import cloud.nalet.chino.mobile.data.downloads.DownloadsSummary
-import cloud.nalet.chino.mobile.data.downloads.SIGN_OUT_TITLE
-import cloud.nalet.chino.mobile.data.downloads.yourDownloadsGoSentence
 import cloud.nalet.chino.mobile.ui.feedback.BugReportDialog
 import cloud.nalet.chino.mobile.ui.onboarding.AddServerScreen
 import cloud.nalet.chino.mobile.ui.profile.ProfileScreen
@@ -121,14 +114,7 @@ fun SettingsSection() {
     // out underneath. Non-null = dialog open.
     var deleteTarget by remember { mutableStateOf<Account?>(null) }
 
-    // The question before a sign-out that deletes the account's downloads:
-    // what goes, non-null while it is open.
-    var signOutDownloads by remember { mutableStateOf<DownloadsSummary?>(null) }
-    // A sign-out runs to its end once started (the TV's last position
-    // written first, up to a few seconds): busy until the screen goes, and
-    // no second one meanwhile.
-    var signingOut by remember { mutableStateOf(false) }
-    val device = LocalDeviceKind.current
+    val signOut = rememberSignOut()
     // What the server offers: a bug report goes only where it takes them.
     val features by container.serverReach.features.collectAsState()
     // The server's subtitle languages (GET /subtitles/languages), asked once
@@ -158,18 +144,6 @@ fun SettingsSection() {
             watchlistSwitch.opened()
         }
     }
-    val signOut: (castingSaid: Boolean) -> Unit = { castingSaid ->
-        val id = activeAccount?.id
-        if (id != null && !signingOut) {
-            signingOut = true
-            scope.launch {
-                signOutOfThisPhone(container, id, castingSaid)
-                val remaining = container.accountStore.snapshotBlocking().accounts
-                if (remaining.isEmpty()) nav.replaceAll(AuthScreen())
-                else nav.replaceAll(AccountPickerScreen())
-            }
-        }
-    }
 
     // Outer Box so the bug-report dialog can scrim the whole content area
     // (same overlay pattern as AccountPicker's ConfirmRemoveDialog).
@@ -195,7 +169,7 @@ fun SettingsSection() {
                 modifier = Modifier.padding(bottom = 8.dp),
             )
             SectionHeading("Account")
-            // Profile entry — name/email + watch history, mirrors the TopBar avatar.
+            // Profile entry — name/email + watch history, as "account" in the avatar's menu.
             ActionRow(
                 // "account", the word for who is watching (docs/chino words).
                 label = "Your account",
@@ -216,12 +190,8 @@ fun SettingsSection() {
             ActionRow(
                 label = "Sign out",
                 subtitle = activeAccount?.displayName ?: "Sign out of this account",
-                enabled = !signingOut,
-                onClick = {
-                    // Its downloads go with it: asked first. None: as before.
-                    val summary = activeAccount?.id?.let { downloadsOf(container, it) }
-                    if (asksBeforeLeaving(summary, container, activeAccount?.id)) signOutDownloads = summary ?: DownloadsSummary(0, 0L) else signOut(false)
-                },
+                enabled = !signOut.running,
+                onClick = signOut::press,
             )
             // Delete the active account on the server — asked first, in a
             // destructive dialog; signed out only once the server deleted it.
@@ -346,20 +316,7 @@ fun SettingsSection() {
             )
         }
 
-        signOutDownloads?.let { summary ->
-            // While it casts: casting stops too, the question says.
-            val id = activeAccount?.id.orEmpty()
-            val casting = container.castingDeviceOf(id) != null
-            DownloadsGoQuestion(
-                title = SIGN_OUT_TITLE,
-                sentence = withCastingSentence(if (summary.isEmpty) "" else yourDownloadsGoSentence(summary, device), container, id),
-                // The question stays, its danger button busy, until the
-                // sign-out is done and the screen goes.
-                onConfirm = { signOut(casting) },
-                onDismiss = { signOutDownloads = null },
-                busy = signingOut,
-            )
-        }
+        SignOutQuestion(signOut)
         deleteTarget?.let { account ->
             DeleteAccountDialog(
                 account = account,

@@ -94,7 +94,7 @@ import kotlinx.coroutines.launch
  * couldn't be read, it couldn't load. Once the list is known without it, or
  * its read answers that it is gone - switched off, or the addon removed - the
  * app goes back one step, and the list is asked again, so the page leaves
- * the screen the avatar opens (19.12).
+ * the avatar's menu (19.12).
  */
 
 /** An addon's page over the screen that opened it: [pageAddon]'s
@@ -146,8 +146,8 @@ fun AddonPage(route: AddonRoute, onBack: () -> Unit, onTab: (Section) -> Unit) {
     val gone: () -> Unit = {
         if (!left) {
             left = true
-            // Asked again beyond the page, so that it leaves the account
-            // page's list of pages, and the menu forgets it.
+            // Asked again beyond the page, so that it leaves the avatar's
+            // menu.
             container.appScope.launch { runCatching { container.contributions.read() } }
             back()
         }
