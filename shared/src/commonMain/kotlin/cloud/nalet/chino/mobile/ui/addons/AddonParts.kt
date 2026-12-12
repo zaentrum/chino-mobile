@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -53,6 +54,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cloud.nalet.chino.mobile.data.addons.Badge
+import cloud.nalet.chino.mobile.data.addons.BadgePlace
+import cloud.nalet.chino.mobile.data.addons.CardPlaces
+import cloud.nalet.chino.mobile.data.addons.OWN_PLACES
+import cloud.nalet.chino.mobile.data.addons.cardFace
+import cloud.nalet.chino.mobile.data.addons.cardPlaces
 import cloud.nalet.chino.mobile.data.addons.COULDNT_LOAD_PAGE
 import cloud.nalet.chino.mobile.data.addons.Card
 import cloud.nalet.chino.mobile.data.addons.HEADING_DOT
@@ -259,9 +265,14 @@ fun cardSaid(card: Card): String = listOf(card.title, card.line, card.badge?.tex
  * the title on one line and the line under it, in the faces a library card
  * has - with the badge on a line of its own. No status marks and no menu.
  * One that opens something is a button; one that opens nothing isn't.
+ *
+ * The cards of one content are one size (19.C20): a card keeps its line's
+ * place where it has none, and a badge's where [places] says another card of
+ * its content has one.
  */
 @Composable
-fun AddonCard(card: Card, width: Dp, origin: String?, onOpen: OnOpen?, modifier: Modifier = Modifier) {
+fun AddonCard(card: Card, width: Dp, origin: String?, onOpen: OnOpen?, modifier: Modifier = Modifier, places: CardPlaces = OWN_PLACES) {
+    val face = cardFace(card, places)
     val open = card.open
     val opens = open != null && onOpen != null
     Column(
@@ -283,10 +294,14 @@ fun AddonCard(card: Card, width: Dp, origin: String?, onOpen: OnOpen?, modifier:
                 overflow = TextOverflow.Ellipsis,
                 style = ChinoHeading,
             )
-            if (card.line.isNotEmpty()) {
-                Text(card.line, color = ChinoMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Its line, or the line's place, empty.
+            Text(face.line, color = ChinoMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            when (face.badge) {
+                BadgePlace.Shown -> AddonBadge(card.badge!!, Modifier.padding(top = 4.dp))
+                // A badge's place, as high as one, and nothing in it.
+                BadgePlace.Kept -> AddonBadge(Badge("", Tone.Neutral), Modifier.padding(top = 4.dp).alpha(0f))
+                BadgePlace.None -> Unit
             }
-            card.badge?.let { AddonBadge(it, Modifier.padding(top = 4.dp)) }
         }
     }
 }
@@ -294,7 +309,8 @@ fun AddonCard(card: Card, width: Dp, origin: String?, onOpen: OnOpen?, modifier:
 /**
  * One line of cards, scrolling sideways, as chino's own rows hold them: up
  * to 20, at [cardWidth], [gap] apart, starting at [start] from the screen's
- * edge as the rows around it do.
+ * edge as the rows around it do. Every card keeps the [places] of its
+ * content: the line's own cards' where they are left out.
  */
 @Composable
 fun AddonCardLine(
@@ -305,13 +321,15 @@ fun AddonCardLine(
     gap: Dp = 16.dp,
     padding: PaddingValues = PaddingValues(0.dp),
     modifier: Modifier = Modifier,
+    places: CardPlaces? = null,
 ) {
+    val kept = places ?: cardPlaces(listOf(items))
     LazyRow(
         modifier = modifier.fillMaxWidth(),
         contentPadding = padding,
         horizontalArrangement = Arrangement.spacedBy(gap),
     ) {
-        itemsIndexed(items) { _, card -> AddonCard(card, cardWidth, origin, onOpen) }
+        itemsIndexed(items) { _, card -> AddonCard(card, cardWidth, origin, onOpen, places = kept) }
     }
 }
 

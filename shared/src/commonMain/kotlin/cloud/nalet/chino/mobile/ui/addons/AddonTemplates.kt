@@ -42,7 +42,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.addons.Card
+import cloud.nalet.chino.mobile.data.addons.CardPlaces
 import cloud.nalet.chino.mobile.data.addons.CardRow
+import cloud.nalet.chino.mobile.data.addons.cardPlaces
 import cloud.nalet.chino.mobile.data.addons.ContentAction
 import cloud.nalet.chino.mobile.data.addons.Detail
 import cloud.nalet.chino.mobile.data.addons.Fact
@@ -121,9 +123,10 @@ fun FactsTemplate(addonTitle: String, title: String, facts: List<Fact>, headingS
     }
 }
 
-/** A titled row of cards: a page's row, a section of a page for one thing. */
+/** A titled row of cards: a page's row, a section of a page for one thing;
+ *  its cards keep the [places] of the whole page (19.C20). */
 @Composable
-fun TitledRow(row: CardRow, cardWidth: Dp, origin: String?, onOpen: OnOpen?) {
+fun TitledRow(row: CardRow, cardWidth: Dp, origin: String?, onOpen: OnOpen?, places: CardPlaces) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (row.title.isNotEmpty()) {
             Text(
@@ -135,16 +138,18 @@ fun TitledRow(row: CardRow, cardWidth: Dp, origin: String?, onOpen: OnOpen?) {
                 modifier = Modifier.semantics { heading() },
             )
         }
-        AddonCardLine(row.items, cardWidth, origin, onOpen)
+        AddonCardLine(row.items, cardWidth, origin, onOpen, places = places)
     }
 }
 
 /** `rows`: several rows of cards, each with its title, up to six of up to
- *  20 cards each, each row scrolling sideways by itself. */
+ *  20 cards each, each row scrolling sideways by itself. The page is one
+ *  content: a badge in one row keeps its place in every row's cards. */
 @Composable
 fun RowsTemplate(rows: List<CardRow>, cardWidth: Dp, origin: String?, onOpen: OnOpen?) {
+    val places = cardPlaces(rows.map { it.items })
     Column(verticalArrangement = Arrangement.spacedBy(32.dp)) {
-        rows.forEach { TitledRow(it, cardWidth, origin, onOpen) }
+        rows.forEach { TitledRow(it, cardWidth, origin, onOpen, places) }
     }
 }
 
@@ -428,7 +433,9 @@ fun DetailTemplate(
         }
         if (detail.sections.isNotEmpty()) {
             Column(modifier = Modifier.padding(top = 40.dp), verticalArrangement = Arrangement.spacedBy(32.dp)) {
-                detail.sections.forEach { TitledRow(it, cardWidth, origin, onOpen) }
+                // The sections are one content, as a page's rows are.
+                val places = cardPlaces(detail.sections.map { it.items })
+                detail.sections.forEach { TitledRow(it, cardWidth, origin, onOpen, places) }
             }
         }
     }

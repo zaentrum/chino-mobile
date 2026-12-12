@@ -324,8 +324,10 @@ private fun PersonRow(person: Person, portraitUrl: String?, onClick: () -> Unit)
     }
 }
 
+/** A library title's card in search; internal for the test that holds an
+ *  addon's cards as high as it (19.C20). */
 @Composable
-private fun SearchCard(
+internal fun SearchCard(
     item: Item,
     baseUrl: String,
     streamToken: String,
