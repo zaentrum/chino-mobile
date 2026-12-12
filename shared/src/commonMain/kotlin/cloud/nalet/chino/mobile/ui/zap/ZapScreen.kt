@@ -33,6 +33,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -67,6 +70,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,14 +84,39 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.data.model.Item
+import cloud.nalet.chino.mobile.ui.components.platformHasSystemBack
 import cloud.nalet.chino.mobile.ui.player.PlayerScreen
 import coil3.compose.AsyncImage
+import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.Bookmark
 import com.composables.icons.lucide.BookmarkFilled
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Maximize
 import com.composables.icons.lucide.Zap
 
+
+/** Zap's way back where the platform has none (iOS): the app's back arrow,
+ *  a 40 dp square in its 48 dp to touch, clear of the notch and the status
+ *  bar; named "back" for a screen reader. */
+@Composable
+internal fun ZapBack(onBack: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Start))
+            .padding(4.dp)
+            .size(48.dp)
+            .clickable(role = Role.Button, onClick = onBack)
+            .semantics { contentDescription = ZAP_BACK },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(modifier = Modifier.size(40.dp).background(ChinoSurfaceHi), contentAlignment = Alignment.Center) {
+            Icon(imageVector = Lucide.ArrowLeft, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+/** The way back's name for a screen reader. */
+internal const val ZAP_BACK = "back"
 
 /**
  * Mobile Zap discovery — a full-bleed vertical reels pager (web flavour, no
@@ -101,8 +131,14 @@ import com.composables.icons.lucide.Zap
  * Page-settle drives the ZapScreenModel funnel (dwell classification, prefs,
  * telemetry, queue refill, next-card prewarm). The next page is prewarmed and
  * rendered (distance<=1) so it's warm before the user swipes to it.
+ *
+ * A screen of its own, over the bar and the tabs or the rail, opened from
+ * home's entry or the rail; back returns to where it was opened (10.C1).
  */
-class ZapScreen : Screen {
+class ZapScreen(
+    /** Its own way back, where the platform has none (iOS). */
+    private val drawsBack: Boolean = !platformHasSystemBack,
+) : Screen {
     override val key: ScreenKey = uniqueScreenKey
 
     @Composable
@@ -114,7 +150,7 @@ class ZapScreen : Screen {
 
         // This ScreenModel is created with remember{} (not rememberScreenModel),
         // so Voyager never calls onDispose — fire session-end + final dwell when
-        // the Zap tab leaves composition (tab switch / nav away).
+        // zap leaves composition (back, or the player over it).
         DisposableEffect(Unit) { onDispose { model.closeSession() } }
         // Back in the foreground - after a night, its cards' token may be
         // past its 6 h: re-signed (ZapScreenModel.onResume).
@@ -149,6 +185,9 @@ class ZapScreen : Screen {
                     },
                 )
             }
+            // iOS has no Back of its own: zap's way back to where it was
+            // opened, over the card's top left.
+            if (drawsBack) ZapBack(onBack = { nav.pop() }, modifier = Modifier.align(Alignment.TopStart))
         }
     }
 }

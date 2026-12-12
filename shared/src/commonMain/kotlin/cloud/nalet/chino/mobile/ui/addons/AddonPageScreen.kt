@@ -71,6 +71,7 @@ import cloud.nalet.chino.mobile.ui.shell.FrameLayout
 import cloud.nalet.chino.mobile.ui.shell.LocalShellTabs
 import cloud.nalet.chino.mobile.ui.shell.MainShellScreen
 import cloud.nalet.chino.mobile.ui.shell.Section
+import cloud.nalet.chino.mobile.ui.zap.ZapScreen
 import cloud.nalet.chino.mobile.ui.theme.ChinoBg2
 import cloud.nalet.chino.mobile.ui.theme.ChinoBorder
 import cloud.nalet.chino.mobile.ui.theme.ChinoFg
@@ -115,8 +116,13 @@ class AddonPageScreen(
             route = AddonRoute(pageAddon, pageKey, pageValues),
             onBack = { nav.pop() },
             onTab = { section ->
-                tabs.asked.value = section
-                nav.popUntil { it is MainShellScreen }
+                if (section == Section.Zap) {
+                    // Zap opens over the page, and back returns to it.
+                    nav.push(ZapScreen())
+                } else {
+                    tabs.asked.value = section
+                    nav.popUntil { it is MainShellScreen }
+                }
             },
         )
     }

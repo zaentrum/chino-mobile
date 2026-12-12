@@ -89,6 +89,9 @@ fun HomeSection(
     /** Plays the extra extraId of the hero title itemId: its trailer from
      *  this server. */
     onPlayTrailer: (itemId: String, extraId: String) -> Unit = { _, _ -> },
+    /** Opens zap, from its entry under the hero; null where the frame has
+     *  zap in its rail, and home no entry for it. */
+    onZap: (() -> Unit)? = null,
 ) {
     val model = remember { HomeSectionModel(container) }
     val state by model.state.collectAsState()
@@ -218,6 +221,9 @@ fun HomeSection(
             onRemoveFromContinueWatching = model::removeFromContinueWatching,
             onToggleWatched = model::toggleWatched,
             onNavigateToSection = onNavigateToSection,
+            // Not while the server can't be reached: zap has nothing to play
+            // then (10.C21).
+            onZap = onZap?.takeIf { !offline && reach != Reach.Unreachable },
         )
     }
 }
@@ -243,6 +249,9 @@ internal fun ReadyContent(
     onRemoveFromContinueWatching: (String) -> Unit,
     onToggleWatched: (String) -> Unit,
     onNavigateToSection: ((String) -> Unit)? = null,
+    /** Opens zap: its entry under the hero, or first where there is no hero
+     *  (figure 4.6, part 4); none where this is null. */
+    onZap: (() -> Unit)? = null,
 ) {
     // CDP-verified: web has `space-y-8` (32px) between hero and shelves
     // and between shelves; `<main p-4>` puts the hero at y=80 (64
@@ -276,6 +285,7 @@ internal fun ReadyContent(
                         onTrailer = onTrailerHero,
                     )
                 }
+                onZap?.let { ZapEntry(onOpen = it) }
                 if (s.continueWatching.isNotEmpty()) {
                     ContinueWatchingShelf(
                         items = s.continueWatching,

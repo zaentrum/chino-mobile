@@ -6,3 +6,5 @@ import androidx.compose.runtime.Composable
 @Composable
 actual fun SystemBackHandler(enabled: Boolean, onBack: () -> Unit) {
 }
+
+actual val platformHasSystemBack: Boolean = false
