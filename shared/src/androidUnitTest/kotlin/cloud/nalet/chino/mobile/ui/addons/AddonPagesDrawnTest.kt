@@ -18,6 +18,7 @@ import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.CurrentScreen
 import cafe.adriel.voyager.navigator.Navigator
@@ -449,6 +450,22 @@ class AddonPagesDrawnTest {
         compose.runOnIdle { nav().pop() }
         compose.waitForIdle()
         compose.onNode(isTab.and(hasContentDescription(Section.Home.label))).assertIsSelected()
+    }
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp")
+    fun change10_C1_zapInThePagesRailOpensOverThePageAndBackReturnsToIt() {
+        val nav = navigating(MainShellScreen())
+        compose.waitForIdle()
+        compose.runOnIdle { nav().push(AddonPageScreen("sample", "discover")) }
+        compose.waitUntil(20_000) { isHeading("Sample addon · discover") }
+        compose.onNode(isTab.and(hasContentDescription(Section.Zap.label))).performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(3, nav().size)
+        assertTrue(nav().lastItem is cloud.nalet.chino.mobile.ui.zap.ZapScreen)
+        compose.runOnIdle { nav().pop() }
+        compose.waitUntil(20_000) { isHeading("Sample addon · discover") }
+        assertTrue(nav().lastItem is AddonPageScreen)
     }
 
     @Test

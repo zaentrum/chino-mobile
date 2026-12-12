@@ -109,6 +109,7 @@ import cloud.nalet.chino.mobile.ui.player.PlayerScreen
 import cloud.nalet.chino.mobile.ui.profile.ProfileScreen
 import cloud.nalet.chino.mobile.ui.settings.SettingsSection
 import cloud.nalet.chino.mobile.ui.zap.InstallZapPrefetcher
+import cloud.nalet.chino.mobile.ui.zap.ZapScreen
 import cloud.nalet.chino.mobile.ui.zap.ZapAppStartWarm
 
 /**
@@ -205,7 +206,6 @@ class MainShellScreen(
         // where it was left. The grids' models are the shell's
         // (BrowseSection), so their titles are there at once; Home and
         // Watchlist load theirs again and scroll back once they are in.
-        // Not Zap: it starts a new session each time it opens.
         // A tab pressed on a screen that keeps the frame over the shell - an
         // addon's page: that screen went, and the tab opens here.
         val tabs = LocalShellTabs.current
@@ -218,6 +218,10 @@ class MainShellScreen(
             }
         }
         val tabStates = rememberSaveableStateHolder()
+        // Zap is a screen of its own, over the bar and the tabs or the rail;
+        // back returns here (10.C1).
+        val nav = LocalNavigator.currentOrThrow
+        val openZap: () -> Unit = { nav.push(ZapScreen()) }
         BoxWithConstraints(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             val isWide = maxWidth >= 600.dp
             // #150: lets a Home rail's "See all" tile switch the active
@@ -232,14 +236,16 @@ class MainShellScreen(
             ShellLayout(
                 isWide = isWide,
                 currentTab = view.currentTab,
-                onChange = { onInput(ShellInput.Tab(it)) },
+                onChange = { if (it == Section.Zap) openZap() else onInput(ShellInput.Tab(it)) },
                 searchQuery = searchQuery,
                 onSearchChange = { onInput(ShellInput.Typed(it)) },
                 onSearchClear = { onInput(ShellInput.Clear) },
                 searchFocus = searchFocus,
                 onSettings = { onInput(ShellInput.Tab(Section.Settings)) },
             ) {
-                SectionContent(this@MainShellScreen, view, tabStates, container, onNavigateToSection)
+                // Zap's entry on home where the tabs are, which have no zap;
+                // where the rail is, zap is in it.
+                SectionContent(this@MainShellScreen, view, tabStates, container, onNavigateToSection, onZap = openZap.takeIf { !isWide })
             }
         }
     }
@@ -251,10 +257,12 @@ private fun SectionContent(
     screen: Screen,
     /** The tab that is open and the search's words. */
     view: ShellView,
-    /** Keeps each tab's saveable state while it is not showing (not Zap's). */
+    /** Keeps each tab's saveable state while it is not showing. */
     tabStates: SaveableStateHolder,
     container: cloud.nalet.chino.mobile.data.AppContainer,
     onNavigateToSection: (String) -> Unit,
+    /** Opens zap from home's entry; null where home has none. */
+    onZap: (() -> Unit)?,
 ) {
     val nav = LocalNavigator.currentOrThrow
     val onItemSelected: (String) -> Unit = { id -> nav.push(DetailScreen(id)) }
@@ -273,7 +281,8 @@ private fun SectionContent(
         return
     }
     when (view.section) {
-        Section.Home -> tabStates.SaveableStateProvider(Section.Home.name) {
+        // Zap is never a tab's page: it opens over the shell.
+        Section.Home, Section.Zap -> tabStates.SaveableStateProvider(Section.Home.name) {
             HomeSection(
                 container,
                 onItemSelected = onItemSelected,
@@ -281,9 +290,9 @@ private fun SectionContent(
                 onNavigateToSection = onNavigateToSection,
                 // The hero title's trailer, in the player's extra mode.
                 onPlayTrailer = { id, extraId -> nav.push(PlayerScreen(itemId = id, extraId = extraId)) },
+                onZap = onZap,
             )
         }
-        Section.Zap -> cloud.nalet.chino.mobile.ui.zap.ZapScreen().Content()
         Section.Movies -> tabStates.SaveableStateProvider(Section.Movies.name) {
             cloud.nalet.chino.mobile.ui.browse.BrowseSection(
                 container = container,
@@ -332,10 +341,9 @@ enum class Section(val label: String, val icon: ImageVector) {
     Series("Shows", Lucide.Tv),
     // Watchlist — the cross-platform hub of per-list poster shelves.
     Watchlist("Watchlist", Lucide.Bookmark),
-    // Zap — the vertical reels discovery mode (web flavour). Lucide Zap glyph
-    // matches chino-web's ZapSection icon. Renders its own full-bleed pager
-    // inside the content area, the same way the web Zap section bleeds out of
-    // the page padding.
+    // Zap — the vertical reels. Lucide Zap glyph matches chino-web's
+    // ZapSection icon. In the rail alone, never among the tabs at the foot,
+    // and never current: it opens over the frame (10.C1).
     Zap("Zap", Lucide.Zap),
     // What is on the phone, to play without a connection: where the
     // platform keeps downloads ([shellTabs]).
@@ -343,16 +351,19 @@ enum class Section(val label: String, val icon: ImageVector) {
     Settings("Settings", Lucide.Settings),
 }
 
-/** The shell's tabs, in their order: the downloads only where the platform
- *  keeps them, and while the server offers them or something is on the
- *  phone. */
+/** The rail's items, in their order: zap only while the server can be
+ *  reached (10.C21), the downloads only where the platform keeps them, and
+ *  while the server offers them or something is on the phone. The tabs at
+ *  the foot are the same without zap, which home's entry opens there. */
 @Composable
 private fun shellTabs(): List<Section> {
     val container = LocalAppContainer.current
-    val downloads = container.downloads ?: return Section.entries - Section.Downloads
+    val reach by container.serverReach.state.collectAsState()
+    val zap = if (reach == cloud.nalet.chino.mobile.data.downloads.Reach.Unreachable) Section.entries - Section.Zap else Section.entries
+    val downloads = container.downloads ?: return zap - Section.Downloads
     val onPhone by downloads.entries.collectAsState()
     val features by container.serverReach.features.collectAsState()
-    return if (features?.downloads == false && onPhone.isEmpty()) Section.entries - Section.Downloads else Section.entries
+    return if (features?.downloads == false && onPhone.isEmpty()) zap - Section.Downloads else zap
 }
 
 /* ────────────────────────────  Layout  ──────────────────────────── */
@@ -607,7 +618,7 @@ private fun BottomNav(active: Section?, onChange: (Section) -> Unit) {
                 .selectableGroup(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            shellTabs().forEach { s ->
+            (shellTabs() - Section.Zap).forEach { s ->
                 BottomNavItem(
                     section = s,
                     isActive = s == active,
