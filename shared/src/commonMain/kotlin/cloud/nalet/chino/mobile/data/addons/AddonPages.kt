@@ -9,7 +9,7 @@ import cloud.nalet.chino.mobile.data.api.sentence
  * the apps, 19.5.3 to 19.5.5): a page of the addon's own - rows of cards, or
  * a list - and a page for one thing, in the frame with a back arrow and the
  * page's name in place of the bar, the tabs staying; what a card or a row of
- * an addon opens; and the pages on the screen the avatar opens.
+ * an addon opens; and the pages in the avatar's menu.
  *
  * A page is named by its addon, its contribution and, for a page for one
  * thing, the values that opened it. It is looked up in the list of the
@@ -123,9 +123,9 @@ fun pageLookup(list: List<Contribution>, route: AddonRoute, known: ListKnown): P
     }
 }
 
-// ─── the pages on the screen the avatar opens ────────────────────────────────
+// ─── the pages in the avatar's menu ──────────────────────────────────────────
 
-/** The pages the avatar's screen offers: the contributions to `page`, in the
+/** The pages the avatar's menu offers: the contributions to `page`, in the
  *  order of the list, four at the most (19.5.5). */
 fun pagesInMenu(list: List<Contribution>): List<Contribution> = inSlot(list, Slot.Page).take(SLOT_LIMITS.getValue(Slot.Page))
 

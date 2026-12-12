@@ -2,8 +2,6 @@ package cloud.nalet.chino.mobile.ui.profile
 
 import cloud.nalet.chino.mobile.data.model.episodeCode
 import cloud.nalet.chino.mobile.data.model.oneRowPerFile
-import cloud.nalet.chino.mobile.ui.addons.AddonPageScreen
-import cloud.nalet.chino.mobile.ui.addons.AddonPagesGroup
 import cloud.nalet.chino.mobile.ui.theme.ChinoBg
 import cloud.nalet.chino.mobile.ui.theme.ChinoBg2
 import cloud.nalet.chino.mobile.ui.theme.ChinoBorder
@@ -68,17 +66,8 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.data.model.Item
-import cloud.nalet.chino.mobile.ui.auth.AccountPickerScreen
-import cloud.nalet.chino.mobile.ui.auth.AuthScreen
-import cloud.nalet.chino.mobile.ui.downloads.DownloadsGoQuestion
-import cloud.nalet.chino.mobile.ui.downloads.LocalDeviceKind
-import cloud.nalet.chino.mobile.ui.downloads.downloadsOf
-import cloud.nalet.chino.mobile.ui.downloads.signOutOfThisPhone
-import cloud.nalet.chino.mobile.ui.downloads.asksBeforeLeaving
-import cloud.nalet.chino.mobile.ui.downloads.withCastingSentence
-import cloud.nalet.chino.mobile.data.downloads.DownloadsSummary
-import cloud.nalet.chino.mobile.data.downloads.SIGN_OUT_TITLE
-import cloud.nalet.chino.mobile.data.downloads.yourDownloadsGoSentence
+import cloud.nalet.chino.mobile.ui.auth.SignOutQuestion
+import cloud.nalet.chino.mobile.ui.auth.rememberSignOut
 import cloud.nalet.chino.mobile.ui.components.Avatar
 import cloud.nalet.chino.mobile.ui.components.WatchedButton
 import cloud.nalet.chino.mobile.ui.detail.DetailScreen
@@ -92,10 +81,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 /**
- * Profile screen reached from the TopBar avatar. Mirrors chino-web's
- * ProfilePage (/me): the active account's identity (avatar + name + email
- * from the OIDC userinfo claims persisted on the Account), a Sign out
- * action, and the watch history — newest first — read from the same
+ * Profile screen reached from "account" in the avatar's menu and from
+ * settings. Mirrors chino-web's ProfilePage (/me): the active account's
+ * identity (avatar + name + email from the OIDC userinfo claims persisted on
+ * the Account), a Sign out action, and the watch history — newest first — read from the same
  * `GET /v1/me/watched?limit=60` endpoint the web + TV clients call
  * ([ChinoApi.watched]).
  *
@@ -133,31 +122,13 @@ class ProfileScreen : Screen {
         // null == loading; emptyList == loaded-but-empty (distinct states so we
         // show a spinner before showing "nothing watched yet", same as web).
         var history by remember { mutableStateOf<List<Item>?>(null) }
-        // The question before a sign-out that deletes the account's
-        // downloads: what goes, non-null while it is open.
-        var signOutDownloads by remember { mutableStateOf<DownloadsSummary?>(null) }
-        // A sign-out runs to its end once started (the TV's last position
-        // written first, up to a few seconds): busy until the screen goes,
-        // and no second one meanwhile.
-        var signingOut by remember { mutableStateOf(false) }
-        val device = LocalDeviceKind.current
-        val signOut: (castingSaid: Boolean) -> Unit = { castingSaid ->
-            val id = activeAccount?.id
-            if (id != null && !signingOut) {
-                signingOut = true
-                scope.launch {
-                    signOutOfThisPhone(container, id, castingSaid)
-                    val remaining = container.accountStore.snapshotBlocking().accounts
-                    if (remaining.isEmpty()) nav.replaceAll(AuthScreen()) else nav.replaceAll(AccountPickerScreen())
-                }
-            }
-        }
+        val signOut = rememberSignOut()
         // parent_id -> series title, resolved after the history paints so
         // episode rows can show the series as the row title. Missing entries
         // fall back to the episode's own title.
         var seriesTitles by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
         // Mint the (account-scoped) stream token here rather than reading the
-        // cached `current` — Profile is reachable directly (TopBar avatar /
+        // cached `current` — Profile is reachable directly (the avatar's menu /
         // Settings) and the account-switch path invalidates the token, so
         // `current` is often null here and posters would get `?stream=` (empty).
         var token by remember { mutableStateOf("") }
@@ -217,38 +188,8 @@ class ProfileScreen : Screen {
                             displayName = activeAccount?.displayName ?: "Account",
                             email = activeAccount?.email.orEmpty(),
                         )
-                        // What the avatar's menu holds on a computer, in its
-                        // order (19.5.5): the account, the server's addon
-                        // pages in a group of their own, and sign out last,
-                        // set apart. The watch history is the screen's own.
-                        AddonPagesGroup(
-                            onOpen = { c -> nav.push(AddonPageScreen(c.addon, c.key)) },
-                            modifier = Modifier.padding(top = 16.dp),
-                        )
-                        SignOutItem(
-                            enabled = !signingOut,
-                            onClick = {
-                                // Its downloads go with it: asked first. None: as before.
-                                val summary = activeAccount?.id?.let { downloadsOf(container, it) }
-                                if (asksBeforeLeaving(summary, container, activeAccount?.id)) signOutDownloads = summary ?: DownloadsSummary(0, 0L) else signOut(false)
-                            },
-                            modifier = Modifier.padding(top = 16.dp),
-                        )
-                        signOutDownloads?.let { summary ->
-                            // While it casts: casting stops too, the question says.
-                            val id = activeAccount?.id.orEmpty()
-                            val casting = container.castingDeviceOf(id) != null
-                            DownloadsGoQuestion(
-                                title = SIGN_OUT_TITLE,
-                                sentence = withCastingSentence(if (summary.isEmpty) "" else yourDownloadsGoSentence(summary, device), container, id),
-                                // The question stays, its danger button
-                                // busy, until the sign-out is done and the
-                                // screen goes.
-                                onConfirm = { signOut(casting) },
-                                onDismiss = { signOutDownloads = null },
-                                busy = signingOut,
-                            )
-                        }
+                        SignOutItem(enabled = !signOut.running, onClick = signOut::press, modifier = Modifier.padding(top = 16.dp))
+                        SignOutQuestion(signOut)
                         // The web's h2, in the heading face.
                         Text(
                             text = "Watch history",
@@ -402,9 +343,8 @@ private fun IdentityCard(displayName: String, email: String) {
 }
 
 /**
- * Sign out: last on the screen's items, set apart in a box of its own, as
- * the avatar's menu has it on a computer (19.5.5) - an item as the addon
- * pages' are, its icon and its word. It takes no press while a sign-out runs.
+ * Sign out: last of the account's items, in a box of its own, its icon and
+ * its word. It takes no press while a sign-out runs.
  */
 @Composable
 private fun SignOutItem(enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {

@@ -1,7 +1,6 @@
 package cloud.nalet.chino.mobile.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
@@ -32,7 +31,6 @@ fun Avatar(
     displayName: String,
     email: String,
     size: Dp = 36.dp,
-    onClick: (() -> Unit)? = null,
 ) {
     // The web's share of the square, 15 in the top bar's 36, and its line
     // height. The letters follow the square, which a larger font size leaves
@@ -42,7 +40,6 @@ fun Avatar(
         modifier = Modifier
             .size(size)
             .background(avatarColor(avatarSeed(displayName, email)))
-            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
             // A screen reader hears whose avatar it is, never its letters.
             .clearAndSetSemantics { contentDescription = "Avatar for $displayName" },
         contentAlignment = Alignment.Center,

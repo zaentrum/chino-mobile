@@ -66,6 +66,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import cloud.nalet.chino.mobile.data.downloads.keepLooking
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.SaveableStateHolder
@@ -79,6 +80,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
@@ -93,12 +96,17 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.cast.CastBar
-import cloud.nalet.chino.mobile.ui.components.Avatar
+import cloud.nalet.chino.mobile.data.addons.pagesInMenu
+import cloud.nalet.chino.mobile.ui.addons.AddonPageScreen
+import cloud.nalet.chino.mobile.ui.addons.contributionsView
+import cloud.nalet.chino.mobile.ui.auth.SignOutQuestion
+import cloud.nalet.chino.mobile.ui.auth.rememberSignOut
 import cloud.nalet.chino.mobile.ui.detail.DetailScreen
 import cloud.nalet.chino.mobile.ui.home.HomeSection
 import cloud.nalet.chino.mobile.ui.notices.NoticesBell
 import cloud.nalet.chino.mobile.ui.notices.NoticesScreen
 import cloud.nalet.chino.mobile.ui.player.PlayerScreen
+import cloud.nalet.chino.mobile.ui.profile.ProfileScreen
 import cloud.nalet.chino.mobile.ui.settings.SettingsSection
 import cloud.nalet.chino.mobile.ui.zap.InstallZapPrefetcher
 import cloud.nalet.chino.mobile.ui.zap.ZapAppStartWarm
@@ -229,6 +237,7 @@ class MainShellScreen(
                 onSearchChange = { onInput(ShellInput.Typed(it)) },
                 onSearchClear = { onInput(ShellInput.Clear) },
                 searchFocus = searchFocus,
+                onSettings = { onInput(ShellInput.Tab(Section.Settings)) },
             ) {
                 SectionContent(this@MainShellScreen, view, tabStates, container, onNavigateToSection)
             }
@@ -367,13 +376,22 @@ private fun ShellLayout(
     onSearchChange: (String) -> Unit,
     onSearchClear: () -> Unit,
     searchFocus: FocusRequester,
+    onSettings: () -> Unit,
     content: @Composable () -> Unit,
 ) {
     FrameLayout(
         isWide = isWide,
         currentTab = currentTab,
         onChange = onChange,
-        topBar = { TopBar(searchQuery = searchQuery, onSearchChange = onSearchChange, onSearchClear = onSearchClear, searchFocus = searchFocus) },
+        topBar = {
+            TopBar(
+                searchQuery = searchQuery,
+                onSearchChange = onSearchChange,
+                onSearchClear = onSearchClear,
+                searchFocus = searchFocus,
+                onSettings = onSettings,
+            )
+        },
         content = content,
     )
 }
@@ -629,7 +647,13 @@ private fun BottomNavItem(section: Section, isActive: Boolean, onClick: () -> Un
 /* ───────────────────────────────  Top bar  ─────────────────────────────── */
 
 @Composable
-private fun TopBar(searchQuery: String, onSearchChange: (String) -> Unit, onSearchClear: () -> Unit, searchFocus: FocusRequester) {
+private fun TopBar(
+    searchQuery: String,
+    onSearchChange: (String) -> Unit,
+    onSearchClear: () -> Unit,
+    searchFocus: FocusRequester,
+    onSettings: () -> Unit,
+) {
     val nav = LocalNavigator.currentOrThrow
     // Read the active account hot-flow so the top-right avatar reflects the
     // current user (initial set by an off-main snapshot read at App-root
@@ -639,6 +663,10 @@ private fun TopBar(searchQuery: String, onSearchChange: (String) -> Unit, onSear
     // boot, so the first subscriber doesn't pay a keystore round-trip.
     val container = LocalAppContainer.current
     val activeAccount by container.accountStore.activeAccount.collectAsState(initial = null)
+    val signOut = rememberSignOut()
+    SignOutQuestion(signOut)
+    // Where the bar ends: the avatar's menu opens under it.
+    var barFoot by remember { mutableFloatStateOf(Float.NaN) }
     // Edge-to-edge: dark canvas reaches the very top of the screen
     // (background painted on the outer Column so it covers the
     // status-bar inset area too), the visible 64dp content row sits
@@ -649,7 +677,12 @@ private fun TopBar(searchQuery: String, onSearchChange: (String) -> Unit, onSear
     // structural Box-as-divider lets the layout system pin both to the
     // exact same Y so the rail/topbar corner reads as one clean L.
     val dividerColor = ChinoBorder
-    Column(modifier = Modifier.fillMaxWidth().background(ChinoBg2)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(ChinoBg2)
+            .onGloballyPositioned { barFoot = it.boundsInRoot().bottom },
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -689,11 +722,16 @@ private fun TopBar(searchQuery: String, onSearchChange: (String) -> Unit, onSear
                 NoticesBell(onClick = { nav.push(NoticesScreen()) })
                 val acct = activeAccount
                 if (acct != null) {
-                    Avatar(
+                    AvatarMenu(
                         displayName = acct.displayName,
                         email = acct.email,
-                        size = 36.dp,
-                        onClick = { nav.push(cloud.nalet.chino.mobile.ui.profile.ProfileScreen()) },
+                        pages = pagesInMenu(contributionsView().contributions),
+                        onAccount = { nav.push(ProfileScreen()) },
+                        onSettings = onSettings,
+                        onPage = { page -> nav.push(AddonPageScreen(page.addon, page.key)) },
+                        onSignOut = signOut::press,
+                        signOutEnabled = !signOut.running,
+                        barFoot = barFoot,
                     )
                 } else {
                     IconCell(icon = Lucide.User, contentDescription = "Account")

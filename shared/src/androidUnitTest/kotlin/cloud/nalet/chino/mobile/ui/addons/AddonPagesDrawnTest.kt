@@ -1,9 +1,6 @@
 package cloud.nalet.chino.mobile.ui.addons
 
 import android.app.Application
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
@@ -11,8 +8,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsSelected
@@ -22,8 +17,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performClick
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.CurrentScreen
@@ -36,7 +29,6 @@ import cloud.nalet.chino.mobile.data.PlatformSettingsStoreFactory
 import cloud.nalet.chino.mobile.data.ServerConfig
 import cloud.nalet.chino.mobile.data.addons.AddonRoute
 import cloud.nalet.chino.mobile.data.addons.COULDNT_LOAD_PAGE
-import cloud.nalet.chino.mobile.data.addons.Contribution
 import cloud.nalet.chino.mobile.data.addons.DISCOVER
 import cloud.nalet.chino.mobile.data.addons.FIND_EL
 import cloud.nalet.chino.mobile.data.addons.HandClock
@@ -53,7 +45,6 @@ import cloud.nalet.chino.mobile.data.auth.PlatformTokenStoreFactory
 import cloud.nalet.chino.mobile.data.auth.SignInLauncher
 import cloud.nalet.chino.mobile.data.auth.SignInResult
 import cloud.nalet.chino.mobile.ui.detail.DetailScreen
-import cloud.nalet.chino.mobile.ui.profile.ProfileScreen
 import cloud.nalet.chino.mobile.ui.search.SearchResultsSection
 import cloud.nalet.chino.mobile.ui.player.AutoCloseGuard
 import cloud.nalet.chino.mobile.ui.player.LocalAutoCloseGuard
@@ -83,7 +74,8 @@ import kotlin.test.assertTrue
  * 19.C15: an addon's pages on a phone (19.5.3 to 19.5.5) as drawn, against a
  * server stood up in the test that answers as portal-api does for the sample
  * addon: the page in the frame under its name, what its cards open, a page
- * that waits, one that is gone, and the pages where the avatar leads.
+ * that waits, and one that is gone. The way to the pages is the avatar's
+ * menu, in AvatarMenuDrawnTest.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h2400dp")
@@ -471,42 +463,6 @@ class AddonPagesDrawnTest {
     }
 
     @Test
-    fun theAccountScreenOffersThePagesAndOpensOne() {
-        val nav = navigating(ProfileScreen())
-        compose.waitUntil(20_000) { says("kept · Sample addon") }
-        compose.onNodeWithContentDescription("kept · Sample addon", useUnmergedTree = true).performClick()
-        compose.waitUntil(20_000) { isHeading("Sample addon · kept") }
-        assertEquals(2, nav().size)
-        assertTrue(nav().lastItem is AddonPageScreen)
-    }
-
-    @Test
-    fun onTheAccountScreenSignOutIsTheLastEntrySetApart() {
-        navigating(ProfileScreen())
-        compose.waitUntil(20_000) { says("kept · Sample addon") && shows("Watch history") }
-        // What can be pressed above the watch history, top to bottom, as the
-        // avatar's menu has it on a computer (19.5.5): the pages under the
-        // account, and sign out last.
-        val history = compose.onNodeWithText("Watch history").fetchSemanticsNode().boundsInRoot.top
-        val entries = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
-            .fetchSemanticsNodes()
-            .filter { it.boundsInRoot.top < history }
-            .sortedBy { it.boundsInRoot.top }
-        val named = entries.map { n ->
-            n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
-                ?: n.config.getOrNull(SemanticsProperties.Text)?.joinToString()
-        }
-        assertEquals(listOf("Back", "discover · Sample addon", "kept · Sample addon", "Sign out"), named)
-        // The account above them all, sign out under it.
-        val account = compose.onNodeWithText("Anna").fetchSemanticsNode().boundsInRoot
-        assertTrue(account.bottom <= entries[1].boundsInRoot.top)
-        // Set apart: a gap of 16 dp under the group.
-        val gap = entries.last().boundsInRoot.top - entries[entries.size - 2].boundsInRoot.bottom
-        val sixteen = with(compose.density) { 16.dp.toPx() }
-        assertTrue(gap >= sixteen - 1f, "sign out $gap px under the group")
-    }
-
-    @Test
     fun aCardInSearchOrOnATitlesPageOpensWhereItLeads() {
         val c = phone()
         var onTitle by mutableStateOf(false)
@@ -581,41 +537,5 @@ class AddonPagesDrawnTest {
         assertEquals(2, nav().size)
         assertTrue(nav().lastItem is AddonPageScreen)
         compose.waitUntil(20_000) { says("Sample addon") && !isHeading("Sample addon · discover") }
-    }
-
-    @Test
-    fun theAvatarsScreenOffersThePagesAndOpensOne() {
-        val c = phone()
-        val opened = mutableListOf<Contribution>()
-        compose.setContent {
-            CompositionLocalProvider(LocalAppContainer provides c) {
-                AddonPagesGroup(onOpen = { opened += it })
-            }
-        }
-        compose.waitUntil(5_000) { says("discover · Sample addon") }
-        assertTrue(says("kept · Sample addon"))
-        // The pages alone: not the group, the sections or the page for one thing.
-        assertEquals(2, compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick), useUnmergedTree = true).fetchSemanticsNodes().size)
-        compose.onNodeWithContentDescription("kept · Sample addon", useUnmergedTree = true).performClick()
-        assertEquals(listOf("kept"), opened.map { it.key })
-    }
-
-    @Test
-    fun aServerWithoutPagesOffersNone() {
-        list = LIST_NONE
-        val c = phone()
-        compose.setContent {
-            CompositionLocalProvider(LocalAppContainer provides c) {
-                Column {
-                    AddonPagesGroup(onOpen = {}, modifier = Modifier.padding(top = 16.dp))
-                    Text("after the group")
-                }
-            }
-        }
-        compose.waitForIdle()
-        assertFalse(says("discover · Sample addon"))
-        // Nothing takes room where the group would be.
-        assertEquals(0f, compose.onNodeWithText("after the group").fetchSemanticsNode().boundsInRoot.top)
-        assertEquals(0, compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick), useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 }
