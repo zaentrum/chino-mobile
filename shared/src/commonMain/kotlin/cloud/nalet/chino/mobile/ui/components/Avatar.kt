@@ -1,23 +1,5 @@
 package cloud.nalet.chino.mobile.ui.components
 
-import androidx.compose.ui.graphics.RectangleShape
-
-import cloud.nalet.chino.mobile.ui.theme.ChinoBg
-import cloud.nalet.chino.mobile.ui.theme.ChinoOnFill
-import cloud.nalet.chino.mobile.ui.theme.avatarColor
-import cloud.nalet.chino.mobile.ui.theme.ChinoBg2
-import cloud.nalet.chino.mobile.ui.theme.ChinoBorder
-import cloud.nalet.chino.mobile.ui.theme.ChinoBorder2
-import cloud.nalet.chino.mobile.ui.theme.ChinoCloudBlue
-import cloud.nalet.chino.mobile.ui.theme.ChinoDim
-import cloud.nalet.chino.mobile.ui.theme.ChinoFg
-import cloud.nalet.chino.mobile.ui.theme.ChinoFg2
-import cloud.nalet.chino.mobile.ui.theme.ChinoGreen
-import cloud.nalet.chino.mobile.ui.theme.ChinoMuted
-import cloud.nalet.chino.mobile.ui.theme.ChinoRed
-import cloud.nalet.chino.mobile.ui.theme.ChinoSurface
-import cloud.nalet.chino.mobile.ui.theme.ChinoSurfaceHi
-
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -26,25 +8,24 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import cloud.nalet.chino.mobile.md5Hex
-import coil3.compose.AsyncImage
+import cloud.nalet.chino.mobile.ui.theme.ChinoMono
+import cloud.nalet.chino.mobile.ui.theme.ChinoOnFill
+import cloud.nalet.chino.mobile.ui.theme.avatarColor
 
 /**
- * Round account avatar — Gravatar from email's MD5, with an initial-on-
- * coloured-circle fallback when there's no email or Gravatar returns 404.
- * Ported from chino-androidtv/ui/auth/Avatar.kt so the same visual
- * appears on the mobile + tablet + TV top bars (replacing the generic
- * `Lucide.User` placeholder we used before).
+ * An account's avatar (the specification, chino, section 3.5.4): a square
+ * with the account's initials in the mono face, dark on the account's own
+ * colour. It shows no picture and asks nobody for one (3.C13).
  *
- * Coil's `error` slot can't be a Composable; we always render the
- * fallback layer BEHIND the AsyncImage so the image just covers it when
- * loaded, and the fallback shows through when Gravatar returns 404 (`d=404`).
+ * The initials and the colour are the same in every app ([avatarInitials],
+ * [avatarSeed], [avatarColor]), so an account looks the same on the phone,
+ * the TV and the web.
  */
 @Composable
 fun Avatar(
@@ -53,49 +34,53 @@ fun Avatar(
     size: Dp = 36.dp,
     onClick: (() -> Unit)? = null,
 ) {
-    val seed = email.ifBlank { displayName }
-    val bg = avatarColor(seed)
-    // Match chino-web's Avatar.tsx initial calc: split on whitespace /
-    // dot / underscore / hyphen, take the first two non-empty words,
-    // first letter of each uppercased. "Demo User" → "DU",
-    // "demo.user" → "DU", single-word "demo" → "D". Web fallback
-    // is "?" when the name is empty.
-    val initial = displayName
-        .split(Regex("[\\s._-]+"))
-        .filter { it.isNotEmpty() }
-        .take(2)
-        .joinToString("") { it.first().uppercaseChar().toString() }
-        .ifEmpty { "?" }
-    val gravatar = email.takeIf { it.isNotBlank() }?.let {
-        "https://www.gravatar.com/avatar/${md5Hex(it.trim().lowercase())}?s=240&d=404"
-    }
+    // The web's share of the square, 15 in the top bar's 36, and its line
+    // height. The letters follow the square, which a larger font size leaves
+    // as it is.
+    val letters = with(LocalDensity.current) { (size * 0.42f).toSp() }
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RectangleShape)
-            .background(bg)
-            .let { if (onClick != null) it.clickable(onClick = onClick) else it },
+            .background(avatarColor(avatarSeed(displayName, email)))
+            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+            // A screen reader hears whose avatar it is, never its letters.
+            .clearAndSetSemantics { contentDescription = "Avatar for $displayName" },
         contentAlignment = Alignment.Center,
     ) {
         // The initials on their colour are dark, as every label on a filled
         // colour is (5.68:1 at the least; white had 1.74 to 3.37).
         Text(
-            text = initial,
+            text = avatarInitials(displayName),
             color = ChinoOnFill,
-            // CDP-verified: web avatar uses font-weight 600 / 15px / 22.5
-            // line-height. Fixed 15sp + 22sp lineHeight reads cleaner
-            // than the previous `size * 0.4` (14.4sp at 36dp) and pins
-            // baseline metrics regardless of avatar size.
-            fontSize = 15.sp,
-            lineHeight = 22.sp,
+            fontSize = letters,
+            lineHeight = letters * 1.5f,
             fontWeight = FontWeight.SemiBold,
+            style = ChinoMono,
+            maxLines = 1,
+            softWrap = false,
         )
-        if (gravatar != null) {
-            AsyncImage(
-                model = gravatar,
-                contentDescription = "Avatar for $displayName",
-                modifier = Modifier.size(size).clip(RectangleShape),
-            )
-        }
     }
 }
+
+/** Between two words of a name: blanks, dots, underscores, hyphens. The
+ *  Unicode spaces are named, as not every platform's \s knows them. */
+private val BetweenWords = Regex("[\\s\\p{Z}._-]+")
+
+/** An account's initials: the first letters of the first two words of its
+ *  name, lowercase whatever the phone's language - "Alex Urban" is "au",
+ *  "Anna" is "a"; "?" without a name. */
+internal fun avatarInitials(displayName: String): String =
+    displayName.split(BetweenWords)
+        .filter { it.isNotEmpty() }
+        .take(2)
+        .joinToString("") { firstCharacter(it).lowercase() }
+        .ifEmpty { "?" }
+
+/** A word's first character: both its units where it takes two. */
+private fun firstCharacter(word: String): String =
+    word.take(if (word.length > 1 && word[0].isHighSurrogate() && word[1].isLowSurrogate()) 2 else 1)
+
+/** What an account's colour is picked by: its email address, however a
+ *  sign-in writes it, or its name when it has none. */
+internal fun avatarSeed(displayName: String, email: String): String =
+    email.trim().lowercase().ifEmpty { displayName.trim() }

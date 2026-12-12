@@ -141,8 +141,8 @@ class OidcDeviceClient(
     }
 
     /** Userinfo lookup — used to populate the Account row after a fresh
-     *  sign-in (sub → account id, name → displayName, email → gravatar
-     *  fallback). */
+     *  sign-in (sub → account id, name → displayName, email → the
+     *  avatar's colour). */
     suspend fun fetchUserInfo(accessToken: String): UserInfo? {
         val response = http.get(userinfoEndpoint) {
             header("Authorization", "Bearer $accessToken")

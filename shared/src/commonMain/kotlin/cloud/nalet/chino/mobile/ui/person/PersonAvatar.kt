@@ -72,7 +72,7 @@ internal fun PersonAvatar(
 }
 
 /** First letter of the first two words, uppercased; "?" for no name. Same
- *  rule as the account avatar and chino-web. */
+ *  rule as chino-web. */
 internal fun initialsOf(name: String): String =
     name.split(Regex("[\\s._-]+"))
         .filter { it.isNotEmpty() }

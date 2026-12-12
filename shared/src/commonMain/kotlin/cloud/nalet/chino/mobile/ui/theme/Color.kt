@@ -46,8 +46,8 @@ internal fun contentOn(fill: Color, otherwise: Color = Color.White): Color =
 
 /**
  * The account avatars' twelve colours, picked by a hash of the seed - the
- * account's email, else its name - as the TV app picks them, so an account
- * has the same colour on the phone and the TV. Their initials are
+ * account's email, else its name - as every app picks them, so an account
+ * has the same colour on the phone, the TV and the web. Their initials are
  * [ChinoOnFill]. A catalogue person (cast and crew) has no colour: the
  * neutral surface, as on the TV and the web.
  */

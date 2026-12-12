@@ -9,10 +9,9 @@ import kotlinx.serialization.Serializable
  * account updates the tokens in place rather than creating a duplicate row
  * in the picker.
  *
- * `email` is also used to derive the gravatar URL (md5 of trimmed lowercase
- * email per https://en.gravatar.com/site/implement/hash/). Empty string
- * means "no email claim" — the avatar component falls back to an
- * initial-on-coloured-circle.
+ * `email` also picks the avatar's colour, here on the phone: it is sent
+ * nowhere for that. Empty string means "no email claim" — the colour then
+ * comes from the name.
  *
  * Mirrors chino-androidtv's Account so the two clients can share account
  * concepts in design discussions; the storage layer underneath is necessarily
