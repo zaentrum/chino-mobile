@@ -236,6 +236,22 @@ class ChinoApi(private val http: HttpClient) {
     suspend fun mintStreamToken(): StreamTokenResponse =
         http.post("v1/me/stream-token").body()
 
+    /** POST /v1/me/items/{id}/cast-pass: a cast pass for the title, good
+     *  once and for 60 seconds, which the phone hands the TV in the load
+     *  request (casting, section 14.6). [bearer]: the account's own. */
+    suspend fun castPass(id: String, bearer: String? = null): CastPassResponse =
+        http.post("v1/me/items/$id/cast-pass") { bearer?.let { asAccount(it) } }.body()
+
+    /** DELETE /v1/me/cast-sessions: the phone stopped casting - the
+     *  account's cast sessions end, those of [itemId] alone where given, and
+     *  a pass of it not brought yet is used up. */
+    suspend fun endCastSessions(itemId: String? = null, bearer: String? = null) {
+        http.delete("v1/me/cast-sessions") {
+            itemId?.let { parameter("item", it) }
+            bearer?.let { asAccount(it) }
+        }
+    }
+
     /** Returns `{ position_sec }`, 0 if never watched. */
     suspend fun getProgress(id: String): ProgressResponse =
         http.get("v1/items/$id/progress").body()
@@ -923,6 +939,13 @@ data class GenresResponse(val genres: List<String> = emptyList())
 /** How long the player's start waits for /play/info, all of it: chino-stream
  *  held a title's for 21 s on the demo while its storage stalled. */
 const val PLAY_INFO_TIMEOUT_MS = 8_000L
+
+@Serializable
+data class CastPassResponse(
+    @SerialName("cast_pass") val castPass: String,
+    @SerialName("item_id") val itemId: String? = null,
+    @SerialName("expires_at") val expiresAt: String? = null,
+)
 
 @Serializable
 data class StreamTokenResponse(

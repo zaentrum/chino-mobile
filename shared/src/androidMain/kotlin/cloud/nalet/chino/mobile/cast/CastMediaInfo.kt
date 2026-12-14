@@ -76,8 +76,21 @@ internal fun CastTextTrack.toMediaTrack(): MediaTrack =
         .build()
 
 /** The media of the load request, marked as [owner]'s, with [metadata] -
- *  the title's ([toSdkMetadata]), unless a JVM test passes its own. */
+ *  the title's ([toSdkMetadata]), unless a JVM test passes its own. With the
+ *  request of section 14.6.1 ([CastMedia.request]): the title by its id and
+ *  nothing else to fetch - no stream's address, no side-loaded track. */
 internal fun CastMedia.toMediaInfo(owner: String, metadata: MediaMetadata = this.metadata.toSdkMetadata()): MediaInfo =
+    if (request != null) requestedMediaInfo(owner, metadata) else defaultReceiverMediaInfo(owner, metadata)
+
+private fun CastMedia.requestedMediaInfo(owner: String, metadata: MediaMetadata): MediaInfo =
+    MediaInfo.Builder(itemId)
+        .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
+        .setStreamDuration(durationMs ?: MediaInfo.UNKNOWN_DURATION)
+        .setMetadata(metadata)
+        .setCustomData(castTagJson(tag(owner)))
+        .build()
+
+private fun CastMedia.defaultReceiverMediaInfo(owner: String, metadata: MediaMetadata): MediaInfo =
     MediaInfo.Builder(contentId)
         .setContentUrl(contentUrl)
         .setContentType(CAST_CONTENT_TYPE)
@@ -95,14 +108,43 @@ internal fun CastMedia.toMediaInfo(owner: String, metadata: MediaMetadata = this
 internal val CastMedia.contentId: String get() = if (extraId == null) itemId else "$itemId/$extraId"
 
 /** The load request: the media, where the TV starts, whether it plays from
- *  there, and the side-loaded subtitle that is on. */
+ *  there, and the side-loaded subtitle that is on; with the request of
+ *  section 14.6.1, its cast pass as the credentials and its server, the
+ *  phone's name and its version as the custom data. */
 internal fun CastMedia.toLoadRequest(owner: String, metadata: MediaMetadata = this.metadata.toSdkMetadata()): MediaLoadRequestData =
     MediaLoadRequestData.Builder()
         .setMediaInfo(toMediaInfo(owner, metadata))
         .setAutoplay(autoplay)
         .setCurrentTime(startMs)
         .apply { activeTextTrackId?.let { setActiveTrackIds(longArrayOf(it)) } }
+        .apply {
+            request?.let { r ->
+                setCredentials(r.pass)
+                setCredentialsType(CAST_CREDENTIALS_TYPE)
+                setCustomData(castRequestJson(r))
+            }
+        }
         .build()
+
+/** The load request's custom data of [request]: `{server, device, v}`. */
+internal fun castRequestJson(request: CastRequest): JSONObject =
+    JSONObject()
+        .put(CastRequestKeys.SERVER, request.server)
+        .put(CastRequestKeys.DEVICE, request.device)
+        .put(CastRequestKeys.VERSION, request.version)
+
+/** The refusal in the custom data of a load's error, `customData.reason`
+ *  ([castRefusalOf]); a `status` beside it is read too. Null for none. */
+internal fun castRefusalIn(customData: JSONObject?): CastRefusal? {
+    val o = customData ?: return null
+    if (!o.has(CastRequestKeys.REASON)) return null
+    val status = o.optInt("status", 0).takeIf { it > 0 }
+    return when (val reason = o.opt(CastRequestKeys.REASON)) {
+        is JSONObject -> castRefusalOf(reason.optString("code"), reason.optInt("status", 0).takeIf { it > 0 } ?: status)
+        is String -> castRefusalOf(reason, status)
+        else -> null
+    }
+}
 
 /**
  * [info] - the media the TV plays, the phone's - loaded again as [again]
