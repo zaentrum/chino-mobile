@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
@@ -171,7 +172,49 @@ internal object ChinoCast {
         loading = { load, itemId, startMs, floorMs -> loading(load, itemId, startMs, floorMs) },
         superseded = { pending?.result?.complete(CastAnswer.Ended) },
         thisDevice = ::thisDevice,
+        request = ::requestSource,
     )
+
+    /** Whether the app is built with the product's Cast application
+     *  ([castApplicationId]): then every title goes with the request of
+     *  section 14.6.1, and nothing the phone hands the TV carries the
+     *  person's stream pass. */
+    private fun requestsOn(): Boolean = appContext?.let { castRequestsOn(castApplicationId(it)) } ?: false
+
+    /** The request's values, where the app sends it ([requestsOn]): a cast
+     *  pass from the server for the account signed in, the address the app
+     *  talks to, the phone's own name. */
+    private fun requestSource(): CastRequestSource? {
+        if (!requestsOn()) return null
+        val c = container ?: return null
+        return CastRequestSource(
+            pass = { itemId -> c.chinoApi.castPass(itemId).castPass },
+            server = { castServerAddress(c.config.apiBaseUrl) },
+            device = ::phoneName,
+        )
+    }
+
+    /** The name set in the phone's settings (Settings, About phone, Device
+     *  name); empty where it has none. */
+    private fun phoneName(): String {
+        val app = appContext ?: return ""
+        return castSenderName(runCatching { Settings.Global.getString(app.contentResolver, DEVICE_NAME_SETTING) }.getOrNull())
+    }
+
+    /**
+     * The artwork at [url] for the phone's own bar, full controls and
+     * notification, signed with the phone's stream pass where the title
+     * went with the request - its metadata carries the bare address
+     * ([castArtworkForThePhone]); null where it stays as it is. Without a
+     * pass at hand, one is asked for, for the next picture.
+     */
+    fun artworkForThePhone(url: String): String? {
+        if (!requestsOn()) return null
+        val c = container ?: return null
+        val token = c.streamTokenManager.current.value
+        if (token == null) scope.launch { runCatching { c.streamTokenManager.valid() } }
+        return castArtworkForThePhone(url, c.config.apiBaseUrl, token)
+    }
 
     /** The TV's master fetched as the TV fetches it: no sign-in, no shared
      *  cookies; long enough for chino-stream to start a live encode. */
@@ -331,7 +374,10 @@ internal object ChinoCast {
 
         // Stop casting, or the session lost: the TV's last position is the
         // one the phone keeps - written while the media is still there.
-        override fun onSessionEnding(session: CastSession) = bridge.sessionEnding()
+        override fun onSessionEnding(session: CastSession) {
+            bridge.sessionEnding()
+            endedOnTheServer(session)
+        }
         override fun onSessionEnded(session: CastSession, error: Int) = detachSession()
         override fun onSessionResuming(session: CastSession, sessionId: String) = _state.update { it.copy(connecting = true) }
 
@@ -486,6 +532,14 @@ internal object ChinoCast {
         if (load == null && ours && tag != null && status.state == RemotePlayerState.Idle && status.idleReason == RemoteIdleReason.Error) {
             main.postDelayed({ recoverFrom(tag) }, ERROR_SETTLE_MS)
         }
+        // An episode of this phone's played to its end on the TV, the phone
+        // still connected: where its own player would go on, it loads the
+        // next one with a request of its own (section 14.6).
+        if (load == null && ours && tag != null && status.state == RemotePlayerState.Idle &&
+            status.idleReason == RemoteIdleReason.Finished && requestsOn()
+        ) {
+            goOnAfter(tag)
+        }
     }
 
     /** Its links signed anew where they run out ([CastLoader.renewLinks]);
@@ -494,6 +548,29 @@ internal object ChinoCast {
         scope.launch {
             val renewal = busyWith { runCatching { loader.renewLinks(Tv) }.getOrNull() }
             if (renewal is CastRenewal.Failed) fail(renewal.failure)
+        }
+    }
+
+    /** The load whose end went on to the next episode already. */
+    private var wentOnFrom: String? = null
+
+    private fun goOnAfter(tag: CastTag) {
+        if (wentOnFrom == tag.load || failing || recovering) return
+        val c = container ?: return
+        val previous = loader.lastRequested() ?: return
+        val confirmed = reporter.lastConfirmedMs(tag.load)
+        wentOnFrom = tag.load
+        scope.launch {
+            val autoPlayNext = runCatching { c.settings.flow.first().autoPlayNext }.getOrDefault(true)
+            if (!castGoesOn(previous, tag.itemId, autoPlayNext, confirmed)) return@launch
+            val seriesId = previous.item?.parentId ?: return@launch
+            val next = runCatching {
+                val episodes = c.chinoApi.seriesEpisodes(seriesId).seasons.flatMap { it.episodes }
+                val at = episodes.indexOfFirst { it.id == tag.itemId }
+                episodes.getOrNull(at + 1)?.takeIf { at >= 0 }?.let { c.chinoApi.getItem(it.id) }
+            }.getOrNull() ?: return@launch
+            if (connectedSession() == null) return@launch
+            load(castNextEpisodeInput(previous, next))
         }
     }
 
@@ -594,8 +671,14 @@ internal object ChinoCast {
         }
     }
 
-    private fun reportOf(error: MediaError?, senderStatus: Int?): CastErrorReport =
-        CastErrorReport(detailedCode = error?.detailedErrorCode, reason = error?.reason, senderStatus = senderStatus)
+    private fun reportOf(error: MediaError?, senderStatus: Int?, customData: org.json.JSONObject? = null): CastErrorReport =
+        CastErrorReport(
+            detailedCode = error?.detailedErrorCode,
+            reason = error?.reason,
+            senderStatus = senderStatus,
+            // The receiver's refusal of the request, with its reason (14.6.1).
+            refusal = castRefusalIn(error?.customData) ?: castRefusalIn(customData),
+        )
 
     /** The TV can't play the title: say so, and stop casting. */
     private fun fail(failure: CastFailure) {
@@ -614,6 +697,30 @@ internal object ChinoCast {
      *  the TV's last position is kept (onSessionEnding). */
     fun stopCasting() {
         sharedContext()?.sessionManager?.endCurrentSession(true)
+    }
+
+    /**
+     * Casting stops while the phone is connected - stop casting in the full
+     * controls, the notification or Google's dialog, an account leaving -
+     * and the title went with a request: the server is told too (DELETE
+     * /api/v1/me/cast-sessions for the title), so the TV's session ends and
+     * a pass not brought yet is used up. Best effort, in the background, as
+     * the account it was cast for; never on a connection lost - the TV plays
+     * on then.
+     */
+    private fun endedOnTheServer(session: CastSession) {
+        if (!requestsOn() || !session.isConnected) return
+        val c = container ?: return
+        val itemId = lastOurs?.itemId ?: Tv.status()?.tag?.takeIf { it.owner == writer.value?.owner }?.itemId ?: return
+        val accountId = writer.value?.accountId ?: return
+        c.appScope.launch {
+            runCatching {
+                val bearer = c.tokenManager.validAccessToken()
+                    ?.takeIf { c.accountStore.snapshotBlocking().activeAccount?.id == accountId }
+                    ?: return@runCatching
+                c.chinoApi.endCastSessions(itemId, bearer)
+            }
+        }
     }
 
     /** The foreground service ([keepAlive]), started from the front. Where
@@ -791,7 +898,7 @@ internal object ChinoCast {
                 load.waitingForStatus = true
                 bridge.onStatus()
             }
-            else -> load.result.complete(CastAnswer.Failed(reportOf(answer.mediaError ?: lastError, code)))
+            else -> load.result.complete(CastAnswer.Failed(reportOf(answer.mediaError ?: lastError, code, answer.customData)))
         }
     }
 
@@ -846,6 +953,10 @@ internal object ChinoCast {
      *  little later each time. */
     private const val START_RETRIES = 5
     private const val START_RETRY_MS = 5_000L
+
+    /** The phone's name in its settings (Settings.Global.DEVICE_NAME, from
+     *  API 25; the same key before it on most phones). */
+    private const val DEVICE_NAME_SETTING = "device_name"
 
     private const val OWNER_PREFS = "chino_cast_owner"
     private const val OWNER_ID_BYTES = 16

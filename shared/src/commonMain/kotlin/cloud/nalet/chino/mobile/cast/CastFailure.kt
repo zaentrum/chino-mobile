@@ -79,6 +79,9 @@ data class CastErrorReport(
     /** The phone's own code failed as it sent the title: neither the TV nor
      *  the server said anything. */
     val onThePhone: Boolean = false,
+    /** The receiver refused the request (section 14.6.1): its reason, or
+     *  the server's it hands on. */
+    val refusal: CastRefusal? = null,
 ) {
     /** The server did not answer the phone - its links for the TV, or its
      *  own fetch of the TV's master - or a proxy in front of it answered
@@ -129,6 +132,8 @@ private const val SENDER_CONNECTION_SUSPENDED = 2016
  * once more, its links signed anew, before it says the TV can't.
  */
 fun castMayRetry(report: CastErrorReport): Boolean {
+    // A refusal says why: the same request is refused again.
+    if (report.refusal != null) return false
     if (report.reason == CAST_REASON_VIDEO_DEVICE_REQUIRED) return false
     return when (report.detailedCode) {
         MEDIA_DECODE, MEDIA_SRC_NOT_SUPPORTED, SOURCE_BUFFER_FAILURE, MEDIAKEYS_UNSUPPORTED -> false
@@ -161,15 +166,16 @@ fun castFailureDetails(report: CastErrorReport, serverHost: String, device: Stri
         is CastProbe.Answered -> return when (mint.status) {
             401 -> "the server no longer accepts this $thisDevice's sign-in (HTTP 401)"
             403 -> "the server doesn't let this account play it (HTTP 403)"
-            else -> "${statusCause(mint.status, host)} (HTTP ${mint.status})"
+            else -> "${castStatusCause(mint.status, host)} (HTTP ${mint.status})"
         }
         CastProbe.NoAnswer -> return "no answer from $host"
         null -> Unit
     }
+    report.refusal?.let { return castRefusalDetails(it, device, thisDevice, host) }
     if (report.onThePhone) return "this $thisDevice ran into a problem sending the title"
     if (report.reason == CAST_REASON_VIDEO_DEVICE_REQUIRED) return "the device plays sound only, not video"
     when (val probe = report.probe) {
-        is CastProbe.Answered -> if (probe.status >= 400) return "${statusCause(probe.status, host)} (HTTP ${probe.status})"
+        is CastProbe.Answered -> if (probe.status >= 400) return "${castStatusCause(probe.status, host)} (HTTP ${probe.status})"
         CastProbe.NoAnswer -> return "no answer from $host"
         null -> Unit
     }
@@ -192,7 +198,7 @@ fun castFailureDetails(report: CastErrorReport, serverHost: String, device: Stri
     }
 }
 
-private fun statusCause(status: Int, host: String): String = when {
+internal fun castStatusCause(status: Int, host: String): String = when {
     status >= 500 -> "the server ran into a problem"
     status == 429 -> "the server is busy"
     status == 404 || status == 410 -> "the server has no stream of this title"

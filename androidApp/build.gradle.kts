@@ -32,6 +32,12 @@ val oauthRedirectScheme = "cloud.nalet.chino"
 fun prop(name: String): String = (project.findProperty(name) as? String) ?: ""
 val apiBaseUrl = prop("apiBaseUrl")
 val oidcIssuer = prop("oidcIssuer")
+// The product's Cast application, as registered in Google's Cast developer
+// console (-PcastApplicationId=...): the phone then asks the TV for it, and
+// loads each title with the request of the casting chapter (section 14.6.1).
+// EMPTY by default - none is registered - and the phone casts to Google's
+// default receiver as before.
+val castApplicationId = prop("castApplicationId")
 
 kotlin {
     androidTarget {
@@ -116,6 +122,8 @@ android {
         buildConfigField("String", "DISPLAY_NAME", "\"Chino\"")
         // No flavors anymore; kept as a stable tag for telemetry / bug reports.
         buildConfigField("String", "FLAVOR_NAME", "\"prod\"")
+        // The receiver the phone asks for (shared cast/ChinoCastOptionsProvider).
+        resValue("string", "chino_cast_application_id", castApplicationId)
         // The same redirect scheme for every variant (see oauthRedirectScheme).
         // A debug and a release build installed side by side therefore both
         // answer it, and Android asks which app finishes the sign-in.

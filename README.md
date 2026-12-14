@@ -385,7 +385,8 @@ On Android the app casts to a TV on the same network with Google Cast
 (`cast/`), as the design system's casting pattern draws it: Google's Cast
 button, bar, full controls and notification, in the app's colours and Inter.
 The TV runs Google's Default Media Receiver, so no receiver is registered
-anywhere; its id is one constant (`CAST_RECEIVER_APP_ID`). iOS plays to
+anywhere; its id is one constant (`CAST_RECEIVER_APP_ID`), unless the app is
+built with the product's own Cast application (below). iOS plays to
 AirPlay instead.
 
 - **The Cast button** — Google's icon and states, in the top bar of the
@@ -467,6 +468,49 @@ AirPlay instead.
   title, or gives the phone no token for the TV's links (its own sign-in
   refused, say) - the strip says so and the TV plays on as it did.
 
+### The product's Cast application
+
+Built with the Gradle property `castApplicationId` - the id of the product's
+Cast application, as registered in Google's Cast developer console - the
+phone asks the TV for that application instead, with Google's launch option
+that says it can talk to an Android TV app (`androidReceiverCompatible`): a TV
+with chino's TV app starts it, any other device loads the application's
+receiver page. The value is **empty by default**, and nothing is committed as
+one: empty, the phone casts to the Default Media Receiver exactly as above.
+
+```bash
+./gradlew :androidApp:assembleDebug -PcastApplicationId=<your application id>
+```
+
+With the value set, every title goes with the request of the casting chapter
+(section 14.6.1), in Google Cast's load request:
+
+| Value | In the load request |
+|---|---|
+| the title's id, as the server gives it | `media.contentId` |
+| a cast pass for the title (`POST /api/v1/me/items/{id}/cast-pass`), asked right before the load | `credentials`, `credentialsType` `chino-cast-pass` |
+| the address of the server the app talks to, with its https:// | `customData.server` |
+| the name set in the phone's settings, empty without one | `customData.device` |
+| the request's version, `1` | `customData.v` |
+
+No stream's address and no subtitle's goes with it, and nothing the phone
+hands over carries the person's stream pass: the receiver gets the streams
+and the tracks from the server, with the session the pass opens. The title's
+line and artwork stay in the metadata, the artwork at its bare address; the
+phone's own bar, full controls and notification load it signed with the
+phone's stream pass, which the phone's image picker adds on the phone alone.
+Once the TV plays, the phone turns on the audio and the subtitle it had among
+the tracks the TV lists, by language, forced and SDH; the load's start
+position is where the phone was. A refusal - the load's error with
+`customData.reason`, the server's code and status (`cast_pass_used 409`) or
+the receiver's own (`version`, `incomplete`, `server`) - and a pass the server
+won't give show the warning with the reason under details. An episode the TV
+played to its end, the phone still connected and Auto-play next episode on,
+goes on to the next one with a pass and a request of its own. Stop casting
+from the phone also ends the title's sessions on the server
+(`DELETE /api/v1/me/cast-sessions?item=`), in the background. An extra of a
+title has no place in the request, and is not cast with it.
+
 Google's Cast screens are in English, as the app is: the app ships the
 English resources only (`localeFilters`), until it has translations of its
 own. Dates and numbers follow the phone's locale.
@@ -527,6 +571,9 @@ server, inject the values without editing source:
     -PapiBaseUrl="https://media.example.com/api/" \
     -PoidcIssuer="https://id.example.com/realms/example"
   ```
+
+  `-PcastApplicationId=...` names the product's Cast application (Casting,
+  The product's Cast application); empty by default.
 
 - **iOS** — fill in `CHINO_API_BASE_URL` / `CHINO_OIDC_ISSUER` in
   `iosApp/Configuration/Debug.xcconfig` and `Release.xcconfig`.
