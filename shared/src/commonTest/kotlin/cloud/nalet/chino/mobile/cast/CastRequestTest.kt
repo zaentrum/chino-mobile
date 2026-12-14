@@ -134,7 +134,8 @@ class CastRequestTest {
         val media = tv.loads.single()
         val request = media.request!!
         assertEquals(CastRequest(itemId = "e3", pass = "cpass_e3_1", server = "https://media.example.com", device = "Alex's phone", version = 1), request)
-        assertEquals("e3", media.contentId)
+        assertEquals("e3", media.itemId)
+        assertNull(media.extraId)
         // No stream's address, no side-loaded track; the artwork bare.
         assertEquals("", media.contentUrl)
         assertTrue(media.textTracks.isEmpty())
