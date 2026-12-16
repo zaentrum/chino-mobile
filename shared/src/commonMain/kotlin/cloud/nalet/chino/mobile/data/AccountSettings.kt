@@ -1,6 +1,8 @@
 package cloud.nalet.chino.mobile.data
 
 import cloud.nalet.chino.mobile.data.api.AccountSettingsChange
+import cloud.nalet.chino.mobile.data.api.AccountSettingsResponse
+import cloud.nalet.chino.mobile.data.api.HomeRowsChange
 import cloud.nalet.chino.mobile.data.api.ChinoApi
 import cloud.nalet.chino.mobile.data.api.LoadFailure
 import cloud.nalet.chino.mobile.data.api.loadFailure
@@ -19,18 +21,21 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Separate movies and shows of [accountId], as the switch shows it: the
- * account's choice as the server answered it, or, until it has in this
- * process, the choice last known on the device for that account - off where
- * there is none. [reading]: it is being read again.
+ * The settings of [accountId], as the switches show them: the account's
+ * choice as the server answered it, or, until it has in this process, the
+ * choice last known on the device for that account - Separate movies and
+ * shows off and no row of home switched off where there is none.
+ * [homeRowsHidden]: the ids of the rows of home switched off (change 16.C28).
+ * [reading]: it is being read again.
  */
 data class AccountSetting(
     val accountId: String,
     val watchlistByKind: Boolean,
     val reading: Boolean = false,
+    val homeRowsHidden: List<String> = emptyList(),
 )
 
-/** How a save of Separate movies and shows went. */
+/** How a save of a setting went. */
 sealed interface SettingSave {
     data object Saved : SettingSave
 
@@ -56,11 +61,20 @@ interface KnownChoices {
 
     /** [accountId]'s copy gone: the account left the device. */
     suspend fun forgetWatchlistByKind(accountId: String)
+
+    /** The ids of the rows of home [accountId] switched off, as last known;
+     *  null where never answered. */
+    fun homeRowsHidden(accountId: String): List<String>? = null
+
+    suspend fun keepHomeRowsHidden(accountId: String, hidden: List<String>) {}
+
+    suspend fun forgetHomeRowsHidden(accountId: String) {}
 }
 
 /** [KnownChoices] held in memory only, gone with the process. */
 class MemoryKnownChoices : KnownChoices {
     private val kept = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    private val keptRows = MutableStateFlow<Map<String, List<String>>>(emptyMap())
 
     override fun watchlistByKind(accountId: String): Boolean? = kept.value[accountId]
 
@@ -70,6 +84,16 @@ class MemoryKnownChoices : KnownChoices {
 
     override suspend fun forgetWatchlistByKind(accountId: String) {
         kept.update { it - accountId }
+    }
+
+    override fun homeRowsHidden(accountId: String): List<String>? = keptRows.value[accountId]
+
+    override suspend fun keepHomeRowsHidden(accountId: String, hidden: List<String>) {
+        keptRows.update { it + (accountId to hidden) }
+    }
+
+    override suspend fun forgetHomeRowsHidden(accountId: String) {
+        keptRows.update { it - accountId }
     }
 }
 
@@ -89,8 +113,8 @@ class KindSplit(
 
 /**
  * The settings the account keeps on the server, the same on every device it
- * signs in on (change 16.C25 of the specification): here Separate movies and
- * shows. Read and written through GET and PATCH /api/v1/me/settings only;
+ * signs in on (changes 16.C25 and 16.C28 of the specification): Separate
+ * movies and shows, and the rows of home switched off. Read and written through GET and PATCH /api/v1/me/settings only;
  * the device keeps a copy of each account's last answer ([device]), shown
  * while the choice is read again and where it couldn't be.
  *
@@ -127,7 +151,7 @@ class AccountSettings(
     private val device: KnownChoices,
 ) {
     /** What the server answered in this process, per account id. */
-    private val answered = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    private val answered = MutableStateFlow<Map<String, AccountSettingsResponse>>(emptyMap())
 
     /** Counts the reads and saves begun. */
     private val asks = MutableStateFlow(0L)
@@ -148,28 +172,48 @@ class AccountSettings(
     /** The accounts whose choice is being read, once per read. */
     private val reading = MutableStateFlow<List<String>>(emptyList())
 
-    private fun choiceOf(accountId: String, answered: Map<String, Boolean> = this.answered.value): Boolean =
-        answered[accountId] ?: device.watchlistByKind(accountId) ?: false
+    private fun choiceOf(accountId: String, answered: Map<String, AccountSettingsResponse> = this.answered.value): AccountSetting {
+        val own = answered[accountId]
+        return AccountSetting(
+            accountId = accountId,
+            watchlistByKind = own?.watchlistByKind ?: device.watchlistByKind(accountId) ?: false,
+            homeRowsHidden = own?.homeRowsHidden ?: device.homeRowsHidden(accountId) ?: emptyList(),
+        )
+    }
 
-    private fun shown(active: String?, answered: Map<String, Boolean>, reading: List<String>): AccountSetting? =
-        active?.let { AccountSetting(it, choiceOf(it, answered), reading = it in reading) }
+    /** The rows of home changed on this device whose save is not through
+     *  yet, by account: [HomePending.shown] is what the switches and home
+     *  show meanwhile; [HomePending.out] the changes not answered. */
+    private data class HomePending(val shown: List<String>, val out: Int)
+
+    private val homePending = MutableStateFlow<Map<String, HomePending>>(emptyMap())
+
+    private fun shown(
+        active: String?,
+        answered: Map<String, AccountSettingsResponse>,
+        reading: List<String>,
+        pending: Map<String, HomePending>,
+    ): AccountSetting? = active?.let { id ->
+        val own = choiceOf(id, answered)
+        own.copy(reading = id in reading, homeRowsHidden = pending[id]?.shown ?: own.homeRowsHidden)
+    }
 
     /** Separate movies and shows of the account signed in; null while
      *  nobody is. */
-    val setting: StateFlow<AccountSetting?> = combine(answered, reading, activeAccountId) { answered, reading, active ->
-        shown(active, answered, reading)
-    }.stateIn(scope, SharingStarted.Eagerly, shown(activeAccountNow(), emptyMap(), emptyList()))
+    val setting: StateFlow<AccountSetting?> = combine(answered, reading, activeAccountId, homePending) { answered, reading, active, pending ->
+        shown(active, answered, reading, pending)
+    }.stateIn(scope, SharingStarted.Eagerly, shown(activeAccountNow(), emptyMap(), emptyList(), emptyMap()))
 
     /** Separate movies and shows of the account signed in now. */
-    fun current(): AccountSetting? = shown(activeAccountNow(), answered.value, reading.value)
+    fun current(): AccountSetting? = shown(activeAccountNow(), answered.value, reading.value, homePending.value)
 
-    private val _saving = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    private val _saving = MutableStateFlow<Map<String, AccountSettingsChange>>(emptyMap())
 
-    /** The saves the switch started ([press]) that are still out: the choice
+    /** The saves a switch started ([press]) that are still out: the change
      *  being saved, by the account it is saved for - one at a time for each
      *  account, any number of accounts. Held here, not by the screen: a
      *  switch drawn again after settings were left shows it. */
-    val saving: StateFlow<Map<String, Boolean>> = _saving
+    val saving: StateFlow<Map<String, AccountSettingsChange>> = _saving
 
     private val _saveFailed = MutableStateFlow<Map<String, LoadFailure>>(emptyMap())
 
@@ -178,6 +222,12 @@ class AccountSettings(
      *  phone. Held here: settings left before it failed say so when they
      *  open again. */
     val saveFailed: StateFlow<Map<String, LoadFailure>> = _saveFailed
+
+    private val _failedChange = MutableStateFlow<Map<String, AccountSettingsChange>>(emptyMap())
+
+    /** What the save that failed ([saveFailed]) was for, by the account: the
+     *  group of the switch it came from says so, no other. */
+    val failedChange: StateFlow<Map<String, AccountSettingsChange>> = _failedChange
 
     /**
      * Reads Separate movies and shows of the account signed in again - it
@@ -195,7 +245,7 @@ class AccountSettings(
             // No bearer to be had - another account chosen, or a sign-in
             // that couldn't be renewed - and no answer are a read that failed.
             val answer = try {
-                bearerOf(account)?.let { api.accountSettings(it).watchlistByKind }
+                bearerOf(account)?.let { api.accountSettings(it) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -205,7 +255,7 @@ class AccountSettings(
             // unless a save was kept since the read began.
             answer?.let { keep(account, it, ask, saved = false) }
             if (activeAccountNow() != account) return null
-            return AccountSetting(account, choiceOf(account))
+            return choiceOf(account)
         } finally {
             reading.update { it - account }
         }
@@ -226,7 +276,10 @@ class AccountSettings(
      * the answer is that account's choice; refused or not answered, the
      * choice stays as it was.
      */
-    suspend fun save(on: Boolean, under: String): SettingSave {
+    suspend fun save(on: Boolean, under: String): SettingSave = save(AccountSettingsChange(watchlistByKind = on), under)
+
+    /** [save] of the fields [change] names. */
+    suspend fun save(change: AccountSettingsChange, under: String): SettingSave {
         if (activeAccountNow() != under) return SettingSave.NotSent
         val ask = nextAsk()
         val bearer = try {
@@ -243,13 +296,13 @@ class AccountSettings(
             return if (activeAccountNow() != under) SettingSave.NotSent else SettingSave.Failed(LoadFailure.SignedOut)
         }
         val kept = try {
-            api.changeAccountSettings(AccountSettingsChange(watchlistByKind = on), bearer)
+            api.changeAccountSettings(change, bearer)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             return SettingSave.Failed(e.loadFailure(singleThing = false))
         }
-        keep(under, kept.watchlistByKind, ask, saved = true)
+        keep(under, kept, ask, saved = true)
         return SettingSave.Saved
     }
 
@@ -262,7 +315,10 @@ class AccountSettings(
      * account, chosen meanwhile, is saved beside it. A save that failed after
      * its account left the phone says nothing.
      */
-    fun press(on: Boolean, under: String): Boolean {
+    fun press(on: Boolean, under: String): Boolean = press(AccountSettingsChange(watchlistByKind = on), under)
+
+    /** [press] of the fields [change] names. */
+    fun press(change: AccountSettingsChange, under: String): Boolean {
         // Where the account leaves the phone after this, its banner stays
         // away: counted before the save takes the account's place, so that
         // a forget in between counts too.
@@ -270,22 +326,85 @@ class AccountSettings(
         while (true) {
             val out = _saving.value
             if (under in out) return false
-            if (_saving.compareAndSet(out, out + (under to on))) break
+            if (_saving.compareAndSet(out, out + (under to change))) break
         }
         // The banner of a save before goes as the switch is used again.
         _saveFailed.update { it - under }
+        _failedChange.update { it - under }
         scope.launch {
             try {
-                val result = save(on, under)
+                val result = save(change, under)
                 // Said while the save still holds the account's place: a
                 // press meanwhile does nothing, and the next one clears it.
                 if (result is SettingSave.Failed) {
                     keeps.withLock {
-                        if ((savesFrom[under] ?: 0L) <= began) _saveFailed.update { it + (under to result.failure) }
+                        if ((savesFrom[under] ?: 0L) <= began) {
+                            _saveFailed.update { it + (under to result.failure) }
+                            _failedChange.update { it + (under to change) }
+                        }
                     }
                 }
             } finally {
                 _saving.update { it - under }
+            }
+        }
+        return true
+    }
+
+    private val homeEpoch = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    /** One request at a time and in the order of the changes. */
+    private val homeSends = Mutex()
+
+    /**
+     * The switch of the home row [row] pressed, to hide it or show it, for
+     * [under] (change 16.C28): the switches and home show the change at
+     * once ([setting]), and its save - only that row, in `add` or `remove` -
+     * waits for the ones before it. The answer is the saved choice. A save
+     * that fails takes the changes still waiting with it, and the switches
+     * and home go back to the last saved choice ([saveFailed]). False where
+     * nothing changes.
+     */
+    fun pressHomeRow(row: String, hide: Boolean, under: String): Boolean {
+        if (activeAccountNow() != under) return false
+        val began = asks.value
+        while (true) {
+            val all = homePending.value
+            val before = all[under]?.shown ?: choiceOf(under).homeRowsHidden
+            if (hide == (row in before)) return false
+            val after = if (hide) before + row else before - row
+            if (homePending.compareAndSet(all, all + (under to HomePending(after, (all[under]?.out ?: 0) + 1)))) break
+        }
+        val epoch = homeEpoch.value[under] ?: 0
+        _saveFailed.update { it - under }
+        _failedChange.update { it - under }
+        val change = AccountSettingsChange(
+            homeRowsHidden = HomeRowsChange(add = if (hide) listOf(row) else emptyList(), remove = if (hide) emptyList() else listOf(row)),
+        )
+        scope.launch {
+            homeSends.withLock {
+                try {
+                    // An earlier save failed: this change went with it.
+                    if ((homeEpoch.value[under] ?: 0) != epoch) return@withLock
+                    val result = save(change, under)
+                    if (result is SettingSave.Failed) {
+                        homeEpoch.update { it + (under to (it[under] ?: 0) + 1) }
+                        homePending.update { it - under }
+                        keeps.withLock {
+                            if ((savesFrom[under] ?: 0L) <= began) {
+                                _saveFailed.update { it + (under to result.failure) }
+                                _failedChange.update { it + (under to change) }
+                            }
+                        }
+                    }
+                } finally {
+                    if ((homeEpoch.value[under] ?: 0) == epoch) {
+                        homePending.update { m ->
+                            val p = m[under] ?: return@update m
+                            if (p.out <= 1) m - under else m + (under to p.copy(out = p.out - 1))
+                        }
+                    }
+                }
             }
         }
         return true
@@ -331,8 +450,12 @@ class AccountSettings(
         savesFrom[accountId] = now
         answered.update { it - accountId }
         _saveFailed.update { it - accountId }
+        _failedChange.update { it - accountId }
+        homeEpoch.update { it + (accountId to (it[accountId] ?: 0) + 1) }
+        homePending.update { it - accountId }
         try {
             device.forgetWatchlistByKind(accountId)
+            device.forgetHomeRowsHidden(accountId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -340,15 +463,16 @@ class AccountSettings(
         }
     }
 
-    /** [on], answered to the read or the save begun at [ask], kept as
+    /** [answer], answered to the read or the save begun at [ask], kept as
      *  [accountId]'s - unless a save was kept for it since a read began, or
      *  it left the phone since either began. */
-    private suspend fun keep(accountId: String, on: Boolean, ask: Long, saved: Boolean) = keeps.withLock {
+    private suspend fun keep(accountId: String, answer: AccountSettingsResponse, ask: Long, saved: Boolean) = keeps.withLock {
         val from = (if (saved) savesFrom else readsFrom)[accountId] ?: 0L
         if (ask <= from) return@withLock
-        answered.update { it + (accountId to on) }
+        answered.update { it + (accountId to answer) }
         try {
-            device.keepWatchlistByKind(accountId, on)
+            device.keepWatchlistByKind(accountId, answer.watchlistByKind)
+            device.keepHomeRowsHidden(accountId, answer.homeRowsHidden)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

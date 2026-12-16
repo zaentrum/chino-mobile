@@ -36,6 +36,10 @@ data class ServerFeatures(
      *  /api/portal/contributions/chino (19.4.1): without it the app asks
      *  nothing of them. Off where the server doesn't say. */
     val extensions: Boolean = false,
+    /** The account keeps the rows of home it switched off, and settings
+     *  offers the group home (change 16.C28); off where the server doesn't
+     *  say: no group, and home shows every row. */
+    @SerialName("home_rows") val homeRows: Boolean = false,
 )
 
 @Serializable

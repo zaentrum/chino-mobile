@@ -61,6 +61,8 @@ import cloud.nalet.chino.mobile.data.downloads.Reach
 import cloud.nalet.chino.mobile.ui.theme.ChinoCloudBlue
 import cloud.nalet.chino.mobile.ui.theme.ChinoSurfaceHi
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.launch
@@ -121,6 +123,26 @@ fun HomeSection(
     }
     // "Your downloads still play" only where one does, as on the downloads.
     val banner = unreachableBanner(container, offline)
+    // The rows the account switched off in settings (change 16.C28), left out
+    // as soon as that changes, without a reload.
+    val account by container.accountSettings.setting.collectAsState()
+    // Only where the server says it keeps them (features.home_rows): else
+    // home shows every row.
+    val features by container.serverReach.features.collectAsState()
+    val hiddenRows = if (features?.homeRows == true) account?.homeRowsHidden.orEmpty().toSet() else emptySet()
+    // Another device may have changed it: read again as home opens and when
+    // the app comes back to the front (section 16.4.8).
+    var wentAway by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { wentAway = true }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (wentAway && container.serverReach.features.value?.homeRows == true) {
+            wentAway = false
+            pullScope.launch { container.accountSettings.read() }
+        }
+    }
+    LaunchedEffect(features?.homeRows) {
+        if (features?.homeRows == true) container.accountSettings.read()
+    }
 
     when (val s = state) {
         HomeUiState.Loading -> Center { CircularProgressIndicator() }
@@ -184,6 +206,8 @@ fun HomeSection(
             refreshing = pulling,
             onPullDown = onPullDown,
             onRetry = { model.retry() },
+            hiddenRows = hiddenRows,
+            onManageHome = { onNavigateToSection?.invoke("settings-home") },
             // The hero's first button as the title's page has it: a movie
             // resumed or played, a series' episode by its code; "start over"
             // plays it from its start. A series whose episode isn't known
@@ -237,6 +261,11 @@ internal fun ReadyContent(
     onPullDown: () -> Unit = {},
     /** "try again" where Continue watching couldn't load. */
     onRetry: () -> Unit = {},
+    /** The ids ([HomeRow.id]) of the rows the account switched off: left out
+     *  as a row with nothing in it is; the hero is not a row (change 4.C26). */
+    hiddenRows: Set<String> = emptySet(),
+    /** "manage home" of the empty state: settings at the group home. */
+    onManageHome: () -> Unit = {},
     onPlayCard: (itemId: String, series: Boolean) -> Unit,
     onPlayHero: (itemId: String, startOver: Boolean) -> Unit,
     onTrailerHero: (String, TrailerChoice) -> Unit,
@@ -244,6 +273,30 @@ internal fun ReadyContent(
     onToggleWatched: (String) -> Unit,
     onNavigateToSection: ((String) -> Unit)? = null,
 ) {
+    // Nothing to show: no hero, and every row that has titles switched off
+    // (the library has titles, else it is empty and says nothing here).
+    val populated = buildList {
+        if (s.continueWatching.isNotEmpty()) add(HomeRow.ContinueWatching)
+        if (s.nextUp.isNotEmpty()) add(HomeRow.NextUp)
+        if (s.recentMovies.isNotEmpty()) add(HomeRow.RecentlyAddedMovies)
+        if (s.recentSeries.isNotEmpty()) add(HomeRow.RecentlyAddedShows)
+        if (s.topRated.isNotEmpty()) add(HomeRow.TopRated)
+    }
+    val everyRowSwitchedOff = s.heroPool.isEmpty() && populated.isNotEmpty() && populated.all { it.id in hiddenRows } &&
+        (s.continueWatchingFailed == null || HomeRow.ContinueWatching.id in hiddenRows)
+    if (everyRowSwitchedOff) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            banner?.let { InformationBanner(it, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)) }
+            CouldntLoad(
+                title = NOTHING_ON_HOME,
+                sentence = EVERY_ROW_SWITCHED_OFF,
+                action = MANAGE_HOME,
+                onAction = onManageHome,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        return
+    }
     // CDP-verified: web has `space-y-8` (32px) between hero and shelves
     // and between shelves; `<main p-4>` puts the hero at y=80 (64
     // header + 16 top padding). Previous 20dp + 0dp top padding read
@@ -276,7 +329,9 @@ internal fun ReadyContent(
                         onTrailer = onTrailerHero,
                     )
                 }
-                if (s.continueWatching.isNotEmpty()) {
+                if (HomeRow.ContinueWatching.id in hiddenRows) {
+                    // Switched off: nothing of it, nor its couldn't-load line.
+                } else if (s.continueWatching.isNotEmpty()) {
                     ContinueWatchingShelf(
                         items = s.continueWatching,
                         baseUrl = s.baseUrl,
@@ -297,7 +352,7 @@ internal fun ReadyContent(
                     // phone knows none of it, it says so in its place.
                     s.continueWatchingFailed?.let { failure -> ContinueWatchingCouldntLoad(failure, onRetry) }
                 }
-                if (s.nextUp.isNotEmpty()) {
+                if (s.nextUp.isNotEmpty() && HomeRow.NextUp.id !in hiddenRows) {
                     ContinueWatchingShelf(
                         items = s.nextUp,
                         baseUrl = s.baseUrl,
@@ -315,7 +370,7 @@ internal fun ReadyContent(
                         onPlay = { id -> onPlayCard(id, false) },
                     )
                 }
-                if (s.recentMovies.isNotEmpty()) {
+                if (s.recentMovies.isNotEmpty() && HomeRow.RecentlyAddedMovies.id !in hiddenRows) {
                     MediaRow(
                         title = RECENTLY_ADDED_MOVIES,
                         items = s.recentMovies,
@@ -327,7 +382,7 @@ internal fun ReadyContent(
                         onPlay = { id -> onPlayCard(id, false) },
                     )
                 }
-                if (s.recentSeries.isNotEmpty()) {
+                if (s.recentSeries.isNotEmpty() && HomeRow.RecentlyAddedShows.id !in hiddenRows) {
                     MediaRow(
                         title = RECENTLY_ADDED_SHOWS,
                         items = s.recentSeries,
@@ -339,7 +394,7 @@ internal fun ReadyContent(
                         onPlay = { id -> onPlayCard(id, true) },
                     )
                 }
-                if (s.topRated.isNotEmpty()) {
+                if (s.topRated.isNotEmpty() && HomeRow.TopRated.id !in hiddenRows) {
                     MediaRow(
                         title = TOP_RATED,
                         items = s.topRated,
@@ -507,6 +562,11 @@ internal const val NEXT_UP = "next up"
 internal const val RECENTLY_ADDED_MOVIES = "recently added movies"
 internal const val RECENTLY_ADDED_SHOWS = "recently added shows"
 internal const val TOP_RATED = "top rated"
+
+/** Home with every row switched off and no hero (change 4.C26). */
+internal const val NOTHING_ON_HOME = "nothing on home"
+internal const val EVERY_ROW_SWITCHED_OFF = "Every row is switched off in settings."
+internal const val MANAGE_HOME = "manage home"
 
 /** What couldn't load, in the screen's own words. */
 internal const val CONTINUE_WATCHING_COULDNT_LOAD = "couldn't load continue watching"

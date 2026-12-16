@@ -141,11 +141,36 @@ fun SettingsSection(
     val watchlistKinds by container.serverReach.watchlistKinds.collectAsState()
     val watchlistSwitch = remember(container) { WatchlistSwitch(container.accountSettings, scope) }
     val watchlistGroup by watchlistSwitch.state.collectAsState()
+    // The group home only where the server says it keeps the rows (change
+    // 16.C28: features.home_rows), as the watchlist group is.
+    val serverFeatures by container.serverReach.features.collectAsState()
+    val homeRows = serverFeatures?.homeRows == true
+    val homeSwitch = remember(container) { HomeRowsSwitch(container.accountSettings, scope) }
+    val homeGroup by homeSwitch.state.collectAsState()
+    // The app back in the front reads the choice again, as another device
+    // may have changed it (section 16.4.8); settings opening is read below.
+    var wentAway by remember { mutableStateOf(false) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { wentAway = true }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        if (wentAway) {
+            wentAway = false
+            if (container.serverReach.watchlistKinds.value || container.serverReach.features.value?.homeRows == true) watchlistSwitch.opened()
+        }
+    }
+    // "manage home" opened settings at the group home.
+    val atHome by container.settingsAtHome.collectAsState()
+    val homeInView = remember { BringIntoViewRequester() }
+    LaunchedEffect(atHome, homeRows, homeGroup != null) {
+        if (atHome && homeRows && homeGroup != null) {
+            homeInView.bringIntoView()
+            container.settingsAtHome.value = false
+        }
+    }
     LaunchedEffect(container) {
         if (container.serverReach.watchlistKinds.value) {
             watchlistSwitch.opened()
             container.watchlistKindsOffered()
-        } else if (container.watchlistKindsOffered()) {
+        } else if (container.watchlistKindsOffered() || container.serverReach.features.value?.homeRows == true) {
             watchlistSwitch.opened()
         }
     }
@@ -233,6 +258,8 @@ fun SettingsSection(
             if (watchlistKinds) {
                 watchlistGroup?.let { WatchlistGroup(state = it, onChange = watchlistSwitch::press) }
             }
+            // Then the home group (change 16.C28): a switch for each row of home.
+            if (homeRows) homeGroup?.let { HomeGroup(state = it, onChange = homeSwitch::press, modifier = Modifier.bringIntoViewRequester(homeInView)) }
             // Downloads: their quality and whether they use mobile data -
             // where the platform keeps downloads and the server offers them.
             DownloadSettings()

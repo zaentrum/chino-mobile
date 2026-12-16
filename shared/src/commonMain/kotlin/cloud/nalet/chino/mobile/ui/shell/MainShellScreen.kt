@@ -262,6 +262,11 @@ class MainShellScreen(
                 when (target) {
                     "movies" -> section = Section.Movies
                     "series" -> section = Section.Series
+                    // "manage home" of an empty home (change 4.C26).
+                    "settings-home" -> {
+                        container.settingsAtHome.value = true
+                        section = Section.Settings
+                    }
                     else -> section = Section.Home
                 }
             }

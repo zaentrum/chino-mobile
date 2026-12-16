@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cloud.nalet.chino.mobile.data.AccountSetting
 import cloud.nalet.chino.mobile.data.AccountSettings
+import cloud.nalet.chino.mobile.data.api.AccountSettingsChange
 import cloud.nalet.chino.mobile.data.api.LoadFailure
 import cloud.nalet.chino.mobile.data.api.sentence
 import cloud.nalet.chino.mobile.ui.theme.ChinoFg
@@ -78,19 +79,25 @@ data class WatchlistGroupState(
  */
 class WatchlistSwitch(private val settings: AccountSettings, private val scope: CoroutineScope) {
     val state: StateFlow<WatchlistGroupState?> =
-        combine(settings.setting, settings.saving, settings.saveFailed) { setting, saving, failed -> stateOf(setting, saving, failed) }
-            .stateIn(scope, SharingStarted.Eagerly, stateOf(settings.setting.value, settings.saving.value, settings.saveFailed.value))
+        combine(settings.setting, settings.saving, settings.saveFailed, settings.failedChange) { setting, saving, failed, changes -> stateOf(setting, saving, failed, changes) }
+            .stateIn(scope, SharingStarted.Eagerly, stateOf(settings.setting.value, settings.saving.value, settings.saveFailed.value, settings.failedChange.value))
 
-    private fun stateOf(setting: AccountSetting?, saving: Map<String, Boolean>, failed: Map<String, LoadFailure>): WatchlistGroupState? {
+    private fun stateOf(
+        setting: AccountSetting?,
+        saving: Map<String, AccountSettingsChange>,
+        failed: Map<String, LoadFailure>,
+        changes: Map<String, AccountSettingsChange>,
+    ): WatchlistGroupState? {
         setting ?: return null
         // What is being saved, and why a save failed, are the account's they
         // were for: never shown for another.
         val pending = saving[setting.accountId]
         return WatchlistGroupState(
             accountId = setting.accountId,
-            on = pending ?: setting.watchlistByKind,
+            on = pending?.watchlistByKind ?: setting.watchlistByKind,
             busy = pending != null || setting.reading,
-            failure = failed[setting.accountId]?.takeIf { pending == null },
+            // Only a save of this switch is said under it.
+            failure = failed[setting.accountId]?.takeIf { pending == null && changes[setting.accountId]?.watchlistByKind != null },
         )
     }
 
@@ -135,7 +142,7 @@ internal fun WatchlistGroup(state: WatchlistGroupState, onChange: (Boolean) -> U
  *  the red frame and bar, its glyph, what failed and the cause's sentence;
  *  read out politely as it appears. */
 @Composable
-private fun SettingNotSaved(failure: LoadFailure) {
+internal fun SettingNotSaved(failure: LoadFailure) {
     Row(
         modifier = Modifier
             .fillMaxWidth()

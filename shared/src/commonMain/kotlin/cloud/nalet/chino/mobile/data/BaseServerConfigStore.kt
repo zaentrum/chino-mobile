@@ -70,6 +70,7 @@ abstract class BaseServerConfigStore : ServerConfigStore {
             blob.copy(
                 config = config,
                 watchlistByKind = blob.watchlistByKind.takeIf { same },
+                homeRowsHidden = blob.homeRowsHidden.takeIf { same },
                 features = blob.features.takeIf { same },
                 contributions = blob.contributions.takeIf { same },
             ),
@@ -81,7 +82,7 @@ abstract class BaseServerConfigStore : ServerConfigStore {
         // A server's subtitle languages go with it, its accounts' choices and
         // what it said it offers.
         writeBlob(
-            readBlobBlocking().copy(config = null, subtitleLanguages = null, watchlistByKind = null, features = null, contributions = null),
+            readBlobBlocking().copy(config = null, subtitleLanguages = null, watchlistByKind = null, homeRowsHidden = null, features = null, contributions = null),
         )
     }
 
@@ -111,6 +112,17 @@ abstract class BaseServerConfigStore : ServerConfigStore {
         val after = if (on == null) before - accountId else before + (accountId to on)
         val kept = KeptAccountChoices(baseUrl, after)
         if (blob.watchlistByKind != kept) writeBlob(blob.copy(watchlistByKind = kept))
+    }
+
+    override fun homeRowsHiddenBlocking(baseUrl: String, accountId: String): List<String>? =
+        readBlobBlocking().homeRowsHidden?.takeIf { it.baseUrl == baseUrl }?.accounts?.get(accountId)
+
+    override suspend fun saveHomeRowsHidden(baseUrl: String, accountId: String, hidden: List<String>?) = writes.withLock {
+        val blob = readBlobBlocking()
+        val before = blob.homeRowsHidden?.takeIf { it.baseUrl == baseUrl }?.accounts.orEmpty()
+        val after = if (hidden == null) before - accountId else before + (accountId to hidden)
+        val kept = KeptAccountRows(baseUrl, after)
+        if (blob.homeRowsHidden != kept) writeBlob(blob.copy(homeRowsHidden = kept))
     }
 
     override fun subtitleLanguagesBlocking(baseUrl: String): List<String>? =

@@ -206,3 +206,16 @@ internal fun homeServerGone(s: HomeUiState.Ready): HomeUiState.Ready = s.copy(
     offline = true,
     continueWatchingFailed = s.continueWatchingFailed?.let { f -> if (f.title == CONTINUE_WATCHING_COULDNT_LOAD) f.copy(sentence = null) else f },
 )
+
+/**
+ * The five rows of home (section 4.6.2), each by the id the account's
+ * `home_rows_hidden` names it with (change 16.C28) and the name it has on
+ * home and in settings, in the order home draws them.
+ */
+enum class HomeRow(val id: String, val rowName: String) {
+    ContinueWatching("continue-watching", CONTINUE_WATCHING),
+    NextUp("next-up", NEXT_UP),
+    RecentlyAddedMovies("recently-added-movies", RECENTLY_ADDED_MOVIES),
+    RecentlyAddedShows("recently-added-shows", RECENTLY_ADDED_SHOWS),
+    TopRated("top-rated", TOP_RATED),
+}

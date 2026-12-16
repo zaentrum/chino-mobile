@@ -360,6 +360,10 @@ class AppContainer(
     /** The settings the active account keeps on the server - Separate movies
      *  and shows - and nobody else's; with the copy of each account's last
      *  answer the phone keeps with the server it is connected to. */
+    /** "manage home" on home opened settings: scroll to the group home once
+     *  it shows (change 4.C26); settings clears it. */
+    val settingsAtHome = MutableStateFlow(false)
+
     val accountSettings: AccountSettings by lazy {
         val server = serverBase
         AccountSettings(
@@ -377,6 +381,15 @@ class AppContainer(
 
                 override suspend fun forgetWatchlistByKind(accountId: String) =
                     serverConfigStore.saveWatchlistByKind(server, accountId, null)
+
+                override fun homeRowsHidden(accountId: String): List<String>? =
+                    serverConfigStore.homeRowsHiddenBlocking(server, accountId)
+
+                override suspend fun keepHomeRowsHidden(accountId: String, hidden: List<String>) =
+                    serverConfigStore.saveHomeRowsHidden(server, accountId, hidden)
+
+                override suspend fun forgetHomeRowsHidden(accountId: String) =
+                    serverConfigStore.saveHomeRowsHidden(server, accountId, null)
             },
         )
     }
@@ -408,7 +421,9 @@ class AppContainer(
      *  again as they open. */
     fun warmListsByKind() {
         appScope.launch {
-            runCatching { if (watchlistKindsOffered()) accountSettings.warm() }
+            // Where the server keeps lists by kind or the rows of home
+            // (features.home_rows, change 16.C28).
+            runCatching { if (watchlistKindsOffered() || serverReach.features.value?.homeRows == true) accountSettings.warm() }
         }
     }
 

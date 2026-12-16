@@ -898,13 +898,23 @@ data class AccountSettingsResponse(
     /** Every list shows its movies and its shows apart; false while nothing
      *  is set. */
     @SerialName("watchlist_by_kind") val watchlistByKind: Boolean = false,
+    /** The ids of the rows of home the account switched off (change 16.C28);
+     *  empty while none is. */
+    @SerialName("home_rows_hidden") val homeRowsHidden: List<String> = emptyList(),
 )
 
-/** PATCH /v1/me/settings's body: the one field the switch sets, always
- *  written out. */
+/** The rows of home a device changed, and no others (change 16.C28): the
+ *  ids switched off ([add]) and the ids switched on again ([remove]); both
+ *  always written out. */
+@Serializable
+data class HomeRowsChange(val add: List<String>, val remove: List<String>)
+
+/** PATCH /v1/me/settings's body: the fields a switch sets - only those that
+ *  are not null are written out. */
 @Serializable
 data class AccountSettingsChange(
-    @SerialName("watchlist_by_kind") val watchlistByKind: Boolean,
+    @SerialName("watchlist_by_kind") val watchlistByKind: Boolean? = null,
+    @SerialName("home_rows_hidden") val homeRowsHidden: HomeRowsChange? = null,
 )
 
 /** GET /me/watchlists/memberships: itemId -> [listId, ...] for the caller's

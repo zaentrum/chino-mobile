@@ -49,6 +49,9 @@ data class ServerConfigBlob(
     /** Separate movies and shows of the connected server's accounts, as it
      *  last answered for each ([ServerConfigStore.watchlistByKindBlocking]). */
     @SerialName("watchlist_by_kind") val watchlistByKind: KeptAccountChoices? = null,
+    /** The rows of home the connected server's accounts switched off, as it
+     *  last answered for each ([ServerConfigStore.homeRowsHiddenBlocking]). */
+    @SerialName("home_rows_hidden") val homeRowsHidden: KeptAccountRows? = null,
     /** What the connected server said of its features the last time it
      *  answered /api/config ([ServerConfigStore.watchlistKindsBlocking]). */
     @SerialName("features") val features: KeptServerFeatures? = null,
@@ -87,6 +90,14 @@ data class KeptServerFeatures(
 data class KeptAccountChoices(
     @SerialName("base_url") val baseUrl: String = "",
     @SerialName("accounts") val accounts: Map<String, Boolean> = emptyMap(),
+)
+
+/** Each account's rows of home switched off as the server at [baseUrl] last
+ *  answered them, by the account's id. */
+@Serializable
+data class KeptAccountRows(
+    @SerialName("base_url") val baseUrl: String = "",
+    @SerialName("accounts") val accounts: Map<String, List<String>> = emptyMap(),
 )
 
 /** The subtitle languages a server named (GET /subtitles/languages), kept
@@ -147,6 +158,15 @@ interface ServerConfigStore {
     /** Keeps what the server at [baseUrl] answered for [accountId]
      *  ([watchlistByKindBlocking]); [on] null forgets it. */
     suspend fun saveWatchlistByKind(baseUrl: String, accountId: String, on: Boolean?) {}
+
+    /** The ids of the rows of home [accountId] switched off on the server at
+     *  [baseUrl], as it last answered them (change 16.C28); null where it
+     *  never did for that account. */
+    fun homeRowsHiddenBlocking(baseUrl: String, accountId: String): List<String>? = null
+
+    /** Keeps what the server at [baseUrl] answered for [accountId]
+     *  ([homeRowsHiddenBlocking]); [hidden] null forgets it. */
+    suspend fun saveHomeRowsHidden(baseUrl: String, accountId: String, hidden: List<String>?) {}
 
     /** Whether the server at [baseUrl] said, the last time it answered
      *  /api/config, that it keeps Separate movies and shows and fills a list
