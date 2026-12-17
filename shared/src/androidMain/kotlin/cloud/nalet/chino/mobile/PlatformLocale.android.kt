@@ -50,3 +50,5 @@ actual fun todayCatalogDate(): String {
 }
 
 actual fun utcOffsetMillis(epochMillis: Long): Long = TimeZone.getDefault().getOffset(epochMillis).toLong()
+
+actual fun timeZoneId(): String = TimeZone.getDefault().id

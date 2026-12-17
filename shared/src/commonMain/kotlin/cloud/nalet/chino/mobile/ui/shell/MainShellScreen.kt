@@ -108,6 +108,7 @@ import cloud.nalet.chino.mobile.ui.notices.NoticesBell
 import cloud.nalet.chino.mobile.ui.notices.NoticesScreen
 import cloud.nalet.chino.mobile.ui.player.PlayerScreen
 import cloud.nalet.chino.mobile.ui.profile.ProfileScreen
+import cloud.nalet.chino.mobile.ui.profile.WatchHistoryScreen
 import cloud.nalet.chino.mobile.ui.settings.SettingsSection
 import cloud.nalet.chino.mobile.ui.zap.InstallZapPrefetcher
 import cloud.nalet.chino.mobile.ui.zap.ZapSection
@@ -949,6 +950,7 @@ private fun PhoneBar(
                         // Under account, where the platform keeps downloads
                         // and the rule the downloads' tab had holds.
                         onDownloads = onDownloads.takeIf { downloadsOffered() },
+                        onWatchHistory = { nav.push(WatchHistoryScreen()) },
                         onPage = { page -> nav.push(AddonPageScreen(page.addon, page.key)) },
                         onSignOut = signOut::press,
                         signOutEnabled = !signOut.running,
@@ -1131,6 +1133,7 @@ private fun TopBar(
                         // Under account, where the platform keeps downloads
                         // and the rule the downloads' tab had holds.
                         onDownloads = onDownloads.takeIf { downloadsOffered() },
+                        onWatchHistory = { nav.push(WatchHistoryScreen()) },
                         onPage = { page -> nav.push(AddonPageScreen(page.addon, page.key)) },
                         onSignOut = signOut::press,
                         signOutEnabled = !signOut.running,

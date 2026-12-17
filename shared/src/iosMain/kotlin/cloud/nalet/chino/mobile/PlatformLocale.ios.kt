@@ -54,3 +54,5 @@ actual fun todayCatalogDate(): String {
 
 actual fun utcOffsetMillis(epochMillis: Long): Long =
     NSTimeZone.localTimeZone.secondsFromGMTForDate(NSDate.dateWithTimeIntervalSince1970(epochMillis / 1000.0)) * 1000L
+
+actual fun timeZoneId(): String = NSTimeZone.localTimeZone.name

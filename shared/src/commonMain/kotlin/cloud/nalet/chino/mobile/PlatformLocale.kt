@@ -20,3 +20,7 @@ expect fun todayCatalogDate(): String
  *  milliseconds, summer time included: what puts an instant on the device's
  *  calendar day. */
 expect fun utcOffsetMillis(epochMillis: Long): Long
+
+/** The device's time zone as an IANA zone id ("Europe/Zurich"): what the
+ *  watch history sends so that its months and days are the viewer's. */
+expect fun timeZoneId(): String

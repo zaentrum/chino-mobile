@@ -441,14 +441,14 @@ class PhoneTabsDrawnTest {
     fun change2_C3_theMenuHasTheDownloadsUnderAccount() {
         shell(downloads = true)
         openTheMenu()
-        assertEquals(listOf("account", "downloads", "settings", "sign out"), menuItems())
+        assertEquals(listOf("account", "downloads", "watch history", "settings", "sign out"), menuItems())
     }
 
     @Test
     fun change2_C3_noDownloadsInTheMenuWhereThePhoneKeepsNone() {
         shell(downloads = false)
         openTheMenu()
-        assertEquals(listOf("account", "settings", "sign out"), menuItems())
+        assertEquals(listOf("account", "watch history", "settings", "sign out"), menuItems())
     }
 
     @Test
@@ -457,7 +457,7 @@ class PhoneTabsDrawnTest {
         val c = shell(downloads = true)
         compose.waitUntil(10_000) { c.serverReach.features.value != null }
         openTheMenu()
-        assertEquals(listOf("account", "settings", "sign out"), menuItems())
+        assertEquals(listOf("account", "watch history", "settings", "sign out"), menuItems())
     }
 
     @Test

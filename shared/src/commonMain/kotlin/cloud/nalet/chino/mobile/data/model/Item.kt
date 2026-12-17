@@ -194,6 +194,25 @@ data class ItemsPage(
     val items: List<Item> = emptyList(),
 )
 
+/** One month of the watch history (16.C29): "2026-11" in the viewer's zone and
+ *  the number of viewings in it. */
+@Serializable
+data class ViewingMonth(val month: String, val count: Int)
+
+/** GET /v1/me/viewings/months: `{"months":[{"month":"2026-11","count":12}]}`,
+ *  newest first, months with none left out. */
+@Serializable
+data class ViewingMonths(val months: List<ViewingMonth> = emptyList())
+
+/** GET /v1/me/viewings: one month's viewings, newest first, one item for each
+ *  viewing (a title can come more than once); each item's `watched_at` is in
+ *  the zone asked for. */
+@Serializable
+data class ViewingsPage(
+    val count: Int = 0,
+    val items: List<Item> = emptyList(),
+)
+
 /** GET /v1/me: the caller's subject, its name as the bearer gives it, the
  *  rights chino-api read for it, and whether it has a code (the account
  *  lock). An older chino-api answers the subject alone: [rights] and [lock]

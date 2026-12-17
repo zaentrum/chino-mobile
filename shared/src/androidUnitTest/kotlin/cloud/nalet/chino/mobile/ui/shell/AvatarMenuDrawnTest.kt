@@ -234,7 +234,7 @@ class AvatarMenuDrawnTest {
     fun change2_C1_itHoldsWhoIsSignedInThenAccountSettingsTheAddonsPagesAndSignOut() {
         shell()
         open()
-        assertEquals(listOf("account", "settings", "discover · Sample addon", "kept · Sample addon", "sign out"), items())
+        assertEquals(listOf("account", "watch history", "settings", "discover · Sample addon", "kept · Sample addon", "sign out"), items())
         // Who is signed in, heard as one, above them all.
         val who = compose.onNode(inMenu and hasText("Alex Urban") and hasText("alex.urban@example.com")).fetchSemanticsNode().boundsInRoot
         val all = compose.onAllNodes(inMenu and hasClickAction()).fetchSemanticsNodes().map { it.boundsInRoot }.sortedBy { it.top }
@@ -243,7 +243,7 @@ class AvatarMenuDrawnTest {
         // over account, over the pages, over sign out.
         all.forEach { assertTrue(it.height >= 48 * 2, "an item $it") }
         val gaps = all.zipWithNext { above, below -> below.top - above.bottom }
-        assertEquals(listOf(0f, 9 * 2f, 0f, 9 * 2f), gaps)
+        assertEquals(listOf(0f, 0f, 9 * 2f, 0f, 9 * 2f), gaps)
     }
 
     @Test
@@ -251,10 +251,31 @@ class AvatarMenuDrawnTest {
         list = LIST_NONE
         shell()
         open()
-        assertEquals(listOf("account", "settings", "sign out"), items())
+        assertEquals(listOf("account", "watch history", "settings", "sign out"), items())
         val all = compose.onAllNodes(inMenu and hasClickAction()).fetchSemanticsNodes().map { it.boundsInRoot }.sortedBy { it.top }
         // One rule between settings and sign out.
-        assertEquals(9 * 2f, all[2].top - all[1].bottom)
+        assertEquals(9 * 2f, all[3].top - all[2].bottom)
+    }
+
+    @Test
+    fun change16C29_theMenuShowsWatchHistoryUnderAccountAndAboveSettingsInTheAppsOwnItems() {
+        shell()
+        open()
+        val words = items()
+        assertTrue("watch history" in words, "$words")
+        assertEquals(words.indexOf("account") + 1, words.indexOf("watch history"))
+        assertEquals(words.indexOf("watch history") + 1, words.indexOf("settings"))
+    }
+
+    @Test
+    fun change16C29_watchHistoryEntryInTheMenuOpensTheWatchHistoryScreenOverTheShell() {
+        shell()
+        open()
+        press("watch history")
+        compose.waitForIdle()
+        assertIs<cloud.nalet.chino.mobile.ui.profile.WatchHistoryScreen>(nav.lastItem)
+        assertEquals(2, nav.size)
+        compose.onAllNodes(isPopup()).assertCountEquals(0)
     }
 
     @Test
@@ -389,7 +410,7 @@ class AvatarMenuDrawnTest {
         assertTrue(isOpen(), "Enter opens it")
 
         item("account").assertIsFocused()
-        for (next in listOf("settings", "discover · Sample addon", "kept · Sample addon", "sign out", "account")) {
+        for (next in listOf("watch history", "settings", "discover · Sample addon", "kept · Sample addon", "sign out", "account")) {
             compose.onNode(isPopup()).performKeyInput { pressKey(Key.DirectionDown) }
             item(next).assertIsFocused()
         }
@@ -406,10 +427,10 @@ class AvatarMenuDrawnTest {
     fun change2_C1_theAddonsPagesThatArriveWhileItIsOpenJoinIt() {
         val c = shell(read = false)
         open()
-        assertEquals(listOf("account", "settings", "sign out"), items())
+        assertEquals(listOf("account", "watch history", "settings", "sign out"), items())
         runBlocking { c.contributions.read() }
-        compose.waitUntil(10_000) { items().size == 5 }
-        assertEquals(listOf("account", "settings", "discover · Sample addon", "kept · Sample addon", "sign out"), items())
+        compose.waitUntil(10_000) { items().size == 6 }
+        assertEquals(listOf("account", "watch history", "settings", "discover · Sample addon", "kept · Sample addon", "sign out"), items())
     }
 
     @Test
@@ -418,7 +439,7 @@ class AvatarMenuDrawnTest {
         val c = shell(read = false)
         runBlocking { runCatching { c.contributions.read() } }
         open()
-        assertEquals(listOf("account", "settings", "sign out"), items())
+        assertEquals(listOf("account", "watch history", "settings", "sign out"), items())
         // Nothing else stands in it: no word of the failure.
         compose.onAllNodes(inMenu and hasText("couldn't", substring = true)).assertCountEquals(0)
     }
@@ -427,12 +448,12 @@ class AvatarMenuDrawnTest {
     fun change2_C1_aPageSwitchedOffWhileItIsOpenLeavesIt() {
         val c = shell()
         open()
-        assertEquals(listOf("account", "settings", "discover · Sample addon", "kept · Sample addon", "sign out"), items())
+        assertEquals(listOf("account", "watch history", "settings", "discover · Sample addon", "kept · Sample addon", "sign out"), items())
         list = LIST.replace(Regex(",\\s*\\{[^}]*\"key\": \"kept\"[^}]*\\}"), "")
         assertTrue("\"kept\"" !in list)
         runBlocking { c.contributions.read() }
-        compose.waitUntil(10_000) { items().size == 4 }
-        assertEquals(listOf("account", "settings", "discover · Sample addon", "sign out"), items())
+        compose.waitUntil(10_000) { items().size == 5 }
+        assertEquals(listOf("account", "watch history", "settings", "discover · Sample addon", "sign out"), items())
         assertTrue(isOpen(), "it stays open")
     }
 
@@ -458,7 +479,7 @@ class AvatarMenuDrawnTest {
         val said = compose.onAllNodes(inMenu and hasClickAction()).fetchSemanticsNodes().map { n ->
             (n.config.getOrNull(SemanticsProperties.ContentDescription) ?: n.config[SemanticsProperties.Text].map { it.text }).joinToString()
         }
-        assertEquals(listOf("account", "settings", "discover · Sample addon", "kept · Sample addon", "sign out"), said)
+        assertEquals(listOf("account", "watch history", "settings", "discover · Sample addon", "kept · Sample addon", "sign out"), said)
     }
 
     @Test
@@ -523,7 +544,7 @@ class AvatarMenuDrawnTest {
         assertEquals(0, (window().layoutParams as WindowManager.LayoutParams).flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
         assertTrue(menu.left >= 8 * 2 && menu.bottom <= screen.bottom, "$menu within $screen")
         // Everything in it can be reached, each word whole.
-        for (word in listOf("account", "settings", "discover · Sample addon", "kept · Sample addon", "sign out")) item(word).performScrollTo()
+        for (word in listOf("account", "watch history", "settings", "discover · Sample addon", "kept · Sample addon", "sign out")) item(word).performScrollTo()
         compose.onAllNodes(inMenu and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)
             .fetchSemanticsNodes().forEach { n ->
                 val results = mutableListOf<TextLayoutResult>()

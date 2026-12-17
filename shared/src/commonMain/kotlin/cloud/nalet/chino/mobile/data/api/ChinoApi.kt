@@ -4,6 +4,8 @@ import cloud.nalet.chino.mobile.data.model.FileMember
 import cloud.nalet.chino.mobile.data.model.Item
 import cloud.nalet.chino.mobile.data.model.ItemsPage
 import cloud.nalet.chino.mobile.data.model.Me
+import cloud.nalet.chino.mobile.data.model.ViewingMonths
+import cloud.nalet.chino.mobile.data.model.ViewingsPage
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.timeout
@@ -135,6 +137,28 @@ class ChinoApi(private val http: HttpClient) {
     suspend fun watched(limit: Int? = null): ItemsPage =
         http.get("v1/me/watched") {
             limit?.let { parameter("limit", it) }
+        }.body()
+
+    /** GET /v1/me/viewings/months?kind=all|movies|shows&tz= (16.C29): the
+     *  months of the watch history in the zone [tz] (an IANA zone id), newest
+     *  first, each with its number of viewings under [kind]; months with none
+     *  are left out. */
+    suspend fun viewingMonths(kind: String, tz: String): ViewingMonths =
+        http.get("v1/me/viewings/months") {
+            parameter("kind", kind)
+            parameter("tz", tz)
+        }.body()
+
+    /** GET /v1/me/viewings?month=&kind=&tz=&limit=&offset= (16.C29): one
+     *  month's viewings, newest first, one row for each viewing, [limit] 1 to
+     *  200 of them from [offset]. */
+    suspend fun viewings(month: String, kind: String, tz: String, limit: Int, offset: Int): ViewingsPage =
+        http.get("v1/me/viewings") {
+            parameter("month", month)
+            parameter("kind", kind)
+            parameter("tz", tz)
+            parameter("limit", limit)
+            parameter("offset", offset)
         }.body()
 
     /** Ids of items with a finished CMAF package (instant first segment, no

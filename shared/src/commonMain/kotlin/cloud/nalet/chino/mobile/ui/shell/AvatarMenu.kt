@@ -96,6 +96,7 @@ import cloud.nalet.chino.mobile.ui.theme.ChinoMuted
 import cloud.nalet.chino.mobile.ui.theme.ChinoSurface
 import cloud.nalet.chino.mobile.ui.theme.ChinoSurfaceHi
 import com.composables.icons.lucide.Download
+import com.composables.icons.lucide.ListVideo
 import com.composables.icons.lucide.LogOut
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Settings
@@ -105,7 +106,7 @@ import com.composables.icons.lucide.User
  * The avatar in the top bar and the menu under it (the specification, chino,
  * figure 2.7 and section 2.4.1; change 2.C1), drawn as the design system's
  * user menu is for a touch screen: who is signed in, account, the downloads
- * where the phone keeps them, and settings,
+ * where the phone keeps them, the watch history, and settings,
  * the pages the server's addons offer in a group of their own (19.5.5), and
  * sign out last, set apart under a rule.
  *
@@ -127,6 +128,7 @@ internal const val MENU_COLLAPSED = "collapsed"
 /** The words of the menu's items (2.8). */
 internal const val MENU_ACCOUNT = "account"
 internal const val MENU_DOWNLOADS = "downloads"
+internal const val MENU_WATCH_HISTORY = "watch history"
 internal const val MENU_SETTINGS = "settings"
 internal const val MENU_SIGN_OUT = "sign out"
 
@@ -145,6 +147,8 @@ internal fun AvatarMenu(
     onSettings: () -> Unit,
     /** Opens the downloads, under account; null where the menu has none. */
     onDownloads: (() -> Unit)? = null,
+    /** Opens the watch history (16.C29), after the downloads; null where the menu has none. */
+    onWatchHistory: (() -> Unit)? = null,
     onPage: (Contribution) -> Unit,
     onSignOut: () -> Unit,
     signOutEnabled: Boolean = true,
@@ -217,6 +221,7 @@ internal fun AvatarMenu(
                     MenuGroup {
                         MenuItem(Lucide.User, MENU_ACCOUNT, onClick = { open = false; onAccount() })
                         if (onDownloads != null) MenuItem(Lucide.Download, MENU_DOWNLOADS, onClick = { open = false; onDownloads() })
+                        if (onWatchHistory != null) MenuItem(Lucide.ListVideo, MENU_WATCH_HISTORY, onClick = { open = false; onWatchHistory() })
                         MenuItem(Lucide.Settings, MENU_SETTINGS, onClick = { open = false; onSettings() })
                     }
                     if (pages.isNotEmpty()) {
