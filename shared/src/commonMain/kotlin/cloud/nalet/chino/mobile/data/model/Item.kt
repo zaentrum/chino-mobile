@@ -38,6 +38,9 @@ data class Item(
     // RFC3339 timestamp; non-null when the current user has watched this
     // item end-to-end. Drives the green "watched" badge on posters.
     @SerialName("watched_at") val watchedAt: String? = null,
+    // One viewing of the watch history (16.C31): set only on the rows of
+    // GET /v1/me/viewings, beside the title's own `id`.
+    @SerialName("viewing_id") val viewingId: Long? = null,
     @SerialName("duration_ms") val durationMs: Long? = null,
     val cast: List<CastMember> = emptyList(),
     /** The title's links to online videos (detail only). A trailer this

@@ -161,6 +161,24 @@ class ChinoApi(private val http: HttpClient) {
             parameter("offset", offset)
         }.body()
 
+    /** PATCH /v1/me/viewings/{viewing_id}?tz= (16.C31): moves one viewing of the
+     *  watch history to the day [watchedOn] (YYYY-MM-DD, the viewer's, today or
+     *  earlier) in the zone [tz]. 400 `watched_on_in_future` for a later day;
+     *  404 for a viewing the account doesn't have (any more). */
+    suspend fun changeViewingDay(viewingId: Long, watchedOn: String, tz: String) {
+        http.patch("v1/me/viewings/$viewingId") {
+            parameter("tz", tz)
+            contentType(ContentType.Application.Json)
+            setBody(WatchedOnBody(watchedOn))
+        }
+    }
+
+    /** DELETE /v1/me/viewings/{viewing_id} (16.C31): takes one viewing off the
+     *  watch history. 404 for a viewing the account doesn't have (any more). */
+    suspend fun deleteViewing(viewingId: Long) {
+        http.delete("v1/me/viewings/$viewingId")
+    }
+
     /** Ids of items with a finished CMAF package (instant first segment, no
      *  cold transcode). Zap filters its candidate pool to these so the muted
      *  channel-surf teaser never stalls on a 0:00 ffmpeg cold-start. chino-api

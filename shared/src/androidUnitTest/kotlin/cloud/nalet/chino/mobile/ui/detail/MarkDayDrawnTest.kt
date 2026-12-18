@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
@@ -372,5 +373,21 @@ class MarkDayDrawnTest {
 
     private companion object {
         const val ASK = "When did you watch it?"
+    }
+
+    @Test
+    fun change16C31_theQuestionOfAFirstMarkAndOfMarkAgainStillConfirmsWithMarkAsWatched() {
+        page("film")
+        pressMark()
+        assertTrue(compose.onAllNodes(hasText("mark as watched") and hasClickAction()).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(!shownText("change day"))
+        pressAction()
+        waitForMark()
+        compose.waitUntil(30_000) { !shownText(ASK) }
+        sent.clear()
+        // marked now: mark again asks the same question, the same button
+        pressAgain()
+        assertTrue(compose.onAllNodes(hasText("mark as watched") and hasClickAction()).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(!shownText("change day"))
     }
 }

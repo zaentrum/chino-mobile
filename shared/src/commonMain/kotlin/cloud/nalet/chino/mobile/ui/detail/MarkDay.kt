@@ -115,13 +115,16 @@ internal fun MarkWatchedQuestion(
     busy: Boolean,
     onMark: (watchedOn: String?) -> Unit,
     onDismiss: () -> Unit,
+    /** The button's words: "mark as watched", or "change day" where the
+     *  question moves a viewing of the watch history (16.C31). */
+    action: String = "mark as watched",
 ) {
     val limit = remember(today) { MarkDay.parse(today) ?: MarkDay(1970, 1, 1) }
     var chosen by remember { mutableStateOf(false) }
     var day by remember(limit) { mutableStateOf(limit) }
     QuestionDialog(
         title = "When did you watch it?",
-        action = "mark as watched",
+        action = action,
         onAction = { onMark(if (chosen) day.atMost(limit).iso() else null) },
         onDismiss = onDismiss,
         busy = busy,

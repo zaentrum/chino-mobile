@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -41,6 +43,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -69,6 +72,15 @@ import cloud.nalet.chino.mobile.formatDeviceDate
 import cloud.nalet.chino.mobile.timeZoneId
 import cloud.nalet.chino.mobile.ui.components.CouldntLoad
 import cloud.nalet.chino.mobile.ui.components.ListCouldntLoad
+import cloud.nalet.chino.mobile.ui.components.QuestionDialog
+import cloud.nalet.chino.mobile.ui.detail.MarkWatchedQuestion
+import cloud.nalet.chino.mobile.todayCatalogDate
+import cloud.nalet.chino.mobile.data.api.ApiStatusException
+import cloud.nalet.chino.mobile.ui.theme.ChinoMono
+import cloud.nalet.chino.mobile.ui.theme.ChinoWarning
+import com.composables.icons.lucide.EllipsisVertical
+import com.composables.icons.lucide.Pencil
+import com.composables.icons.lucide.Trash2
 import cloud.nalet.chino.mobile.ui.detail.DetailScreen
 import cloud.nalet.chino.mobile.ui.theme.ChinoBg2
 import cloud.nalet.chino.mobile.ui.theme.ChinoBorder
@@ -98,6 +110,17 @@ internal const val NOTHING_WATCHED = "nothing watched yet"
 internal const val NOTHING_WATCHED_SENTENCE = "A movie or an episode shows here once you finish it, or mark it as watched."
 internal const val HISTORY_COULDNT_LOAD = "couldn't load your watch history"
 internal const val MONTH_COULDNT_LOAD = "couldn't load this month"
+
+/** The words of a viewing's actions (section 16.9; 16.C31). */
+internal const val CHANGE_DAY = "change day"
+internal const val DELETE_VIEWING = "delete"
+internal const val DELETE_VIEWING_TITLE = "Delete this viewing?"
+internal const val DELETE_VIEWING_BODY = "It is taken off your watch history."
+internal const val COULDNT_CHANGE_DAY = "Couldn't change the day."
+internal const val COULDNT_DELETE_VIEWING = "Couldn't delete the viewing."
+
+/** The row's menu button, named for a screen reader. */
+internal const val VIEWING_MENU = "More options"
 
 /** What a screen reader hears of a collapsible heading's state. */
 internal const val HEADING_EXPANDED = "expanded"
@@ -176,6 +199,21 @@ class WatchHistoryScreen : Screen {
             months = got
         }
 
+        /** The series titles of the episodes in [page], from their parent items. */
+        suspend fun resolveSeries(page: List<Item>) {
+            val parents = page.filter { it.kind == "episode" }
+                .mapNotNull { it.parentId }
+                .distinct()
+                .filter { it !in seriesTitles }
+            if (parents.isEmpty()) return
+            val got = coroutineScope {
+                parents.map { pid ->
+                    async { runCatching { container.chinoApi.getItem(pid) }.getOrNull()?.let { pid to it.title } }
+                }.awaitAll().filterNotNull().toMap()
+            }
+            seriesTitles = seriesTitles + got
+        }
+
         /** Reads [month]'s next page for [k]; a failure marks that month alone. */
         suspend fun loadPage(g: Int, k: HistoryKind, month: String, from: Int) {
             val page = try {
@@ -190,18 +228,7 @@ class WatchHistoryScreen : Screen {
             if (g != generation[0] || months?.firstOrNull { it.month == month }?.read != from) return
             months = months?.let { if (page == null) it.withFailed(month) else it.withPage(month, page) }
             if (page == null) return
-            val parents = page.filter { it.kind == "episode" }
-                .mapNotNull { it.parentId }
-                .distinct()
-                .filter { it !in seriesTitles }
-            if (parents.isNotEmpty()) {
-                val got = coroutineScope {
-                    parents.map { pid ->
-                        async { runCatching { container.chinoApi.getItem(pid) }.getOrNull()?.let { pid to it.title } }
-                    }.awaitAll().filterNotNull().toMap()
-                }
-                seriesTitles = seriesTitles + got
-            }
+            resolveSeries(page)
         }
 
         // The pages being read, one at a time for each month and choice: a page
@@ -222,6 +249,135 @@ class WatchHistoryScreen : Screen {
                     reading.remove(key)
                 }
             }
+        }
+
+        // A viewing's day or deletion (16.C31): the row asked about, the one
+        // being saved, what a failed one says, and the day question's refusal.
+        var askDay by remember { mutableStateOf<Item?>(null) }
+        var askDelete by remember { mutableStateOf<Item?>(null) }
+        var saving by remember { mutableStateOf<Long?>(null) }
+        var notes by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
+        var dayRefused by remember { mutableStateOf(false) }
+
+        /** The months and the open months' viewings read again after a change,
+         *  as far as they were read, the page staying as it is meanwhile. */
+        suspend fun refreshAfterChange(failedNote: Pair<Long, String>) {
+            generation[0]++
+            val g = generation[0]
+            val k = kind
+            val before = months.orEmpty()
+            try {
+                val got = container.chinoApi.viewingMonths(k.param, zone).months
+                    .filter { it.count > 0 }
+                    .map { HistoryMonth(it.month, it.count) }
+                val next = coroutineScope {
+                    got.map { m ->
+                        val was = before.firstOrNull { it.month == m.month }
+                        async {
+                            if (was != null && was.read > 0 && open.isMonthOpen(m.month)) {
+                                // as many rows as the month had loaded, in pages of 200
+                                var month = m
+                                while (month.read < was.read && !month.complete) {
+                                    val page = container.chinoApi.viewings(m.month, k.param, zone, 200, month.read).items
+                                    month = month.withPage(page, 200)
+                                }
+                                month
+                            } else {
+                                m
+                            }
+                        }
+                    }.awaitAll()
+                }
+                if (g != generation[0] || k != kind) return
+                months = next
+                resolveSeries(next.flatMap { it.items.orEmpty() })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // The change is made but the page can't be read again: it stays as it
+                // is, and the row says its action's failure line.
+                if (g == generation[0]) notes = notes + failedNote
+            }
+        }
+
+        /** A viewing the server doesn't have (any more) is gone: read again. */
+        fun Throwable.isGone() = this is ApiStatusException && status == 404
+
+        fun changeDay(item: Item, watchedOn: String) {
+            val id = item.viewingId ?: return
+            if (saving != null) return
+            saving = id
+            dayRefused = false
+            notes = notes - id
+            scope.launch {
+                val failure = try {
+                    container.chinoApi.changeViewingDay(id, watchedOn, zone)
+                    null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    e
+                }
+                when {
+                    failure == null || failure.isGone() -> {
+                        askDay = null
+                        refreshAfterChange(id to COULDNT_CHANGE_DAY)
+                    }
+                    failure is ApiStatusException && failure.status == 400 && failure.serverMessage == "watched_on_in_future" ->
+                        dayRefused = true
+                    else -> {
+                        askDay = null
+                        notes = notes + (id to COULDNT_CHANGE_DAY)
+                    }
+                }
+                saving = null
+            }
+        }
+
+        fun deleteViewing(item: Item) {
+            val id = item.viewingId ?: return
+            if (saving != null) return
+            saving = id
+            notes = notes - id
+            scope.launch {
+                val failure = try {
+                    container.chinoApi.deleteViewing(id)
+                    null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    e
+                }
+                askDelete = null
+                if (failure == null || failure.isGone()) {
+                    refreshAfterChange(id to COULDNT_DELETE_VIEWING)
+                } else {
+                    notes = notes + (id to COULDNT_DELETE_VIEWING)
+                }
+                saving = null
+            }
+        }
+
+        askDay?.let { row ->
+            MarkWatchedQuestion(
+                today = todayCatalogDate(),
+                refused = dayRefused,
+                busy = saving != null,
+                // "Today" is sent as today's day: a viewing is always moved to a day.
+                onMark = { day -> changeDay(row, day ?: todayCatalogDate()) },
+                onDismiss = { askDay = null; dayRefused = false },
+                action = CHANGE_DAY,
+            )
+        }
+        askDelete?.let { row ->
+            QuestionDialog(
+                title = DELETE_VIEWING_TITLE,
+                body = DELETE_VIEWING_BODY,
+                action = DELETE_VIEWING,
+                onAction = { deleteViewing(row) },
+                onDismiss = { askDelete = null },
+                busy = saving != null,
+            )
         }
 
         val baseUrl = container.config.apiBaseUrl.trimEnd('/')
@@ -309,6 +465,10 @@ class WatchHistoryScreen : Screen {
                                         baseUrl = baseUrl,
                                         token = token,
                                         onClick = { nav.push(DetailScreen(item.id)) },
+                                        busy = item.viewingId != null && item.viewingId == saving,
+                                        note = item.viewingId?.let { notes[it] },
+                                        onChangeDay = item.viewingId?.let { { dayRefused = false; askDay = item } },
+                                        onDelete = item.viewingId?.let { { askDelete = item } },
                                     )
                                 }
                             }
@@ -429,7 +589,8 @@ internal val DAY_BOX = 44.dp
  * One viewing in the history: the day of the month, the viewer's, in a box;
  * the picture (the landscape still for an episode, the 2:3 poster otherwise);
  * the title with its year, an episode its show, then its code and its name;
- * The whole row clicks through to the title's page, where the watched toggle is.
+ * The whole row clicks through to the title's page, where the watched toggle is;
+ * the menu at its end (16.C31) changes the viewing's day or deletes it.
  */
 @Composable
 internal fun HistoryRow(
@@ -438,6 +599,13 @@ internal fun HistoryRow(
     baseUrl: String,
     token: String,
     onClick: () -> Unit,
+    /** The viewing is being changed or deleted (16.C31): its menu is busy. */
+    busy: Boolean = false,
+    /** Why the last change of this viewing failed; the row stays as it was. */
+    note: String? = null,
+    /** "change day" and "delete" in the row's menu; null for both: no menu. */
+    onChangeDay: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
 ) {
     val isEpisode = item.kind == "episode"
     Row(
@@ -522,6 +690,48 @@ internal fun HistoryRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (note != null) {
+                Text(text = note, color = ChinoWarning, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+            }
+        }
+        if (onChangeDay != null && onDelete != null) ViewingMenu(busy = busy, onChangeDay = onChangeDay, onDelete = onDelete)
+    }
+}
+
+/** The menu at a row's end: "change day" and "delete"; a spinner while the
+ *  viewing is being saved. */
+@Composable
+private fun ViewingMenu(busy: Boolean, onChangeDay: () -> Unit, onDelete: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(48.dp)) {
+        if (busy) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp).semantics { stateDescription = "busy" },
+                strokeWidth = 2.dp,
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clickable(role = Role.Button, onClick = { open = true })
+                    .semantics { contentDescription = VIEWING_MENU },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(imageVector = Lucide.EllipsisVertical, contentDescription = null, tint = ChinoMuted, modifier = Modifier.size(20.dp))
+            }
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            ViewingMenuItem(CHANGE_DAY, Lucide.Pencil) { open = false; onChangeDay() }
+            ViewingMenuItem(DELETE_VIEWING, Lucide.Trash2) { open = false; onDelete() }
         }
     }
+}
+
+@Composable
+private fun ViewingMenuItem(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label, style = ChinoMono, fontSize = 14.sp) },
+        leadingIcon = { Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
+        onClick = onClick,
+    )
 }
