@@ -710,7 +710,10 @@ class PhoneTabsDrawnTest {
         val c = phone()
         try {
             compose.setContent { cloud.nalet.chino.mobile.App(container = c, signInLauncher = NoSignIn) }
-            compose.waitUntil(20_000) { downloadsBar() }
+            // The start waits for the server's answer first; the bar can only be
+            // drawn once the app knows it is unreachable.
+            compose.waitUntil(10_000) { c.serverReach.state.value == cloud.nalet.chino.mobile.data.downloads.Reach.Unreachable }
+            compose.waitUntil(10_000) { downloadsBar() }
             assertEquals(listOf("home", "movies", "shows", "watchlist"), tabs())
             assertTrue(shows(cloud.nalet.chino.mobile.data.downloads.UNREACHABLE_BANNER_NOTHING), "the banner")
             assertEquals(1, named(DOWNLOADS_TITLE))
