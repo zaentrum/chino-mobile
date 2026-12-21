@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cloud.nalet.chino.mobile.currentTimeMillis
+import cloud.nalet.chino.mobile.data.addons.Ago
 import cloud.nalet.chino.mobile.data.addons.Card
 import cloud.nalet.chino.mobile.data.addons.CardPlaces
 import cloud.nalet.chino.mobile.data.addons.CardRow
@@ -51,6 +52,9 @@ import cloud.nalet.chino.mobile.data.addons.Detail
 import cloud.nalet.chino.mobile.data.addons.Fact
 import cloud.nalet.chino.mobile.data.addons.ListItem
 import cloud.nalet.chino.mobile.data.addons.agoText
+import cloud.nalet.chino.mobile.data.addons.factSaid
+import cloud.nalet.chino.mobile.data.addons.moreFact
+import cloud.nalet.chino.mobile.data.addons.spokenValue
 import cloud.nalet.chino.mobile.data.notices.dayText
 import cloud.nalet.chino.mobile.ui.theme.ChinoBg
 import cloud.nalet.chino.mobile.ui.theme.ChinoBorder
@@ -156,9 +160,19 @@ fun RowsTemplate(rows: List<CardRow>, cardWidth: Dp, origin: String?, onOpen: On
 }
 
 /** What a screen reader hears of a list's row: its title, then the rest -
- *  its line, its note, its status and how long ago. */
-fun rowSaid(item: ListItem, ago: String): String =
-    listOf(item.title, item.line, item.note, item.status?.let { statusSaid(it) }.orEmpty(), ago)
+ *  its line, its note, how many more asked, its status and how long ago, and
+ *  its progress with its facts, each once as a name and a value ("more: 3").
+ *  [since] says the time since the progress's last report. */
+fun rowSaid(item: ListItem, ago: String, since: Ago = { "" }): String =
+    listOf(
+        item.title,
+        item.line,
+        item.note,
+        moreFact(item.more)?.let { factSaid(it) }.orEmpty(),
+        item.status?.let { statusSaid(it) }.orEmpty(),
+        ago,
+        item.progress?.let { spokenValue(it, since) }.orEmpty(),
+    )
         .filter { it.isNotEmpty() }
         .joinToString(", ")
 
@@ -221,6 +235,8 @@ fun AddonActionMenu(title: String, actions: List<ContentAction>, onAction: OnAct
 @Composable
 fun ListRow(item: ListItem, origin: String?, onOpen: OnOpen?, onAction: OnAction?, busy: Busy?, now: Long) {
     val ago = if (item.time.isNotEmpty()) agoText(item.time, now, ::utcOffsetMillis) else ""
+    val since: Ago = { agoText(it, now, ::utcOffsetMillis) }
+    val more = moreFact(item.more)
     val open = item.open
     val opens = open != null && onOpen != null
     Column {
@@ -231,7 +247,7 @@ fun ListRow(item: ListItem, origin: String?, onOpen: OnOpen?, onAction: OnAction
                     .heightIn(min = 64.dp)
                     .let { m -> if (opens) m.clickable(role = Role.Button) { onOpen?.invoke(open!!) } else m }
                     .clearAndSetSemantics {
-                        contentDescription = rowSaid(item, ago)
+                        contentDescription = rowSaid(item, ago, since)
                         if (opens) role = Role.Button
                     }
                     .padding(vertical = 12.dp),
@@ -259,15 +275,26 @@ fun ListRow(item: ListItem, origin: String?, onOpen: OnOpen?, onAction: OnAction
                             modifier = Modifier.padding(top = 2.dp),
                         )
                     }
-                    if (item.note.isNotEmpty()) {
-                        Text(
-                            item.note,
-                            color = ChinoMuted,
-                            fontSize = 13.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                    if (item.note.isNotEmpty() || more != null) {
+                        // The names, and how many more asked as a fact of its
+                        // own beside them: a long note shortens, the fact never.
+                        Row(
                             modifier = Modifier.padding(top = 4.dp),
-                        )
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            if (item.note.isNotEmpty()) {
+                                Text(
+                                    item.note,
+                                    color = ChinoMuted,
+                                    fontSize = 13.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                            }
+                            more?.let { AddonFact(it) }
+                        }
                     }
                     if (item.status != null || ago.isNotEmpty()) {
                         Row(
@@ -282,6 +309,7 @@ fun ListRow(item: ListItem, origin: String?, onOpen: OnOpen?, onAction: OnAction
                             if (ago.isNotEmpty()) Text(ago, color = ChinoDim, fontSize = 12.sp, style = ChinoMono, maxLines = 1)
                         }
                     }
+                    item.progress?.let { AddonProgress(it, since, Modifier.padding(top = 12.dp)) }
                 }
             }
             if (item.actions.isNotEmpty()) {
@@ -426,6 +454,16 @@ fun DetailTemplate(
             Text(detail.text, color = ChinoFg2, fontSize = 15.sp, lineHeight = 24.sp, modifier = Modifier.padding(top = 16.dp))
         }
         detail.status?.let { AddonStatus(it, Modifier.padding(top = 16.dp)) }
+        detail.progress?.let { p ->
+            val since: Ago = { agoText(it, now, ::utcOffsetMillis) }
+            // Said once as one text, by the page: the share, the amount, then
+            // each fact as a name and a value.
+            AddonProgress(
+                p,
+                since,
+                Modifier.padding(top = 16.dp).clearAndSetSemantics { contentDescription = spokenValue(p, since) },
+            )
+        }
         if (detail.actions.isNotEmpty()) {
             Column(modifier = Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 detail.actions.forEachIndexed { i, a ->

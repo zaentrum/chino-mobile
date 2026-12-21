@@ -100,6 +100,10 @@ class AddonPagesDrawnTest {
     /** Discover leaves the list as its read is answered. */
     @Volatile private var discoverLeavesTheList = false
 
+    /** What the kept list and the title's page answer. */
+    @Volatile private var keptBody = KEPT
+    @Volatile private var titleBody = TITLE_SINTEL
+
     /** Every request, with its bearer. */
     private val seen: MutableList<Pair<String, String?>> = Collections.synchronizedList(mutableListOf())
 
@@ -126,10 +130,10 @@ class AddonPagesDrawnTest {
                         if (discoverLeavesTheList) list = LIST.replace(Regex(",\\s*\\{[^}]*\"key\": \"discover\"[^}]*\\}"), "")
                         discover.also { discoverLetGo.incrementAndGet() }
                     }
-                    path.startsWith("/api/portal/contributions/chino/sample/kept") -> json(KEPT)
+                    path.startsWith("/api/portal/contributions/chino/sample/kept") -> json(keptBody)
                     path.startsWith("/api/portal/contributions/chino/sample/find?") -> json(FIND_EL)
                     path.startsWith("/api/portal/contributions/chino/sample/more?") -> json(more)
-                    path.startsWith("/api/portal/contributions/chino/sample/title?") -> json(TITLE_SINTEL)
+                    path.startsWith("/api/portal/contributions/chino/sample/title?") -> json(titleBody)
                     else -> MockResponse().setResponseCode(404)
                 }
             }
@@ -244,6 +248,44 @@ class AddonPagesDrawnTest {
         compose.waitUntil(20_000) { shows("Pioneer One") }
         assertTrue(isHeading("Sample addon · kept"))
         assertTrue(says("actions for Pioneer One"))
+    }
+
+    /** A report time ahead of any clock: its time since is "now", whenever the test runs. */
+    private val reportedNow = "2999-01-01T00:00:00Z"
+
+    @Test
+    fun issue71_aRequestsListShowsEachRowsMoreAndProgressFactsOnceAndInTheirPlaces() {
+        keptBody = """{"addon": "sample", "key": "kept", "template": "list", "title": "kept", "items": [
+            {"title": "Example Series", "note": "Ada Example, Bo Sample", "more": 3,
+             "progress": {"share": 37, "state": "waiting", "text": "some failed", "failed": 1, "lastReport": "$reportedNow"}},
+            {"title": "Example Film", "note": "Cy Sample", "more": 0,
+             "progress": {"share": 62, "state": "active", "failed": 0}},
+            {"title": "Example Short"},
+            {"title": "Silent One", "progress": {"state": "waiting", "left": 120, "failed": 4}}]}"""
+        open(AddonRoute("sample", "kept"))
+        compose.waitUntil(20_000) { shows("Example Series") }
+        // Attribute, then value: the facts are texts of their own, not a phrase.
+        assertTrue(shows("more") && shows("failed") && shows("last report") && shows("now"))
+        assertTrue(shows("37% · some failed"))
+        // Said once, each as a name and a value; a 0 is said as 0.
+        assertTrue(says("Example Series, Ada Example, Bo Sample, more: 3, 37%, some failed, failed: 1, last report: now"))
+        assertTrue(says("Example Film, Cy Sample, more: 0, 62%, failed: 0"))
+        assertTrue(says("Example Short"))
+        // A progress that draws nothing shows and says none of its facts.
+        assertTrue(says("Silent One"))
+        assertFalse(shows("4"))
+    }
+
+    @Test
+    fun issue71_aTitlesPageShowsItsProgressFactsOnceAndSaysThemWithTheProgress() {
+        titleBody = """{"addon": "sample", "key": "title", "template": "detail", "title": "Example",
+            "progress": {"share": 37, "state": "waiting", "text": "queued", "failed": 0, "lastReport": "$reportedNow"}}"""
+        open(AddonRoute("sample", "title", mapOf("kind" to "movie", "id" to "3")))
+        compose.waitUntil(20_000) { shows("Example") }
+        assertTrue(shows("failed") && shows("last report") && shows("now") && shows("0"))
+        assertTrue(says("37%, queued, failed: 0, last report: now"))
+        // Once: the facts' own texts say nothing beside it.
+        assertFalse(says("failed: 0"))
     }
 
     @Test

@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -55,6 +57,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cloud.nalet.chino.mobile.data.addons.Ago
 import cloud.nalet.chino.mobile.data.addons.Badge
 import cloud.nalet.chino.mobile.data.addons.BadgePlace
 import cloud.nalet.chino.mobile.data.addons.CardPlaces
@@ -66,9 +69,16 @@ import cloud.nalet.chino.mobile.data.addons.Card
 import cloud.nalet.chino.mobile.data.addons.HEADING_DOT
 import cloud.nalet.chino.mobile.data.addons.ContentOpen
 import cloud.nalet.chino.mobile.data.addons.NOTHING_HERE_YET
+import cloud.nalet.chino.mobile.data.addons.Progress
+import cloud.nalet.chino.mobile.data.addons.ProgressFact
+import cloud.nalet.chino.mobile.data.addons.ProgressState
 import cloud.nalet.chino.mobile.data.addons.StatusState
 import cloud.nalet.chino.mobile.data.addons.Status
 import cloud.nalet.chino.mobile.data.addons.Tone
+import cloud.nalet.chino.mobile.data.addons.drawsSomething
+import cloud.nalet.chino.mobile.data.addons.progressFacts
+import cloud.nalet.chino.mobile.data.addons.progressLook
+import cloud.nalet.chino.mobile.data.addons.valueLine
 import cloud.nalet.chino.mobile.ui.theme.ArtworkPlaceholder
 import cloud.nalet.chino.mobile.ui.theme.ChinoBorder
 import cloud.nalet.chino.mobile.ui.theme.ChinoBorder2
@@ -229,6 +239,68 @@ fun AddonStatus(status: Status, modifier: Modifier = Modifier) {
     ) {
         Canvas(modifier = Modifier.size(12.dp)) { stateGlyph(status.state, text) }
         Text(status.text, color = text, fontSize = 11.sp, style = ChinoMono, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** The bar's colour by its state, the design system's: on its way
+ *  state-information, waiting state-neutral, failed state-error. */
+private fun barColor(state: ProgressState): Color = when (state) {
+    ProgressState.Active -> ChinoCloudBlue
+    ProgressState.Waiting -> ChinoMuted
+    ProgressState.Failed -> ChinoRed
+}
+
+/**
+ * A progress (19.C21): the design system's progress bar - a track 4 dp high
+ * and square, the part done at the share in its state's colour - and under
+ * it, 8 dp apart, the value line the app writes, in the mono face at 12 sp.
+ * Where the share isn't known there is no bar: the small loader before the
+ * value line while it is on its way, the value line alone while it waits or
+ * failed. Then its facts, each a label and a value of its own. A progress
+ * that draws nothing leaves out its facts too. It takes no focus and says
+ * nothing of its own: its row or its page says it, once ([spokenValue]).
+ */
+@Composable
+fun AddonProgress(progress: Progress, ago: Ago, modifier: Modifier = Modifier) {
+    if (!drawsSomething(progress)) return
+    val look = progressLook(progress)
+    val line = valueLine(progress)
+    val facts = progressFacts(progress, ago)
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (look.bar) {
+            Box(modifier = Modifier.fillMaxWidth().height(4.dp).background(ChinoBorder2)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth((look.share / 100.0).toFloat().coerceIn(0f, 1f))
+                        .height(4.dp)
+                        .background(barColor(look.state)),
+                )
+            }
+        }
+        if (line.isNotEmpty() || look.loader) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
+                if (look.loader) {
+                    CircularProgressIndicator(modifier = Modifier.padding(top = 1.dp).size(12.dp), strokeWidth = 1.5.dp, color = ChinoCloudBlue)
+                }
+                if (line.isNotEmpty()) Text(line, color = ChinoFg, fontSize = 12.sp, lineHeight = 17.sp, style = ChinoMono)
+            }
+        }
+        if (facts.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                facts.forEach { AddonFact(it) }
+            }
+        }
+    }
+}
+
+/** A fact of a row or a progress: its label, quieter, then its value. It
+ *  takes no focus; where it is read, the row or the page says it as a name
+ *  and a value ([factSaid]). */
+@Composable
+fun AddonFact(fact: ProgressFact, modifier: Modifier = Modifier) {
+    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
+        Text(fact.label, color = ChinoDim, fontSize = 12.sp, style = ChinoMono, maxLines = 1)
+        Text(fact.value, color = ChinoFg, fontSize = 12.sp, style = ChinoMono, maxLines = 1)
     }
 }
 
