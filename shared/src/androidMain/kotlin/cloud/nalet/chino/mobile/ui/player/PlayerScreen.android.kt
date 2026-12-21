@@ -116,7 +116,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.ui.PlayerView
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.core.screen.ScreenKey
@@ -1282,27 +1281,11 @@ private fun PlaybackSurface(
                 .setSelectionFlags(if (sidecarForced(sub)) C.SELECTION_FLAG_FORCED else 0)
                 .build()
         }
-        // A 404 on the manifest (.m3u8) means chino-stream has no playback
-        // asset for the item — permanent, so fail fast instead of running the
-        // default 3 retries. Segment 404s keep the default (transient) policy.
-        val retryPolicy = object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() {
-            override fun getRetryDelayMsFor(
-                info: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo,
-            ): Long {
-                val ex = info.exception
-                if (ex is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException &&
-                    ex.responseCode == 404 && ex.dataSpec.uri.toString().contains(".m3u8")
-                ) {
-                    return C.TIME_UNSET
-                }
-                return super.getRetryDelayMsFor(info)
-            }
-        }
         // A download plays from the phone alone; a stream from the server.
         // What the master lists of subtitles is parsed as it loads, by the
-        // parsers the sidecars are decoded with (SubtitleParsers).
-        val hlsFactory = HlsMediaSource.Factory(state.local?.mediaSources ?: httpFactory)
-            .setLoadErrorHandlingPolicy(retryPolicy)
+        // parsers the sidecars are decoded with (SubtitleParsers). Which
+        // load error is final: MediaLoadErrorPolicy.
+        val hlsFactory = titleSources(state.local?.mediaSources ?: httpFactory)
             .setSubtitleParserFactory(SubtitleParsers())
         // The 5.1 companions next to their stereo twins, in one group:
         // Media3 is told each rendition's codec, /play/info's, so it starts
@@ -1348,8 +1331,7 @@ private fun PlaybackSurface(
                 // tens of megabytes.
                 val files = state.local?.sidecarSources ?: httpFactory
                 val source = if (cfg.mimeType == MimeTypes.APPLICATION_PGS) SupSidecarDataSource.Factory(files, sidecarFiles) else files
-                androidx.media3.exoplayer.source.SingleSampleMediaSource.Factory(source)
-                    .createMediaSource(cfg, C.TIME_UNSET)
+                subtitleSources(source).createMediaSource(cfg, C.TIME_UNSET)
             }
             androidx.media3.exoplayer.source.MergingMediaSource(
                 hlsSource,
