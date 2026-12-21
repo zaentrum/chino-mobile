@@ -18,6 +18,10 @@ import kotlinx.coroutines.launch
  * another account is signed in shows nowhere. A place that closed, or asks
  * again, settles nothing with what an earlier read answers; its timers are
  * stopped with it.
+ *
+ * A page that shows something on its way is read again while it is seen
+ * (19.8, ContributionPace): the platform says when the app is in front and
+ * when it is behind ([ContentPlace.seen]), and nothing else of the pace.
  */
 
 /** The app's timers, on [scope]: each a coroutine that waits. */
@@ -38,6 +42,10 @@ class ScopeTimers(private val scope: CoroutineScope) : Timers {
  * [account] is the account signed in now; [read] reads the content for an
  * account, with its bearer, or gives null where that account has none to
  * give (signed out meanwhile): then nothing is asked.
+ *
+ * A page reads again at the pace of what it shows ([readAgainIn]) while it
+ * is [seen]: one read at a time, the next timed from the end of the one
+ * before.
  */
 class ContentPlace(
     private val scope: CoroutineScope,
@@ -49,8 +57,15 @@ class ContentPlace(
 ) {
     private var contentRead: ContentRead = ContentRead.Loading
     private var waited = false
+    /** Stops the read under way; null where none is. */
     private var stopRead: (() -> Unit)? = null
     private var stopBlocks: (() -> Unit)? = null
+    /** Disarms the next read of the pace; null where none waits. */
+    private var stopNext: (() -> Unit)? = null
+    /** Whether the read under way is one of the pace's own. */
+    private var paced = false
+    /** Whether the app is in front, as the platform last said. */
+    private var front = false
 
     private val _shown = MutableStateFlow<Shown>(Shown.Nothing)
 
@@ -73,14 +88,11 @@ class ContentPlace(
             waited = true
             show()
         }
-        stopRead = askContent(scope, place, timers, read = { read(askedFor) ?: ContentRead.Loading }) { r ->
-            // Another account signed in meanwhile: its answer shows nowhere.
-            if (account() != askedFor) return@askContent
+        ask(askedFor) { r ->
             // Answered: the blocks' timer has nothing left to do.
             stopBlocks?.invoke()
             stopBlocks = null
             contentRead = r
-            show()
         }
     }
 
@@ -88,26 +100,89 @@ class ContentPlace(
     fun retry() = open()
 
     /**
-     * Asked again after an action the addon took, keeping what shows until
-     * the new answer is in: the new answer, or that the contribution is
-     * gone, shows; a read that failed changes nothing ([afterReread]).
+     * Asked again - after an action the addon took, or at the page's pace -
+     * keeping what shows until the new answer is in: the new answer, or that
+     * the contribution is gone, shows; a read that failed changes nothing
+     * ([afterReread]). It takes the place of a read under way.
      */
     fun readAgain() {
         val askedFor = account() ?: return
-        stopRead?.invoke()
-        stopRead = askContent(scope, place, timers, read = { read(askedFor) ?: ContentRead.Loading }) { r ->
-            if (account() != askedFor) return@askContent
-            contentRead = afterReread(contentRead, r)
-            show()
+        stopReading()
+        ask(askedFor) { r -> contentRead = afterReread(contentRead, r) }
+    }
+
+    /**
+     * The app is in front ([now]) or behind. Behind, nothing is read: the
+     * pace stops, and a read of its own under way with it. In front again, a
+     * page with something on its way is read at once.
+     */
+    fun seen(now: Boolean) {
+        if (now == front) return
+        front = now
+        if (!now) {
+            disarm()
+            if (paced) stopReading()
+        } else if (pace() != null && stopRead == null) {
+            readAtPace()
         }
     }
 
     /** The place went, or asks for other values: nothing answered after it
      *  settles it, and its timers stop. */
     fun close() {
-        stopRead?.invoke()
-        stopRead = null
+        stopReading()
+        disarm()
         stopBlocks?.invoke()
         stopBlocks = null
+    }
+
+    /** One read for [askedFor]: what [take] makes of its answer shows, and
+     *  the pace is timed from here. */
+    private fun ask(askedFor: String, take: (ContentRead) -> Unit) {
+        disarm()
+        paced = false
+        var settled = false
+        val stop = askContent(scope, place, timers, read = { read(askedFor) ?: ContentRead.Loading }) { r ->
+            settled = true
+            stopRead = null
+            // Another account signed in meanwhile: its answer shows nowhere.
+            if (account() != askedFor) return@askContent
+            take(r)
+            show()
+            arm()
+        }
+        // A read answered at once has nothing left to stop.
+        if (!settled) stopRead = stop
+    }
+
+    private fun stopReading() {
+        stopRead?.invoke()
+        stopRead = null
+        paced = false
+    }
+
+    /** How long after the last read the next is, of what shows; null for
+     *  never - also anywhere but on a page. */
+    private fun pace(): Long? =
+        if (place != Place.Page) null else readAgainIn(thingsOf((contentRead as? ContentRead.Answered)?.content))
+
+    private fun arm() {
+        disarm()
+        if (!front) return
+        val ms = pace() ?: return
+        stopNext = blocksAfter(timers, ms) {
+            stopNext = null
+            readAtPace()
+        }
+    }
+
+    private fun disarm() {
+        stopNext?.invoke()
+        stopNext = null
+    }
+
+    private fun readAtPace() {
+        readAgain()
+        paced = stopRead != null
     }
 }

@@ -13,6 +13,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.awaitCancellation
 import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.addons.ContributionContent
@@ -84,6 +88,19 @@ fun rememberContentPlace(
     DisposableEffect(reads) {
         reads.open()
         onDispose { reads.close() }
+    }
+    // Front or behind is all the platform says; the place decides what is
+    // read again, and when (19.8).
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(reads, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            reads.seen(true)
+            try {
+                awaitCancellation()
+            } finally {
+                reads.seen(false)
+            }
+        }
     }
     return reads
 }
