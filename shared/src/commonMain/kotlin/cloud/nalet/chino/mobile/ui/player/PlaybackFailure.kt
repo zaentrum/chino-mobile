@@ -29,6 +29,10 @@ enum class PlaybackFailure {
     /** 401: the server no longer takes the sign-in. */
     SignInRefused,
 
+    /** 401 on the media with a stream token just signed anew: the server
+     *  doesn't accept what the sign-in gave (errors, 17.11 and 17.16). */
+    SignInNotAccepted,
+
     /** 403: the server doesn't let this account play it. */
     NoAccess,
 
@@ -74,6 +78,7 @@ fun PlaybackFailure.sentence(device: DeviceKind = DeviceKind.Phone): String = wh
     PlaybackFailure.Busy -> "The server is busy."
     PlaybackFailure.NotAccepted -> "The server didn't accept the request. Check for an app update."
     PlaybackFailure.SignInRefused -> "The server no longer accepts this ${device.word}'s sign-in."
+    PlaybackFailure.SignInNotAccepted -> "The server didn't accept your sign-in."
     PlaybackFailure.NoAccess -> "The server doesn't let this account play it."
     PlaybackFailure.NotYetAvailable -> "This title isn't available to stream yet."
     PlaybackFailure.NotOnThisDevice -> "This ${device.word} can't play it."
@@ -117,7 +122,7 @@ sealed interface MediaRefusal {
     data object SignAnew : MediaRefusal
 
     /** It stops, for [failure]: a 401 on a token just signed anew (the
-     *  server doesn't take what the app sends), a 403 (no access). */
+     *  server doesn't accept the sign-in), a 403 (no access). */
     data class Stop(val failure: PlaybackFailure) : MediaRefusal
 }
 
@@ -130,7 +135,7 @@ const val SIGN_ANEW_WINDOW_MS = 10L * 60 * 1000
  *  ago this session's links were signed anew; null where they never were. */
 fun mediaRefusalOf(status: Int?, signedAnewAgoMs: Long?): MediaRefusal? = when {
     status == 401 && (signedAnewAgoMs == null || signedAnewAgoMs !in 0 until SIGN_ANEW_WINDOW_MS) -> MediaRefusal.SignAnew
-    status == 401 -> MediaRefusal.Stop(PlaybackFailure.NotAccepted)
+    status == 401 -> MediaRefusal.Stop(PlaybackFailure.SignInNotAccepted)
     status == 403 -> MediaRefusal.Stop(PlaybackFailure.NoAccess)
     else -> null
 }

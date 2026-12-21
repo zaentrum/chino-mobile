@@ -71,15 +71,26 @@ class PlaybackFailureTest {
     fun aStreamTokenAPauseOutlivedIsSignedAnewNeverAQualityThatCouldNotBeStreamed() {
         // The first 401: signed anew, rebuilt where it was.
         assertEquals(MediaRefusal.SignAnew, mediaRefusalOf(401, signedAnewAgoMs = null))
-        // A 401 on the token just minted: it stops - and says nothing of a sign-in.
+        // A 401 on the token just minted: it stops, the sign-in not accepted.
         val again = mediaRefusalOf(401, signedAnewAgoMs = 5_000)
-        assertEquals(MediaRefusal.Stop(PlaybackFailure.NotAccepted), again)
+        assertEquals(MediaRefusal.Stop(PlaybackFailure.SignInNotAccepted), again)
         // Another pause hours later outlives the new one too: signed anew again.
         assertEquals(MediaRefusal.SignAnew, mediaRefusalOf(401, signedAnewAgoMs = SIGN_ANEW_WINDOW_MS))
         // No access stops at once.
         assertEquals(MediaRefusal.Stop(PlaybackFailure.NoAccess), mediaRefusalOf(403, signedAnewAgoMs = null))
         // Anything else is recovered from as before: a step down, a retry.
         for (status in listOf(null, 404, 500, 502, 503)) assertNull(mediaRefusalOf(status, signedAnewAgoMs = null), "$status")
+    }
+
+    @Test
+    fun aNewTokenRefusedSaysTheSignInIsNotAcceptedWithTryAgain() {
+        val failure = (mediaRefusalOf(401, signedAnewAgoMs = 5_000) as MediaRefusal.Stop).failure
+        assertEquals("The server didn't accept your sign-in.", failure.sentence())
+        assertEquals("The server didn't accept your sign-in.", failure.sentence(DeviceKind.Tablet))
+        assertEquals(COULDNT_PLAY_TITLE, failure.heading)
+        assertTrue(failure.canTryAgain)
+        // The stop says it: the player does not leave for the sign-in.
+        assertFalse(failure.goesToSignIn)
     }
 
     @Test
