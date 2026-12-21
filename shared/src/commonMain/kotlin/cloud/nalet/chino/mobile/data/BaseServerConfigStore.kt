@@ -64,8 +64,8 @@ abstract class BaseServerConfigStore : ServerConfigStore {
         val blob = readBlobBlocking()
         // Another server: what the phone kept of the old one's accounts goes,
         // and what the old one said it offers. The same server's address
-        // with or without its trailing slash is the same server.
-        val same = blob.config?.baseUrl?.trimEnd('/') == config.baseUrl.trimEnd('/')
+        // with or without its trailing slash, or its host in another case, is the same server.
+        val same = blob.config?.baseUrl?.let { ServerBootstrap.normalize(it) == ServerBootstrap.normalize(config.baseUrl) } == true
         writeBlob(
             blob.copy(
                 config = config,
@@ -94,7 +94,7 @@ abstract class BaseServerConfigStore : ServerConfigStore {
     }
 
     override fun watchlistKindsBlocking(baseUrl: String): Boolean? =
-        readBlobBlocking().features?.takeIf { it.baseUrl == baseUrl }?.watchlistKinds
+        readBlobBlocking().features?.takeIf { ServerBootstrap.normalize(it.baseUrl) == ServerBootstrap.normalize(baseUrl) }?.watchlistKinds
 
     override suspend fun saveWatchlistKinds(baseUrl: String, on: Boolean) = writes.withLock {
         val blob = readBlobBlocking()
@@ -103,30 +103,30 @@ abstract class BaseServerConfigStore : ServerConfigStore {
     }
 
     override fun watchlistByKindBlocking(baseUrl: String, accountId: String): Boolean? =
-        readBlobBlocking().watchlistByKind?.takeIf { it.baseUrl == baseUrl }?.accounts?.get(accountId)
+        readBlobBlocking().watchlistByKind?.takeIf { ServerBootstrap.normalize(it.baseUrl) == ServerBootstrap.normalize(baseUrl) }?.accounts?.get(accountId)
 
     override suspend fun saveWatchlistByKind(baseUrl: String, accountId: String, on: Boolean?) = writes.withLock {
         val blob = readBlobBlocking()
         // One server's, the one connected: another's go.
-        val before = blob.watchlistByKind?.takeIf { it.baseUrl == baseUrl }?.accounts.orEmpty()
+        val before = blob.watchlistByKind?.takeIf { ServerBootstrap.normalize(it.baseUrl) == ServerBootstrap.normalize(baseUrl) }?.accounts.orEmpty()
         val after = if (on == null) before - accountId else before + (accountId to on)
         val kept = KeptAccountChoices(baseUrl, after)
         if (blob.watchlistByKind != kept) writeBlob(blob.copy(watchlistByKind = kept))
     }
 
     override fun homeRowsHiddenBlocking(baseUrl: String, accountId: String): List<String>? =
-        readBlobBlocking().homeRowsHidden?.takeIf { it.baseUrl == baseUrl }?.accounts?.get(accountId)
+        readBlobBlocking().homeRowsHidden?.takeIf { ServerBootstrap.normalize(it.baseUrl) == ServerBootstrap.normalize(baseUrl) }?.accounts?.get(accountId)
 
     override suspend fun saveHomeRowsHidden(baseUrl: String, accountId: String, hidden: List<String>?) = writes.withLock {
         val blob = readBlobBlocking()
-        val before = blob.homeRowsHidden?.takeIf { it.baseUrl == baseUrl }?.accounts.orEmpty()
+        val before = blob.homeRowsHidden?.takeIf { ServerBootstrap.normalize(it.baseUrl) == ServerBootstrap.normalize(baseUrl) }?.accounts.orEmpty()
         val after = if (hidden == null) before - accountId else before + (accountId to hidden)
         val kept = KeptAccountRows(baseUrl, after)
         if (blob.homeRowsHidden != kept) writeBlob(blob.copy(homeRowsHidden = kept))
     }
 
     override fun subtitleLanguagesBlocking(baseUrl: String): List<String>? =
-        readBlobBlocking().subtitleLanguages?.takeIf { it.baseUrl == baseUrl }?.languages
+        readBlobBlocking().subtitleLanguages?.takeIf { ServerBootstrap.normalize(it.baseUrl) == ServerBootstrap.normalize(baseUrl) }?.languages
 
     override suspend fun saveSubtitleLanguages(baseUrl: String, languages: List<String>) = writes.withLock {
         val blob = readBlobBlocking()

@@ -466,7 +466,7 @@ class AppContainer(
 
                 override val kept: KeptLists = object : KeptLists {
                     override fun read(): KeptList? =
-                        serverConfigStore.contributionsBlocking()?.let { KeptList(it.baseUrl, it.accountId, it.tag, it.body) }
+                        serverConfigStore.contributionsBlocking()?.let { KeptList(ServerBootstrap.lowercaseHost(it.baseUrl), it.accountId, it.tag, it.body) }
 
                     override suspend fun keep(copy: KeptList) =
                         serverConfigStore.saveContributions(KeptContributions(copy.server, copy.account, copy.tag, copy.body))
@@ -668,7 +668,7 @@ class AppContainer(
 
     /** The connected server's API base, without the trailing slash: what
      *  downloads and queued positions belong to. */
-    val serverBase: String get() = config.apiBaseUrl.trimEnd('/')
+    val serverBase: String get() = ServerBootstrap.lowercaseHost(config.apiBaseUrl).trimEnd('/')
 
     /** Whether this platform keeps downloads - without building them. */
     val downloadsSupported: Boolean get() = downloadsPlatform != null

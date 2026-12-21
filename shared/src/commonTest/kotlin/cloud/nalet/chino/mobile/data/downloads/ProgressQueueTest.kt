@@ -39,6 +39,25 @@ private fun played(item: String, sec: Int, at: Long, account: String = "anna", s
 
 class ProgressQueueTest {
     @Test
+    fun serverAddressCase69APositionKeptUnderCapitalsIsFoundUnderTheLowercaseAddress() = runTest {
+        val store = JsonBookStore()
+        val capitals = "https://Media.Example.com/api"
+        ProgressQueue(store).run {
+            enqueue(played("film", 600, at = 1, server = capitals))
+            enqueueWatched(WatchedMark(server = capitals, accountId = "anna", itemId = "show", atMs = 2))
+            remember(played("film", 600, at = 1, server = capitals))
+        }
+        // A new process, the server now typed in lowercase.
+        val again = ProgressQueue(store)
+        assertEquals(listOf(600), again.pending(SERVER, "anna").map { it.positionSec })
+        assertEquals(listOf("show"), again.pendingWatched(SERVER, "anna").map { it.itemId })
+        assertEquals(600, again.lastPlayed(SERVER, "anna", "film")?.positionSec)
+        // A later position under the lowercase address takes the place of the one under capitals.
+        again.enqueue(played("film", 900, at = 3))
+        assertEquals(listOf(900), again.pending(SERVER, "anna").map { it.positionSec })
+    }
+
+    @Test
     fun queuedPositionsSurviveARestart() = runTest {
         val store = JsonBookStore()
         ProgressQueue(store).enqueue(played("film", 600, at = 1))

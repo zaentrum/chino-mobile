@@ -27,6 +27,7 @@ import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.scheduler.Requirements
 import cloud.nalet.chino.mobile.data.AppContainer
+import cloud.nalet.chino.mobile.data.ServerBootstrap
 import cloud.nalet.chino.mobile.data.api.SharedConnections
 import cloud.nalet.chino.mobile.data.auth.withoutStreamToken
 import cloud.nalet.chino.mobile.data.downloads.DEFAULT_DOWNLOAD_QUALITY
@@ -458,7 +459,7 @@ internal fun streamTokenFor(
 ): String? {
     val base = serverBase.toHttpUrlOrNull() ?: return null
     if (url.scheme != base.scheme || url.host != base.host || url.port != base.port) return null
-    if (owner == null || owner.server.trimEnd('/') != serverBase.trimEnd('/')) return null
+    if (owner == null || ServerBootstrap.lowercaseHost(owner.server).trimEnd('/') != ServerBootstrap.lowercaseHost(serverBase).trimEnd('/')) return null
     val segments = url.pathSegments
     val at = segments.indexOf("items")
     if (at < 0) return null

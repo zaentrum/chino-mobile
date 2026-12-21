@@ -29,7 +29,7 @@ data class PlayedPosition(
     val attempts: Int = 0,
 ) {
     fun sameTitle(other: PlayedPosition): Boolean =
-        server == other.server && accountId == other.accountId && itemId == other.itemId
+        lowerHost(server) == lowerHost(other.server) && accountId == other.accountId && itemId == other.itemId
 }
 
 /** A title the player marked watched (in its credits, or past 95 %) while
@@ -43,7 +43,7 @@ data class WatchedMark(
     val attempts: Int = 0,
 ) {
     fun sameTitle(other: WatchedMark): Boolean =
-        server == other.server && accountId == other.accountId && itemId == other.itemId
+        lowerHost(server) == lowerHost(other.server) && accountId == other.accountId && itemId == other.itemId
 }
 
 /** What the phone keeps of positions: the ones still to send, in the order
@@ -118,6 +118,17 @@ class ProgressQueue(
     /** One flush at a time: two would send the same positions twice. */
     private val flushing = Mutex()
 
+    /** The book as kept, each server in the form the app keeps it in (host
+     *  in lowercase, #69): one kept before that change under an address
+     *  with capitals is found again under the lowercase one. */
+    private suspend fun book(): ProgressBook = store.read().let { b ->
+        ProgressBook(
+            queue = b.queue.map { it.copy(server = lowerHost(it.server)) },
+            last = b.last.map { it.copy(server = lowerHost(it.server)) },
+            watched = b.watched.map { it.copy(server = lowerHost(it.server)) },
+        )
+    }
+
     /** Keeps [p] as the last position played of its title. */
     suspend fun remember(p: PlayedPosition) = edit { book ->
         book.copy(last = book.last.filterNot { it.sameTitle(p) } + p)
@@ -133,7 +144,7 @@ class ProgressQueue(
      *  and watched marks still to send, its last positions played: an
      *  account that left this phone for good. Other accounts' stay. */
     suspend fun forgetAccount(server: String, accountId: String) = edit { book ->
-        fun of(s: String, a: String) = s == server && a == accountId
+        fun of(s: String, a: String) = s == lowerHost(server) && a == accountId
         book.copy(
             queue = book.queue.filterNot { of(it.server, it.accountId) },
             last = book.last.filterNot { of(it.server, it.accountId) },
@@ -145,9 +156,9 @@ class ProgressQueue(
      *  same title. True when it is the first one waiting for its account on
      *  its server: nothing was queued for them before. */
     suspend fun enqueue(p: PlayedPosition): Boolean = mutex.withLock {
-        val book = store.read()
-        val first = book.queue.none { it.server == p.server && it.accountId == p.accountId } &&
-            book.watched.none { it.server == p.server && it.accountId == p.accountId }
+        val book = book()
+        val first = book.queue.none { it.server == lowerHost(p.server) && it.accountId == p.accountId } &&
+            book.watched.none { it.server == lowerHost(p.server) && it.accountId == p.accountId }
         store.write(book.copy(queue = (book.queue.filterNot { it.sameTitle(p) } + p).sortedBy { it.atMs }))
         first
     }
@@ -155,9 +166,9 @@ class ProgressQueue(
     /** Queues a watched mark; true when it is the first thing waiting for
      *  its account on its server. */
     suspend fun enqueueWatched(m: WatchedMark): Boolean = mutex.withLock {
-        val book = store.read()
-        val first = book.queue.none { it.server == m.server && it.accountId == m.accountId } &&
-            book.watched.none { it.server == m.server && it.accountId == m.accountId }
+        val book = book()
+        val first = book.queue.none { it.server == lowerHost(m.server) && it.accountId == m.accountId } &&
+            book.watched.none { it.server == lowerHost(m.server) && it.accountId == m.accountId }
         store.write(book.copy(watched = book.watched.filterNot { it.sameTitle(m) } + m))
         first
     }
@@ -171,17 +182,17 @@ class ProgressQueue(
     /** The last position played on this phone of [itemId], for [accountId]
      *  on [server]; null when none was. */
     suspend fun lastPlayed(server: String, accountId: String, itemId: String): PlayedPosition? = mutex.withLock {
-        store.read().last.firstOrNull { it.server == server && it.accountId == accountId && it.itemId == itemId }
+        book().last.firstOrNull { it.server == lowerHost(server) && it.accountId == accountId && it.itemId == itemId }
     }
 
     /** The positions still to send for [accountId] on [server], oldest first. */
     suspend fun pending(server: String, accountId: String): List<PlayedPosition> = mutex.withLock {
-        store.read().queue.filter { it.server == server && it.accountId == accountId }
+        book().queue.filter { it.server == lowerHost(server) && it.accountId == accountId }
     }
 
     /** The watched marks still to send for [accountId] on [server]. */
     suspend fun pendingWatched(server: String, accountId: String): List<WatchedMark> = mutex.withLock {
-        store.read().watched.filter { it.server == server && it.accountId == accountId }
+        book().watched.filter { it.server == lowerHost(server) && it.accountId == accountId }
     }
 
     /**
@@ -268,7 +279,7 @@ class ProgressQueue(
     /** Writes the book changed by [change] - nothing when it did not
      *  change it: a save of a title streamed writes no file. */
     private suspend fun edit(change: (ProgressBook) -> ProgressBook) = mutex.withLock {
-        val book = store.read()
+        val book = book()
         val next = change(book)
         if (next != book) store.write(next)
     }
@@ -512,3 +523,5 @@ class ProgressSync(
         onReach(e is ApiStatusException && e.status !in SERVER_DOWN)
     }
 }
+
+private fun lowerHost(server: String): String = cloud.nalet.chino.mobile.data.ServerBootstrap.lowercaseHost(server)
