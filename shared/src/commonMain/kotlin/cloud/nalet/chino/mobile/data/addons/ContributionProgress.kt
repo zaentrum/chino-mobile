@@ -18,8 +18,9 @@ import kotlin.math.floor
  * each only where the addon gave one in its range - and the addon's text. The
  * app reads it again as if it hadn't: a value of the wrong kind, below 0 or
  * past its limit is left out, never guessed. The app writes the value line
- * itself: the share, then the size or the episodes, the speed and the time
- * left, then the addon's text, joined by " · ". The failed count and the
+ * itself, its numbers in the person's language ([NumberForm]): the share,
+ * then the size or the episodes, the speed and the time left, then the
+ * addon's text, joined by " · ". The failed count and the
  * last report are facts of their own beside it, each a label and then a
  * value, never joined into the line.
  */
@@ -142,16 +143,16 @@ typealias Ago = (String) -> String
 fun factSaid(f: ProgressFact): String = "${f.label}: ${f.value}"
 
 /** A list row's "more" as a fact (0 as 0); null where the row has none. */
-fun moreFact(more: Int?): ProgressFact? = more?.let { ProgressFact(MORE_LABEL, grouped(it.toLong())) }
+fun moreFact(more: Int?, numbers: NumberForm): ProgressFact? = more?.let { ProgressFact(MORE_LABEL, numbers.whole(it.toLong())) }
 
 /**
  * The facts a progress holds beside its value line, each its own, label then
  * value: how many failed (0 as 0) and the time since the last report. One
  * that isn't given is left out; so is a last report when no [ago] is.
  */
-fun progressFacts(p: Progress, ago: Ago? = null): List<ProgressFact> {
+fun progressFacts(p: Progress, numbers: NumberForm, ago: Ago? = null): List<ProgressFact> {
     val facts = mutableListOf<ProgressFact>()
-    p.failed?.let { facts += ProgressFact(FAILED_LABEL, grouped(it.toLong())) }
+    p.failed?.let { facts += ProgressFact(FAILED_LABEL, numbers.whole(it.toLong())) }
     if (p.lastReport.isNotEmpty() && ago != null) {
         val value = ago(p.lastReport)
         if (value.isNotEmpty()) facts += ProgressFact(LAST_REPORT_LABEL, value)
@@ -164,34 +165,28 @@ fun progressFacts(p: Progress, ago: Ago? = null): List<ProgressFact> {
 /** What the value line's parts are joined by. */
 const val VALUE_JOIN = " · "
 
-/** A whole number with its thousands set apart: 9,999. */
-private fun grouped(n: Long): String = n.toString().reversed().chunked(3).joinToString(",").reversed()
-
 /** Half up, as a person rounds. */
 private fun rounded(x: Double): Long = floor(x + 0.5).toLong()
 
 /** [x] with [places] digits after the point (0 or 1), all of them kept. */
-private fun fixed(x: Double, places: Int): String {
-    if (places == 0) return grouped(rounded(x))
-    val tenths = rounded(x * 10)
-    return "${grouped(tenths / 10)}.${tenths % 10}"
-}
+private fun fixed(x: Double, places: Int, numbers: NumberForm): String =
+    if (places == 0) numbers.whole(rounded(x)) else numbers.tenths(rounded(x * 10))
 
 /** One digit after the point below 10, none from 10 on, a ".0" left out. */
-private fun digits(n: Double): String {
-    if (n >= 10) return grouped(rounded(n))
+private fun digits(n: Double, numbers: NumberForm): String {
+    if (n >= 10) return numbers.whole(rounded(n))
     val tenths = rounded(n * 10)
-    return if (tenths % 10 == 0L) grouped(tenths / 10) else "${tenths / 10}.${tenths % 10}"
+    return if (tenths % 10 == 0L) numbers.whole(tenths / 10) else numbers.tenths(tenths)
 }
 
 /**
- * The share as it is written: a whole percent - "62%". It never says 100%
- * before the work is done, as the design system's bar has it: the last
- * percent stays open until it is.
+ * The share as it is written: a whole percent, in the person's language -
+ * "62%", in German "62 %". It never says 100% before the work is done, as
+ * the design system's bar has it: the last percent stays open until it is.
  */
-fun shareText(share: Double): String {
-    val shown = if (share >= 100) 100 else minOf(99L, rounded(share))
-    return "$shown%"
+fun shareText(share: Double, numbers: NumberForm): String {
+    val shown = if (share >= 100) 100L else minOf(99L, rounded(share))
+    return numbers.percent(shown.toInt())
 }
 
 private val UNITS = listOf("byte", "kB", "MB", "GB", "TB")
@@ -216,39 +211,36 @@ private fun stepOf(unit: Int): Double {
 private const val UNIT_GAP = ' '
 
 /** A number of bytes: "2.2 GB", "512 kB". */
-fun bytesText(bytes: Double): String {
+fun bytesText(bytes: Double, numbers: NumberForm): String {
     val u = unitOf(bytes)
-    return "${digits(bytes / stepOf(u))}$UNIT_GAP${UNITS[u]}"
+    return "${digits(bytes / stepOf(u), numbers)}$UNIT_GAP${UNITS[u]}"
 }
 
 /** The bytes done of the bytes in all, in the unit of the whole: "1.4 of 2.2 GB". */
-fun sizeText(done: Double, total: Double): String {
+fun sizeText(done: Double, total: Double, numbers: NumberForm): String {
     val u = unitOf(total)
     val step = stepOf(u)
     val n = total / step
     // As many digits after the point as the whole shows: "1.0 of 1.6 GB",
     // "0.8 of 2.1 GB", "3 of 15 GB".
     val places = if (n < 10 && rounded(n * 10) % 10 != 0L) 1 else 0
-    return "${fixed(done / step, places)} of ${bytesText(total)}"
+    return "${fixed(done / step, places, numbers)} of ${bytesText(total, numbers)}"
 }
 
 /** Bytes a second: "12 MB/s". */
-fun speedText(bytesPerSecond: Double): String {
-    val u = unitOf(bytesPerSecond)
-    return "${digits(bytesPerSecond / stepOf(u))}$UNIT_GAP${UNITS[u]}/s"
-}
+fun speedText(bytesPerSecond: Double, numbers: NumberForm): String = "${bytesText(bytesPerSecond, numbers)}/s"
 
 /** The episodes there, of how many: "3 of 8 episodes". */
-fun episodesText(done: Int, of: Int): String =
-    "${grouped(done.toLong())} of ${grouped(of.toLong())} ${if (of == 1) "episode" else "episodes"}"
+fun episodesText(done: Int, of: Int, numbers: NumberForm): String =
+    "${numbers.whole(done.toLong())} of ${numbers.whole(of.toLong())} ${if (of == 1) "episode" else "episodes"}"
 
 /**
  * The time still to go, rounded as people say it: "less than a minute left",
  * "about 4 minutes left", "about 1 hour left", "about 3 days left".
  */
-fun leftText(seconds: Double): String {
+fun leftText(seconds: Double, numbers: NumberForm): String {
     if (seconds < 60) return "less than a minute left"
-    fun about(n: Long, one: String, many: String) = "about ${grouped(n)} ${if (n == 1L) one else many} left"
+    fun about(n: Long, one: String, many: String) = "about ${numbers.whole(n)} ${if (n == 1L) one else many} left"
     val minutes = rounded(seconds / 60)
     if (minutes < 60) return about(minutes, "minute", "minutes")
     val hours = rounded(seconds / 3600)
@@ -261,10 +253,10 @@ fun leftText(seconds: Double): String {
 private fun moves(p: Progress): Boolean = p.state == ProgressState.Active && p.speed != 0.0
 
 /** The amount: the size, the bytes done alone, or the episodes; "" for none. */
-private fun amountText(p: Progress): String = when {
-    p.episodes != null -> episodesText(p.episodes.done, p.episodes.of)
-    p.done != null && p.total != null -> sizeText(p.done, p.total)
-    p.done != null -> bytesText(p.done)
+private fun amountText(p: Progress, numbers: NumberForm): String = when {
+    p.episodes != null -> episodesText(p.episodes.done, p.episodes.of, numbers)
+    p.done != null && p.total != null -> sizeText(p.done, p.total, numbers)
+    p.done != null -> bytesText(p.done, numbers)
     else -> ""
 }
 
@@ -274,18 +266,18 @@ private fun amountText(p: Progress): String = when {
  * given is left out; a speed of 0, and a speed and a time left while
  * nothing moves - waiting, failed - are left out too.
  */
-fun valueParts(p: Progress): List<String> {
+fun valueParts(p: Progress, numbers: NumberForm): List<String> {
     val parts = mutableListOf<String>()
-    p.share?.let { parts += shareText(it) }
-    amountText(p).takeIf { it.isNotEmpty() }?.let { parts += it }
-    if (moves(p)) p.speed?.let { parts += speedText(it) }
-    if (moves(p)) p.left?.let { parts += leftText(it) }
+    p.share?.let { parts += shareText(it, numbers) }
+    amountText(p, numbers).takeIf { it.isNotEmpty() }?.let { parts += it }
+    if (moves(p)) p.speed?.let { parts += speedText(it, numbers) }
+    if (moves(p)) p.left?.let { parts += leftText(it, numbers) }
     if (p.text.isNotEmpty()) parts += p.text
     return parts
 }
 
 /** The value line: "62% · 1.4 of 2.2 GB · 12 MB/s · about 4 minutes left". */
-fun valueLine(p: Progress): String = valueParts(p).joinToString(VALUE_JOIN)
+fun valueLine(p: Progress, numbers: NumberForm): String = valueParts(p, numbers).joinToString(VALUE_JOIN)
 
 /** How the bar is drawn: a bar at the share in its state's colour, or none
  *  where the share isn't known - then the small loader while it is on its
@@ -301,9 +293,9 @@ fun progressLook(p: Progress): ProgressLook =
 
 /** Whether a progress draws anything: a bar, the loader or a value line. One
  *  that doesn't shows none of its facts either, and says none. */
-fun drawsSomething(p: Progress): Boolean {
+fun drawsSomething(p: Progress, numbers: NumberForm): Boolean {
     val look = progressLook(p)
-    return look.bar || look.loader || valueLine(p).isNotEmpty()
+    return look.bar || look.loader || valueLine(p, numbers).isNotEmpty()
 }
 
 /**
@@ -313,11 +305,11 @@ fun drawsSomething(p: Progress): Boolean {
  * "failed: 1, last report: 21m". A progress that draws nothing shows no fact,
  * so it says none.
  */
-fun spokenValue(p: Progress, ago: Ago? = null): String {
+fun spokenValue(p: Progress, numbers: NumberForm, ago: Ago? = null): String {
     val parts = mutableListOf<String>()
-    p.share?.let { parts += shareText(it) }
-    amountText(p).takeIf { it.isNotEmpty() }?.let { parts += it }
+    p.share?.let { parts += shareText(it, numbers) }
+    amountText(p, numbers).takeIf { it.isNotEmpty() }?.let { parts += it }
     if (p.text.isNotEmpty()) parts += p.text
-    if (drawsSomething(p)) progressFacts(p, ago).forEach { parts += factSaid(it) }
+    if (drawsSomething(p, numbers)) progressFacts(p, numbers, ago).forEach { parts += factSaid(it) }
     return parts.joinToString(", ")
 }

@@ -25,6 +25,18 @@ class ContributionProgressTest {
 
     private fun progress(fields: String) = progressOf(json("""{"share": 10, $fields}"""))!!
 
+    // What this file expects is written in the English form (NumberFormTest
+    // has the other languages).
+    private val en = NumberForm("en-US")
+    private fun valueLine(p: Progress) = valueLine(p, en)
+    private fun progressFacts(p: Progress, ago: Ago?) = progressFacts(p, en, ago)
+    private fun spokenValue(p: Progress, ago: Ago? = null) = spokenValue(p, en, ago)
+    private fun drawsSomething(p: Progress) = drawsSomething(p, en)
+    private fun moreFact(more: Int?) = moreFact(more, en)
+    private fun shareText(share: Double) = shareText(share, en)
+    private fun episodesText(done: Int, of: Int) = episodesText(done, of, en)
+    private fun leftText(seconds: Double) = leftText(seconds, en)
+
     private fun row(item: String): ListItem =
         (contentOf(json("""{"addon": "sample", "key": "kept", "template": "list", "items": [$item]}"""), kept) as ContributionContent.ListOf).items.single()
 

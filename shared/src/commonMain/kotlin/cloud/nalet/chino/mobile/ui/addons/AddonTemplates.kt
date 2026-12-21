@@ -54,6 +54,8 @@ import cloud.nalet.chino.mobile.data.addons.ListItem
 import cloud.nalet.chino.mobile.data.addons.agoText
 import cloud.nalet.chino.mobile.data.addons.factSaid
 import cloud.nalet.chino.mobile.data.addons.moreFact
+import cloud.nalet.chino.mobile.data.addons.NumberForm
+import cloud.nalet.chino.mobile.data.addons.phoneNumbers
 import cloud.nalet.chino.mobile.data.addons.spokenValue
 import cloud.nalet.chino.mobile.data.notices.dayText
 import cloud.nalet.chino.mobile.ui.theme.ChinoBg
@@ -163,15 +165,15 @@ fun RowsTemplate(rows: List<CardRow>, cardWidth: Dp, origin: String?, onOpen: On
  *  its line, its note, how many more asked, its status and how long ago, and
  *  its progress with its facts, each once as a name and a value ("more: 3").
  *  [since] says the time since the progress's last report. */
-fun rowSaid(item: ListItem, ago: String, since: Ago = { "" }): String =
+fun rowSaid(item: ListItem, ago: String, numbers: NumberForm, since: Ago = { "" }): String =
     listOf(
         item.title,
         item.line,
         item.note,
-        moreFact(item.more)?.let { factSaid(it) }.orEmpty(),
+        moreFact(item.more, numbers)?.let { factSaid(it) }.orEmpty(),
         item.status?.let { statusSaid(it) }.orEmpty(),
         ago,
-        item.progress?.let { spokenValue(it, since) }.orEmpty(),
+        item.progress?.let { spokenValue(it, numbers, since) }.orEmpty(),
     )
         .filter { it.isNotEmpty() }
         .joinToString(", ")
@@ -236,7 +238,8 @@ fun AddonActionMenu(title: String, actions: List<ContentAction>, onAction: OnAct
 fun ListRow(item: ListItem, origin: String?, onOpen: OnOpen?, onAction: OnAction?, busy: Busy?, now: Long) {
     val ago = if (item.time.isNotEmpty()) agoText(item.time, now, ::utcOffsetMillis) else ""
     val since: Ago = { agoText(it, now, ::utcOffsetMillis) }
-    val more = moreFact(item.more)
+    val numbers = phoneNumbers()
+    val more = moreFact(item.more, numbers)
     val open = item.open
     val opens = open != null && onOpen != null
     Column {
@@ -247,7 +250,7 @@ fun ListRow(item: ListItem, origin: String?, onOpen: OnOpen?, onAction: OnAction
                     .heightIn(min = 64.dp)
                     .let { m -> if (opens) m.clickable(role = Role.Button) { onOpen?.invoke(open!!) } else m }
                     .clearAndSetSemantics {
-                        contentDescription = rowSaid(item, ago, since)
+                        contentDescription = rowSaid(item, ago, numbers, since)
                         if (opens) role = Role.Button
                     }
                     .padding(vertical = 12.dp),
@@ -309,7 +312,7 @@ fun ListRow(item: ListItem, origin: String?, onOpen: OnOpen?, onAction: OnAction
                             if (ago.isNotEmpty()) Text(ago, color = ChinoDim, fontSize = 12.sp, style = ChinoMono, maxLines = 1)
                         }
                     }
-                    item.progress?.let { AddonProgress(it, since, Modifier.padding(top = 12.dp)) }
+                    item.progress?.let { AddonProgress(it, since, Modifier.padding(top = 12.dp), numbers) }
                 }
             }
             if (item.actions.isNotEmpty()) {
@@ -456,12 +459,14 @@ fun DetailTemplate(
         detail.status?.let { AddonStatus(it, Modifier.padding(top = 16.dp)) }
         detail.progress?.let { p ->
             val since: Ago = { agoText(it, now, ::utcOffsetMillis) }
+            val numbers = phoneNumbers()
             // Said once as one text, by the page: the share, the amount, then
             // each fact as a name and a value.
             AddonProgress(
                 p,
                 since,
-                Modifier.padding(top = 16.dp).clearAndSetSemantics { contentDescription = spokenValue(p, since) },
+                Modifier.padding(top = 16.dp).clearAndSetSemantics { contentDescription = spokenValue(p, numbers, since) },
+                numbers,
             )
         }
         if (detail.actions.isNotEmpty()) {

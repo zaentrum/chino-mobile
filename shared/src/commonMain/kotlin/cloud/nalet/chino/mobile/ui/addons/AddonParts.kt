@@ -69,6 +69,8 @@ import cloud.nalet.chino.mobile.data.addons.Card
 import cloud.nalet.chino.mobile.data.addons.HEADING_DOT
 import cloud.nalet.chino.mobile.data.addons.ContentOpen
 import cloud.nalet.chino.mobile.data.addons.NOTHING_HERE_YET
+import cloud.nalet.chino.mobile.data.addons.NumberForm
+import cloud.nalet.chino.mobile.data.addons.phoneNumbers
 import cloud.nalet.chino.mobile.data.addons.Progress
 import cloud.nalet.chino.mobile.data.addons.ProgressFact
 import cloud.nalet.chino.mobile.data.addons.ProgressState
@@ -261,11 +263,11 @@ private fun barColor(state: ProgressState): Color = when (state) {
  * nothing of its own: its row or its page says it, once ([spokenValue]).
  */
 @Composable
-fun AddonProgress(progress: Progress, ago: Ago, modifier: Modifier = Modifier) {
-    if (!drawsSomething(progress)) return
+fun AddonProgress(progress: Progress, ago: Ago, modifier: Modifier = Modifier, numbers: NumberForm = phoneNumbers()) {
+    if (!drawsSomething(progress, numbers)) return
     val look = progressLook(progress)
-    val line = valueLine(progress)
-    val facts = progressFacts(progress, ago)
+    val line = valueLine(progress, numbers)
+    val facts = progressFacts(progress, numbers, ago)
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (look.bar) {
             Box(modifier = Modifier.fillMaxWidth().height(4.dp).background(ChinoBorder2)) {
