@@ -3,15 +3,12 @@ package cloud.nalet.chino.mobile.ui.auth
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.api.LockAnswer
 import cloud.nalet.chino.mobile.data.auth.Account
-import cloud.nalet.chino.mobile.data.auth.LOCK_ANSWER_MS
 import cloud.nalet.chino.mobile.data.auth.Learned
 import cloud.nalet.chino.mobile.data.auth.learnLockAndCap
 import cloud.nalet.chino.mobile.ui.downloads.leaveCastingOf
 import cloud.nalet.chino.mobile.ui.downloads.toItsEnd
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** How an account comes to be opened: each way one becomes the active
@@ -119,28 +116,16 @@ suspend fun openAccount(container: AppContainer, target: String, by: OpenedBy): 
  * the account has no code (people.md, Who checks). The app keeps no code:
  * [code] is sent and forgotten. A refused token is renewed once and the
  * code sent again; a busy server has it sent once more after a second.
+ * All of it has one limit, [UNLOCK_ANSWER_MS]: past it there is no answer,
+ * nothing more is asked, and what answers later is dropped.
  * Runs to its end once started.
  */
 suspend fun unlockAccount(container: AppContainer, target: String, code: String): Unlock = toItsEnd {
     val store = container.accountStore
     val device = store.installationId()
-    val first = tokenOf(container, target) ?: return@toItsEnd Unlock.SignInRefused
-    val bearer = first.getOrElse { return@toItsEnd Unlock.NoAnswer }
-    var answer = withinTheLimit { container.chinoApi.checkLock(bearer, code, device) }
-    if (answer == LockAnswer.SignInRefused) {
-        val renewed = try {
-            container.tokenManager.renewedAfter(target, bearer)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            return@toItsEnd Unlock.NoAnswer
-        }
-        if (renewed != null && renewed != bearer) answer = withinTheLimit { container.chinoApi.checkLock(renewed, code, device) }
-    }
-    if (answer == LockAnswer.Busy) {
-        delay(BUSY_RETRY_MS)
-        answer = tokenOf(container, target)?.getOrNull()?.let { withinTheLimit { container.chinoApi.checkLock(it, code, device) } } ?: LockAnswer.NoAnswer
-    }
+    // The limit is on the questions alone: an account the server's answer
+    // opens in time is opened to the end.
+    val answer = withTimeoutOrNull(UNLOCK_ANSWER_MS) { checkCode(container, target, code, device) } ?: LockAnswer.NoAnswer
     when (answer) {
         LockAnswer.Done -> {
             store.keepLockAndCap(target, lockSet = true, capped = capOf(store.snapshotBlocking().accounts, target))
@@ -196,25 +181,47 @@ suspend fun keepOpenedWithoutTheServer(container: AppContainer) {
     container.accountStore.keepOpenWithoutItsCode(open.id)
 }
 
+/** The server's answer to [code] for [target], asked as [unlockAccount]
+ *  says: with [target]'s own token, renewed once where the server refuses
+ *  it, and once more where it is busy. */
+private suspend fun checkCode(container: AppContainer, target: String, code: String, device: String): LockAnswer {
+    val first = tokenOf(container, target) ?: return LockAnswer.SignInRefused
+    val bearer = first.getOrElse { return LockAnswer.NoAnswer }
+    var answer = container.chinoApi.checkLock(bearer, code, device)
+    if (answer == LockAnswer.SignInRefused) {
+        val renewed = try {
+            container.tokenManager.renewedAfter(target, bearer)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return LockAnswer.NoAnswer
+        }
+        if (renewed != null && renewed != bearer) answer = container.chinoApi.checkLock(renewed, code, device)
+    }
+    if (answer == LockAnswer.Busy) {
+        delay(BUSY_RETRY_MS)
+        answer = tokenOf(container, target)?.getOrNull()?.let { container.chinoApi.checkLock(it, code, device) } ?: LockAnswer.NoAnswer
+    }
+    return answer
+}
+
 /** [target]'s own token, renewed where it must be: null where its sign-in is
  *  refused or it has none to renew; a failure where the sign-in service
  *  didn't answer. */
 private suspend fun tokenOf(container: AppContainer, target: String): Result<String>? = try {
-    withTimeout(LOCK_ANSWER_MS) { container.tokenManager.validAccessTokenOf(target) }?.let { Result.success(it) }
-} catch (e: TimeoutCancellationException) {
-    Result.failure(e)
+    container.tokenManager.validAccessTokenOf(target)?.let { Result.success(it) }
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {
     Result.failure(e)
 }
 
-/** The server's answer to [ask], or no answer where none came within
- *  [LOCK_ANSWER_MS]. */
-private suspend fun withinTheLimit(ask: suspend () -> LockAnswer): LockAnswer =
-    withTimeoutOrNull(LOCK_ANSWER_MS) { ask() } ?: LockAnswer.NoAnswer
-
 private fun capOf(accounts: List<Account>, id: String): Boolean? = accounts.firstOrNull { it.id == id }?.capped
+
+/** How long a whole unlock waits for the server - the token, the checks, a
+ *  renewal and the wait for a busy server together - before it counts as no
+ *  answer (chino, section 3.5.5, which names no time). */
+private const val UNLOCK_ANSWER_MS = 15_000L
 
 /** How long the app waits before it sends a code again that found the
  *  server's checks busy: chino-api's `Retry-After: 1`. */

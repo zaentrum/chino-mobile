@@ -53,8 +53,9 @@ suspend fun AppContainer.learnLockAndCap(accountId: String): Learned {
 /**
  * How long the app waits for the server's word on an account's code - the
  * token renewed where it must be and the server's answer together, or a
- * code checked or set - before it counts as no answer: the state "without
- * the server" of the specification (chino, section 3.5.5). The API client's
+ * code set - before it counts as no answer: the state "without the server"
+ * of the specification (chino, section 3.5.5). A code typed to open an
+ * account has one limit of its own for the whole unlock. The API client's
  * own limits bound the wait for a connection and for each byte, not a name
  * the network doesn't resolve or an answer that comes a byte at a time.
  */

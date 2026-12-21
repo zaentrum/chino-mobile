@@ -43,6 +43,10 @@ class WhosWatchingServer {
     /** What `PUT /api/v1/me/lock` answers, by the account's id and the body. */
     @Volatile var change: (id: String, body: String) -> MockResponse = { _, _ -> MockResponse().setResponseCode(204) }
 
+    /** What the sign-in service's token endpoint answers a renewal; 404 where
+     *  the test says nothing. */
+    @Volatile var renewal: (() -> MockResponse)? = null
+
     /** The lock's requests: the account's id by its bearer, the path, the
      *  body. */
     val lockRequests = CopyOnWriteArrayList<Triple<String?, String, String>>()
@@ -100,6 +104,7 @@ class WhosWatchingServer {
             private fun answer(path: String, id: String?, request: RecordedRequest): MockResponse {
                 return when {
                     path == "/api/config" -> json("""{"product":"chino","features":{}}""")
+                    path == "/auth/protocol/openid-connect/token" -> renewal?.invoke() ?: MockResponse().setResponseCode(404)
                     // The sign-in service's userinfo, by the bearer: who a
                     // sign-in came back as.
                     path == "/auth/protocol/openid-connect/userinfo" ->
