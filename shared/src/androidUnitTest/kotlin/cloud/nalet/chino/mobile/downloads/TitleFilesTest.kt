@@ -37,6 +37,24 @@ class TitleFilesTest {
     private fun fileOf(t: DownloadedTitle) = File(File(root, t.key), "title.json")
 
     @Test
+    fun serverAddressCase69ADownloadMadeUnderCapitalsIsListedUnderTheLowercaseAddress() = runBlocking {
+        val files = TitleFiles(root)
+        files.awaitReady()
+        val made = title("film").copy(server = "https://Media.Example.com/api")
+        files.put(made)
+        files.awaitWrites()
+
+        // The app starts again and the server is the lowercase address.
+        val reread = TitleFiles(root)
+        reread.awaitReady()
+        val lower = cloud.nalet.chino.mobile.data.downloads.Owner("https://media.example.com/api", "anna")
+        val listed = reread.titles.value.values.filter { it.ownedBy(lower) }
+        assertEquals(listOf("film"), listed.map { it.itemId })
+        // Same folder: nothing was moved or copied.
+        assertEquals(made.key, listed.single().key)
+    }
+
+    @Test
     fun aTitlesFolderIsMeasuredAsItIsWrittenAndForgottenAsItGoes() = runBlocking {
         val files = TitleFiles(root)
         files.awaitReady()

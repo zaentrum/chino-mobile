@@ -2,6 +2,7 @@ package cloud.nalet.chino.mobile.downloads
 
 import android.util.Log
 import cloud.nalet.chino.mobile.data.downloads.BookChange
+import cloud.nalet.chino.mobile.data.ServerBootstrap
 import cloud.nalet.chino.mobile.data.downloads.DownloadedTitle
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -210,7 +211,10 @@ internal class TitleFiles(private val root: File) {
             if (title == null || safeName(title.key) != dir.name) {
                 bad += dir.name
             } else {
-                loaded[title.key] = title
+                // The server in the form the app keeps it in (host in
+                // lowercase, #69): a title kept under capitals belongs to
+                // the lowercase address. Its key is the same either way.
+                loaded[title.key] = title.copy(server = ServerBootstrap.lowercaseHost(title.server))
             }
         }
         unreadable = bad

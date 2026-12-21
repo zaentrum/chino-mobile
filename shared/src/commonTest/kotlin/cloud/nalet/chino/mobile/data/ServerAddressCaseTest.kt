@@ -32,6 +32,35 @@ class ServerAddressCaseTest {
         assertEquals(listOf("https://media.example.org"), store.recents())
     }
 
+    @Test
+    fun serverAddressCase69AServerKeptWithCapitalsAndTypedInLowercaseAreOne() = runTest {
+        val store = MemoryStore()
+        val kept = ServerConfig(baseUrl = "https://Media.Example.com/api/", issuer = "", clientId = "chino")
+        store.save(kept)
+        store.saveWatchlistByKind(kept.baseUrl, "anna", true)
+        store.saveWatchlistKinds(kept.baseUrl, true)
+        store.saveSubtitleLanguages(kept.baseUrl, listOf("en", "de"))
+
+        // Connected again, typed in lowercase: the same server, nothing lost.
+        val typed = kept.copy(baseUrl = "https://media.example.com/api/")
+        store.save(typed)
+
+        assertEquals(typed, store.current())
+        assertEquals(true, store.watchlistByKindBlocking(typed.baseUrl, "anna"))
+        assertEquals(true, store.watchlistKindsBlocking(typed.baseUrl))
+        assertEquals(listOf("en", "de"), store.subtitleLanguagesBlocking(typed.baseUrl))
+    }
+
+    @Test
+    fun serverAddressCase69AnotherServerStillTakesTheOldOnesChoicesWithIt() = runTest {
+        val store = MemoryStore()
+        val kept = ServerConfig(baseUrl = "https://Media.Example.com/api/", issuer = "", clientId = "chino")
+        store.save(kept)
+        store.saveWatchlistByKind(kept.baseUrl, "anna", true)
+        store.save(kept.copy(baseUrl = "https://other.example.org/api/"))
+        assertEquals(null, store.watchlistByKindBlocking("https://other.example.org/api/", "anna"))
+    }
+
     private class MemoryStore(initial: ServerConfigBlob = ServerConfigBlob()) : BaseServerConfigStore() {
         private val state = MutableStateFlow(initial)
         override fun readBlobBlocking(): ServerConfigBlob = state.value
