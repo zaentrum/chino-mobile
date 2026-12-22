@@ -149,6 +149,14 @@ class PlaySession internal constructor(
     @Volatile
     private var reported = PlayReport()
 
+    /** Its player has said what it does, at least once. */
+    @Volatile
+    private var heardOf = false
+
+    /** Only a player that said so counts as playing: one still loading, or
+     *  put away during its opening, plays nothing. */
+    private val plays: Boolean get() = heardOf && !reported.paused
+
     @Volatile
     private var closed = false
 
@@ -199,7 +207,7 @@ class PlaySession internal constructor(
         while (true) {
             if (withTimeoutOrNull(waitMs) { rescheduled.receive() } != null) continue
             // A player in the background that plays nothing is not heard from.
-            if (!(away && reported.paused)) heard()
+            if (!away || plays) heard()
         }
     }
 
@@ -222,7 +230,7 @@ class PlaySession internal constructor(
             owed -> openOwed()
             // Overtaken: asked again only while it plays and is in front,
             // or two that both rest would take the place from each other.
-            seeking -> if (!overtaken || (!away && !reported.paused)) reopen()
+            seeking -> if (!overtaken || (!away && plays)) reopen()
             else -> beat()
         }
     }
@@ -257,8 +265,9 @@ class PlaySession internal constructor(
 
     /** What the player plays now; the next beat says it. */
     fun report(report: PlayReport) {
-        val rested = reported.paused
+        val rested = !plays
         reported = report
+        heardOf = true
         if (report.paused) return
         if (parked) {
             scope.launch { takeBack() }
@@ -396,7 +405,7 @@ class PlaySession internal constructor(
     /** Nothing new is opened while the app is hidden. A title that goes on
      *  playing there - sound, picture in picture, AirPlay - keeps or replaces
      *  its session. */
-    private fun mayOpen(again: Boolean): Boolean = !away || (again && !reported.paused)
+    private fun mayOpen(again: Boolean): Boolean = !away || (again && plays)
 
     /** Under [lock]. [again]: in place of one that was lost. Where nothing may
      *  be asked ([mayOpen]), a first opening waits for the front, and one in

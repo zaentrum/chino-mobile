@@ -717,6 +717,55 @@ class PlaySessionTest {
     }
 
     @Test
+    fun aPlayerThatNeverSaidItPlaysSaysNothingOnceHidden() = runTest {
+        // Put away while the title or Zap's first card is still on its way.
+        val s = session()
+        s.away(true)
+
+        after(300_000)
+
+        assertEquals(0, port.beats.size)
+    }
+
+    @Test
+    fun aPlayerThatNeverSaidItPlaysOpensNothingNewOnceHidden() = runTest {
+        val s = session()
+        after(20_000)
+        s.away(true)
+        port.onBeat = { throw sessionEnded("timeout") }
+
+        after(10_000)
+        // Nor where a link of its was refused and it asks.
+        s.check()
+
+        assertEquals(1, port.opened.size)
+    }
+
+    @Test
+    fun aPlayerThatStartsPlayingWhileHiddenIsHeardFromAtOnce() = runTest {
+        val s = session()
+        s.away(true)
+
+        s.report(PlayReport(paused = false))
+        runCurrent()
+
+        assertEquals(1, port.beats.size)
+    }
+
+    @Test
+    fun anOvertakenOpeningIsNotAskedAgainBeforeThePlayerSaidItPlays() = runTest {
+        port.onOpen = { if (port.opened.size == 1) throw sessionEnded("self") else OpenedPlaySession("s2", "pass-2") }
+        val s = session()
+
+        after(300_000)
+        assertEquals(1, port.opened.size)
+
+        s.report(PlayReport(paused = false))
+        after(60_000)
+        assertEquals("pass-2", s.pass())
+    }
+
+    @Test
     fun aPausedPlayerThatLostItsSessionOpensAnotherOnlyOnceBack() = runTest {
         val s = session()
         port.onBeat = { throw refused(404) }
@@ -804,7 +853,7 @@ class PlaySessionTest {
     @Test
     fun anOvertakenOpeningIsAskedAgainAfterAGrowingPause() = runTest {
         port.onOpen = { throw sessionEnded("self") }
-        session()
+        session().report(PlayReport(paused = false))
 
         after(4_999)
         assertEquals(1, port.opened.size)
