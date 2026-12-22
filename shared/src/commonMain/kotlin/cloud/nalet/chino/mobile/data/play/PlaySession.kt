@@ -383,8 +383,13 @@ class PlaySession internal constructor(
                     }
                 }
                 refusal?.status == 404 && refusal.serverMessage == "title_not_found" -> {
-                    seeking = false
-                    _state.value = SessionState.Missing
+                    // A title that plays already is not ended by it.
+                    if (again || takesOver) {
+                        lose()
+                    } else {
+                        seeking = false
+                        _state.value = SessionState.Missing
+                    }
                 }
                 refusal == null || refusal.status >= 500 -> noAnswer(again)
                 // A server without sessions, or one that opens none for this.

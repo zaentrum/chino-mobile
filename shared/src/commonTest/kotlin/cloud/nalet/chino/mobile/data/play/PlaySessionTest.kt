@@ -204,7 +204,33 @@ class PlaySessionTest {
         assertEquals(SessionState.Missing, session().state.value)
     }
 
-    private val twoStreams = """{"error":"too_many_streams","maxStreams":2,"sessions":[
+    @Test
+    fun aRetryAnsweredTitleNotFoundDoesNotEndATitleThatPlays() = runTest {
+        val s = session()
+        port.onBeat = { throw refused(404) }
+        after(30_000)
+        port.onOpen = { throw refused(404, "title_not_found") }
+
+        after(5_000)
+
+        assertEquals(SessionState.None, s.state.value)
+        assertTrue(s.seeking)
+    }
+
+    @Test
+    fun neitherDoesTheReopeningAfterATimeout() = runTest {
+        val s = session()
+        after(20_000)
+        port.onBeat = { throw sessionEnded("timeout") }
+        port.onOpen = { throw refused(404, "title_not_found") }
+
+        after(10_000)
+
+        assertEquals(SessionState.None, s.state.value)
+        assertTrue(s.seeking)
+    }
+
+    private val twoStreams ="""{"error":"too_many_streams","maxStreams":2,"sessions":[
         {"id":"a","device":{"name":"Living Room","kind":"tv"},"title":"One","state":"playing","startedAt":"2026-12-22T17:42:00Z"},
         {"id":"b","device":{"name":"Desk","kind":"computer"},"title":"Two","state":"paused","startedAt":"2026-12-22T17:50:00Z"}
     ],"detail":"too many"}"""
