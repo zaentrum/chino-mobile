@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import cloud.nalet.chino.mobile.advanceFrames
 import cloud.nalet.chino.mobile.drawnComposeRule
 import org.junit.Rule
 import org.junit.Test
@@ -39,9 +40,8 @@ import kotlin.test.assertTrue
 // A phone held sideways: room for the 800 x 360 player.
 @Config(sdk = [34], qualifiers = "w891dp-h411dp")
 class PictureTapsTest {
-    /** Its steps are written for coroutines that run at once. */
     @get:Rule
-    val compose = drawnComposeRule(onTestThread = false)
+    val compose = drawnComposeRule()
 
     /** A title of ten minutes at its first minute. */
     private val positionMs = 60_000L
@@ -97,6 +97,12 @@ class PictureTapsTest {
                 click(at)
             }
         }
+        frame()
+    }
+
+    /** What the touch wrote is handed to the screen, then a frame draws it. */
+    private fun frame() {
+        compose.waitForIdle()
         compose.mainClock.advanceTimeByFrame()
     }
 
@@ -136,9 +142,9 @@ class PictureTapsTest {
         taps(2, right = true)
         assertTrue(shows("+10 s"))
 
-        compose.mainClock.advanceTimeBy(500)
+        compose.advanceFrames(500)
         assertTrue(shows("+10 s"), "the mark stays within 0.6 seconds of the last tap")
-        compose.mainClock.advanceTimeBy(200)
+        compose.advanceFrames(200)
         assertTrue(!shows("+10 s"), "the mark goes 0.6 seconds after the last tap")
         // The double tap was no single tap, then or later.
         assertEquals(0, singleTaps)
@@ -162,10 +168,10 @@ class PictureTapsTest {
 
         taps(1, right = true)
         assertEquals(0, singleTaps)
-        compose.mainClock.advanceTimeBy(200)
+        compose.advanceFrames(200)
         assertEquals(0, singleTaps, "a single tap waits for a second one")
 
-        compose.mainClock.advanceTimeBy(200)
+        compose.advanceFrames(200)
         assertEquals(1, singleTaps)
         assertEquals(emptyList(), skips)
     }
@@ -175,12 +181,12 @@ class PictureTapsTest {
         player()
 
         taps(1, right = false)
-        compose.mainClock.advanceTimeBy(100)
+        compose.advanceFrames(100)
         taps(1, right = true)
         // The left one is a single tap as the right one comes.
         assertEquals(1, singleTaps)
 
-        compose.mainClock.advanceTimeBy(400)
+        compose.advanceFrames(400)
         assertEquals(2, singleTaps)
         assertEquals(emptyList(), skips)
     }
@@ -194,7 +200,7 @@ class PictureTapsTest {
             advanceEventTime(150)
             click(center)
         }
-        compose.mainClock.advanceTimeBy(1_000)
+        compose.advanceFrames(1_000)
 
         assertEquals(2, barTaps)
         assertEquals(emptyList(), skips)
@@ -210,7 +216,7 @@ class PictureTapsTest {
             up(0)
             up(1)
         }
-        compose.mainClock.advanceTimeByFrame()
+        frame()
     }
 
     @Test
@@ -218,7 +224,7 @@ class PictureTapsTest {
         player()
 
         twoFingerTouch()
-        compose.mainClock.advanceTimeBy(100)
+        compose.advanceFrames(100)
         twoFingerTouch()
 
         // Each is a single tap at once, as a touch of two fingers was.
@@ -232,7 +238,7 @@ class PictureTapsTest {
         player()
 
         taps(1, right = true)
-        compose.mainClock.advanceTimeBy(100)
+        compose.advanceFrames(100)
         twoFingerTouch()
 
         // The tap that waited is a single tap, done first; then the touch.

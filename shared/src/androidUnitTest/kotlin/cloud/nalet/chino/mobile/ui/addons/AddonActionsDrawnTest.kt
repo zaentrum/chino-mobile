@@ -6,7 +6,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -23,6 +22,7 @@ import androidx.compose.ui.test.performClick
 import cloud.nalet.chino.mobile.AppConfig
 import cloud.nalet.chino.mobile.AppGraphs
 import cloud.nalet.chino.mobile.LocalAppContainer
+import cloud.nalet.chino.mobile.advanceFrames
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.PlatformServerConfigStoreFactory
 import cloud.nalet.chino.mobile.data.PlatformSettingsStoreFactory
@@ -40,6 +40,7 @@ import cloud.nalet.chino.mobile.data.auth.Account
 import cloud.nalet.chino.mobile.data.auth.PlatformAccountStoreFactory
 import cloud.nalet.chino.mobile.data.auth.PlatformTokenStoreFactory
 import cloud.nalet.chino.mobile.drawnComposeRule
+import cloud.nalet.chino.mobile.waitUntilIdle
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -70,9 +71,8 @@ import kotlin.test.assertTrue
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h891dp")
 class AddonActionsDrawnTest {
-    /** Its steps are written for coroutines that run at once. */
     @get:Rule
-    val compose = drawnComposeRule(onTestThread = false)
+    val compose = drawnComposeRule()
 
     private val app = RuntimeEnvironment.getApplication() as Application
 
@@ -439,10 +439,9 @@ class AddonActionsDrawnTest {
         // A second one while the first still shows: the region goes empty,
         // then says the second.
         toasts = listOf(Toast(1, "Kept Sintel"), Toast(2, "Let go of Sintel"))
-        Snapshot.sendApplyNotifications()
-        compose.mainClock.advanceTimeBy(100)
+        compose.advanceFrames(100)
         assertEquals(null, toastHeard())
-        compose.mainClock.advanceTimeBy(SAID_AGAIN_AFTER_MS)
+        compose.advanceFrames(SAID_AGAIN_AFTER_MS)
         assertEquals("Let go of Sintel", toastHeard())
     }
 
@@ -533,7 +532,7 @@ class AddonActionsDrawnTest {
             c.contributions.read()
         }
         // The page is read again as Ben.
-        compose.waitUntil(10_000) { log().any { it.path.startsWith("/api/portal/contributions/chino/sample/title?") && it.bearer == "Bearer tok-ben" } }
+        compose.waitUntilIdle(10_000) { log().any { it.path.startsWith("/api/portal/contributions/chino/sample/title?") && it.bearer == "Bearer tok-ben" } }
         compose.waitUntil(10_000) { shows("keep") }
         val asBen = sintelsReads
         actionHeld?.countDown()
@@ -597,22 +596,19 @@ class AddonActionsDrawnTest {
         // The same words for a second failure: the region is empty first,
         // long enough for the change to be seen, then says them again.
         at = 2
-        Snapshot.sendApplyNotifications()
-        compose.mainClock.advanceTimeBy(200)
+        compose.advanceFrames(200)
         assertEquals(listOf("", warning, ""), heard)
-        compose.mainClock.advanceTimeBy(SAID_AGAIN_AFTER_MS)
+        compose.advanceFrames(SAID_AGAIN_AFTER_MS)
         assertEquals(listOf("", warning, "", warning), heard)
         // Other words: the same.
         said = "warning: That didn't work: Sample addon refused it."
-        Snapshot.sendApplyNotifications()
-        compose.mainClock.advanceTimeBy(100)
+        compose.advanceFrames(100)
         assertEquals("", heard.last())
-        compose.mainClock.advanceTimeBy(SAID_AGAIN_AFTER_MS)
+        compose.advanceFrames(SAID_AGAIN_AFTER_MS)
         assertEquals(said, heard.last())
         // Nothing to say: at once.
         said = ""
-        Snapshot.sendApplyNotifications()
-        compose.mainClock.advanceTimeBy(50)
+        compose.advanceFrames(50)
         assertEquals(listOf("", warning, "", warning, "", "warning: That didn't work: Sample addon refused it.", ""), heard)
     }
 }

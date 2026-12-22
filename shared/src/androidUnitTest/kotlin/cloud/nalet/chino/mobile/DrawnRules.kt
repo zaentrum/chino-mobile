@@ -31,22 +31,53 @@ import kotlinx.coroutines.test.TestDispatcher
  * test's thread, as the phone does: each time the test's clock moves, and
  * each time the test waits for the screen to be idle ([MainThreadTurn]).
  *
- * [onTestThread] false keeps the rules' own dispatcher, for a test whose
- * steps are written for coroutines that run at once; it still gets the
- * main thread's turn at what the screens wrote.
+ * The one exception is a picture drawn alone ([drawnPictureRule]).
  */
 
 /** A rule for a test that sets its own content. */
 @OptIn(ExperimentalTestApi::class)
-fun drawnComposeRule(onTestThread: Boolean = true): ComposeContentTestRule =
-    MainThreadTurn.next(onTestThread)?.let { createComposeRule(it) } ?: createComposeRule()
+fun drawnComposeRule(): ComposeContentTestRule = createComposeRule(MainThreadTurn.next())
 
 /** A rule for a test that needs the activity, as for the system's back. */
 @OptIn(ExperimentalTestApi::class)
-inline fun <reified A : ComponentActivity> drawnActivityRule(onTestThread: Boolean = true):
-    AndroidComposeTestRule<ActivityScenarioRule<A>, A> =
-    MainThreadTurn.next(onTestThread)?.let { createAndroidComposeRule(A::class.java, it) }
-        ?: createAndroidComposeRule(A::class.java)
+inline fun <reified A : ComponentActivity> drawnActivityRule():
+    AndroidComposeTestRule<ActivityScenarioRule<A>, A> = createAndroidComposeRule(A::class.java, MainThreadTurn.next())
+
+/**
+ * A rule for a test of one picture loaded over the network, and nothing with
+ * a list: it keeps the rules' own dispatcher. On the test's thread the image
+ * loader reaches for the network on that thread, which Android refuses, and
+ * the picture is never asked for. A list drawn under this dispatcher could
+ * be written from another thread while it measures, and be asked for an item
+ * it never had.
+ */
+fun drawnPictureRule(): ComposeContentTestRule {
+    MainThreadTurn.ownDispatcher()
+    return createComposeRule()
+}
+
+/** [ComposeTestRule.waitUntil] for what no look at the screen says, such as
+ *  a request at the server: each look takes the main thread's turn first, as
+ *  a look at the screen does. */
+fun ComposeTestRule.waitUntilIdle(timeoutMillis: Long, done: () -> Boolean) = waitUntil(timeoutMillis) {
+    waitForIdle()
+    done()
+}
+
+/** [millis] on a test's clock moved by hand, a frame at a time, with the
+ *  main thread's turn before each and after the last: what a screen's
+ *  coroutine wrote in one frame is drawn in the next. */
+fun ComposeTestRule.advanceFrames(millis: Long) {
+    var left = millis
+    while (left > 0) {
+        waitForIdle()
+        mainClock.advanceTimeByFrame()
+        left -= FRAME_MS
+    }
+    waitForIdle()
+}
+
+private const val FRAME_MS = 16L
 
 /** [ComposeTestRule.waitUntil] - and a wait that runs out says what the
  *  screen showed then. */
@@ -84,14 +115,23 @@ private fun ComposeTestRule.saidOnScreen(): String = runCatching {
 object MainThreadTurn : IdlingResource {
     @Volatile private var dispatcher: TestDispatcher? = null
 
-    /** The dispatcher for the next test, [onTestThread] or none (the
-     *  rules' own); the turn is taken from now on. */
-    fun next(onTestThread: Boolean): TestDispatcher? {
-        val d = if (onTestThread) StandardTestDispatcher() else null
-        dispatcher = d
+    /** The dispatcher for the next test, on its thread; the turn is taken
+     *  from now on. */
+    fun next(): TestDispatcher = StandardTestDispatcher().also {
+        dispatcher = it
+        take()
+    }
+
+    /** The next test keeps the rules' own dispatcher; the turn is taken all
+     *  the same, at what its screen wrote. */
+    fun ownDispatcher() {
+        dispatcher = null
+        take()
+    }
+
+    private fun take() {
         val registry = IdlingRegistry.getInstance()
         if (this !in registry.resources) registry.register(this)
-        return d
     }
 
     override fun getName(): String = "the main thread's turn"

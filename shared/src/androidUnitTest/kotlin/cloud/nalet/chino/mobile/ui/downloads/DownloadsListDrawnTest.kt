@@ -54,8 +54,8 @@ import kotlin.concurrent.thread
  * be written on the thread that draws, as on a phone: written from another
  * one between the two reads, a list that just grew is asked for an item
  * the first read never had (IndexOutOfBoundsException). [drawnComposeRule]
- * keeps the screen's coroutines on the test's thread; with `onTestThread =
- * false` these tests fail with that error.
+ * keeps the screen's coroutines on the test's thread; under the compose
+ * rules' own dispatcher these tests fail with that error.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")

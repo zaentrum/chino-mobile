@@ -47,11 +47,12 @@ import cloud.nalet.chino.mobile.data.auth.SignInLauncher
 import cloud.nalet.chino.mobile.data.auth.SignInResult
 import cloud.nalet.chino.mobile.drawnComposeRule
 import cloud.nalet.chino.mobile.ui.detail.DetailScreen
-import cloud.nalet.chino.mobile.ui.search.SearchResultsSection
 import cloud.nalet.chino.mobile.ui.player.AutoCloseGuard
 import cloud.nalet.chino.mobile.ui.player.LocalAutoCloseGuard
+import cloud.nalet.chino.mobile.ui.search.SearchResultsSection
 import cloud.nalet.chino.mobile.ui.shell.MainShellScreen
 import cloud.nalet.chino.mobile.ui.shell.Section
+import cloud.nalet.chino.mobile.waitUntilIdle
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -82,9 +83,8 @@ import kotlin.test.assertTrue
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h2400dp")
 class AddonPagesDrawnTest {
-    /** Its steps are written for coroutines that run at once. */
     @get:Rule
-    val compose = drawnComposeRule(onTestThread = false)
+    val compose = drawnComposeRule()
 
     private val app = RuntimeEnvironment.getApplication() as Application
 
@@ -346,7 +346,7 @@ class AddonPagesDrawnTest {
         val c = phone()
         val before = asked("/api/portal/contributions/chino?schema=1")
         open(AddonRoute("sample", "gone"), c)
-        compose.waitUntil(10_000) { backs > 0 && asked("/api/portal/contributions/chino?schema=1") > before }
+        compose.waitUntilIdle(10_000) { backs > 0 && asked("/api/portal/contributions/chino?schema=1") > before }
         compose.waitForIdle()
         assertEquals(1, backs)
     }
@@ -355,7 +355,7 @@ class AddonPagesDrawnTest {
     fun aPageWhoseReadAnswersGoneGoesBackOnce() {
         discover = MockResponse().setResponseCode(404)
         open(AddonRoute("sample", "discover"))
-        compose.waitUntil(10_000) { backs > 0 }
+        compose.waitUntilIdle(10_000) { backs > 0 }
         compose.waitForIdle()
         assertEquals(1, backs)
     }
@@ -368,7 +368,7 @@ class AddonPagesDrawnTest {
         discoverLeavesTheList = true
         val c = phone()
         open(AddonRoute("sample", "discover"), c)
-        compose.waitUntil(10_000) { backs > 0 }
+        compose.waitUntilIdle(10_000) { backs > 0 }
         compose.waitUntil(10_000) {
             compose.waitForIdle()
             c.contributions.view.value.contributions.none { it.key == "discover" }
@@ -383,13 +383,13 @@ class AddonPagesDrawnTest {
         discover = MockResponse().setResponseCode(404)
         val held = CountDownLatch(1).also { discoverHeld = it }
         open(AddonRoute("sample", "discover"))
-        compose.waitUntil(10_000) { asked("/api/portal/contributions/chino/sample/discover") > 0 }
+        compose.waitUntilIdle(10_000) { asked("/api/portal/contributions/chino/sample/discover") > 0 }
         showing = false
         compose.waitForIdle()
         held.countDown()
-        compose.waitUntil(10_000) { discoverLetGo.get() > 0 }
+        compose.waitUntilIdle(10_000) { discoverLetGo.get() > 0 }
         // A second for the answer to arrive: the page doesn't go back for it.
-        assertFalse(runCatching { compose.waitUntil(1_000) { backs > 0 } }.isSuccess)
+        assertFalse(runCatching { compose.waitUntilIdle(1_000) { backs > 0 } }.isSuccess)
         assertEquals(0, backs)
     }
 
@@ -412,7 +412,7 @@ class AddonPagesDrawnTest {
         open(AddonRoute("sample", "discover"), c)
         compose.waitUntil(20_000) { shows("new open films") }
         bensTurn(c)
-        compose.waitUntil(10_000) { backs > 0 }
+        compose.waitUntilIdle(10_000) { backs > 0 }
         compose.waitForIdle()
         assertEquals(1, backs)
         // Nothing of Anna's page was asked with Ben's bearer.
@@ -426,7 +426,7 @@ class AddonPagesDrawnTest {
         open(AddonRoute("sample", "discover"), c)
         compose.waitUntil(20_000) { shows("new open films") }
         bensTurn(c)
-        compose.waitUntil(10_000) { seen.any { it.first.startsWith("/api/portal/contributions/chino/sample/discover") && it.second == "Bearer tok-ben" } }
+        compose.waitUntilIdle(10_000) { seen.any { it.first.startsWith("/api/portal/contributions/chino/sample/discover") && it.second == "Bearer tok-ben" } }
         compose.waitUntil(10_000) { shows("new open films") }
         assertEquals(0, backs)
     }
@@ -597,7 +597,7 @@ class AddonPagesDrawnTest {
         val nav = navigating(AddonPageScreen("sample", "discover"))
         compose.waitUntil(20_000) { says("Spring, 2019") }
         compose.onNodeWithContentDescription("Spring, 2019", useUnmergedTree = true).performClick()
-        compose.waitUntil(20_000) { asked("/api/portal/contributions/chino/sample/title?id=7&kind=movie") == 1 }
+        compose.waitUntilIdle(20_000) { asked("/api/portal/contributions/chino/sample/title?id=7&kind=movie") == 1 }
         assertEquals(2, nav().size)
         assertTrue(nav().lastItem is AddonPageScreen)
         compose.waitUntil(20_000) { says("Sample addon") && !isHeading("Sample addon · discover") }

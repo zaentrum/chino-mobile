@@ -61,10 +61,8 @@ import kotlin.test.assertNull
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h2400dp")
 class KindsKnownAtStartTest {
-    /** Its steps are written for coroutines that run at once: the read
-     *  settings start with is under way as their first frame is drawn. */
     @get:Rule
-    val compose = drawnComposeRule(onTestThread = false)
+    val compose = drawnComposeRule()
 
     private val app = RuntimeEnvironment.getApplication() as Application
 
