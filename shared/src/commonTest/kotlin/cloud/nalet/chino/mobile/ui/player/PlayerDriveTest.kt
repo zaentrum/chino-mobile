@@ -3,7 +3,9 @@ package cloud.nalet.chino.mobile.ui.player
 import cloud.nalet.chino.mobile.data.play.SessionState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -43,16 +45,58 @@ class PlayerDriveTest {
         assertEquals(listOf("load", "load"), done)
     }
 
+    /** An item that fails of the refused link its token is being renewed
+     *  for: the player's own recovery, which leaves a trouble of an item
+     *  that was loaded anew meanwhile. */
     @Test
-    fun aTroubleIsRecoveredFromAtOnceAndTheNextOneTakesItsPlace() = runTest {
+    fun aSecondTroubleWaitsForTheFirstWhichIsNotCutOff() = runTest {
+        var loadKey = 0
+        val recovery = PlayerRecovery { testScheduler.currentTime }
+        val drive = PlayerDrive<Pair<Int, Int>>(backgroundScope, stop = {}, load = {}, recover = { (load, status) ->
+            if (load == loadKey) {
+                when (val next = recovery.of(status, null, passChanged = false)) {
+                    Recovery.SignAnew -> {
+                        delay(500)
+                        done += "loaded again"
+                        loadKey += 1
+                    }
+                    is Recovery.Stop -> done += "gave up: ${next.failure}"
+                    else -> done += next.toString()
+                }
+            }
+        })
+        val troubles = ItemTroubles()
+
+        if (troubles.take(0, 401, failed = false)) drive.recoverFrom(0 to 401)
+        advanceTimeBy(200)
+        if (troubles.take(0, 401, failed = true)) drive.recoverFrom(0 to 401)
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertEquals(listOf("loaded again"), done)
+    }
+
+    @Test
+    fun aStoppedPlayerThatIsSetPlayingAgainFromOutsideIsStoppedAgain() = runTest {
         val drive = drive()
+        drive.look(SessionState.Stopped("admin"), loadKey = 0)
+        done.clear()
 
-        drive.recoverFrom("first")
-        runCurrent()
-        drive.recoverFrom("second")
-        runCurrent()
+        drive.look(SessionState.Stopped("admin"), loadKey = 0)
+        assertEquals(emptyList(), done)
 
-        assertEquals(listOf("recover first", "left first", "recover second"), done)
+        // The play button of the picture in picture window.
+        drive.look(SessionState.Stopped("admin"), loadKey = 0, playing = true)
+        assertEquals(listOf("stop"), done)
+    }
+
+    @Test
+    fun aPlayerThatFailedPlaysNothingEvenWhereItIsSetToPlay() {
+        assertEquals(false, saysPaused(playWhenReady = true, ended = false, failed = false))
+        assertEquals(true, saysPaused(playWhenReady = false, ended = false, failed = false))
+        assertEquals(true, saysPaused(playWhenReady = true, ended = true, failed = false))
+        // With the screen not drawn, no panel is there to say it.
+        assertEquals(true, saysPaused(playWhenReady = true, ended = false, failed = true))
     }
 
     @Test

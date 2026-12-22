@@ -4,6 +4,12 @@ import cloud.nalet.chino.mobile.data.play.SessionState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** What a beat says of a player: paused where it is set not to play, or has
+ *  reached the end. */
+internal fun saysPaused(playWhenReady: Boolean, ended: Boolean, failed: Boolean): Boolean = !playWhenReady || ended
 
 /**
  * What a player does by itself, at each look at it: with the phone locked, in
@@ -21,7 +27,8 @@ internal class PlayerDrive<T>(
     private val recover: suspend (T) -> Unit,
 ) {
     private var loaded: Int? = null
-    private var recovering: Job? = null
+    private val recoveries = mutableListOf<Job>()
+    private val turn = Mutex()
 
     /** Its stream was stopped: it plays no more, whoever asks. */
     var stopped = false
@@ -29,11 +36,11 @@ internal class PlayerDrive<T>(
 
     /** One look: [session] where its play session stands, [loadKey] the item
      *  it is to play. */
-    fun look(session: SessionState?, loadKey: Int) {
+    fun look(session: SessionState?, loadKey: Int, playing: Boolean = false) {
         if (stopped) return
         if (session is SessionState.Stopped) {
             stopped = true
-            recovering?.cancel()
+            recoveries.forEach { it.cancel() }
             stop()
             return
         }
@@ -43,10 +50,11 @@ internal class PlayerDrive<T>(
         }
     }
 
-    /** [trouble] is recovered from, in place of what was being recovered. */
+    /** [trouble] is recovered from, once what is being recovered is done: that
+     *  is never cut off, and may have answered this one too. */
     fun recoverFrom(trouble: T) {
         if (stopped) return
-        recovering?.cancel()
-        recovering = scope.launch { recover(trouble) }
+        recoveries.removeAll { it.isCompleted }
+        recoveries += scope.launch { turn.withLock { recover(trouble) } }
     }
 }
