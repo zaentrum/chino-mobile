@@ -49,6 +49,25 @@ class PassesTest {
     }
 
     @Test
+    fun theRequestLogOfABetaBuildLeavesTheSessionsIdOut() = runTest {
+        val lines = mutableListOf<String>()
+        val http = HttpClient(MockEngine { respond("", HttpStatusCode.NoContent) }) {
+            requestLog(beta = true, sink = object : Logger {
+                override fun log(message: String) {
+                    lines += message
+                }
+            })
+        }
+
+        http.get("https://media.example.com/api/v1/play/sessions/SECRET-id-1/beat")
+        http.get("https://media.example.com/api/v1/play/sessions/SECRET-id-2")
+
+        val logged = lines.joinToString("\n")
+        assertTrue("play/sessions/…/beat" in logged, logged)
+        assertTrue("SECRET" !in logged, logged)
+    }
+
+    @Test
     fun noReportCarriesAPass() = runTest {
         val sent = mutableListOf<String>()
         val server = FakeServer { request ->
