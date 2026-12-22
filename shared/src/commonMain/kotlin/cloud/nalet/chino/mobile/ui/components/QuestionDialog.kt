@@ -106,6 +106,8 @@ fun QuestionDialog(
     actionEnabled: Boolean = true,
     /** The dialog for a screen reader, where it is more than its [title]. */
     paneName: String = title,
+    /** For the [dismissLabel] button: where the focus is asked for. */
+    dismissModifier: Modifier = Modifier,
     body: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(
@@ -144,7 +146,7 @@ fun QuestionDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                QuietButton(label = dismissLabel, onClick = onDismiss, enabled = !busy)
+                QuietButton(label = dismissLabel, onClick = onDismiss, modifier = dismissModifier, enabled = !busy)
                 if (action != null) {
                     if (danger) {
                         DangerButton(label = action, onClick = onAction, busy = busy, enabled = actionEnabled)

@@ -6,9 +6,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.CurrentScreen
 import cafe.adriel.voyager.navigator.Navigator
@@ -214,6 +218,29 @@ class PlayerPlaySessionDrawnTest {
         assertEquals(2, openingsAsked())
         assertTrue("stream=pass-1" in masters().first(), masters().first())
         assertTrue(!shows("playing elsewhere"))
+    }
+
+    @Test
+    fun eachStopSaysWhichStreamItStopsAndTheFocusStartsAndReturnsToCancel() {
+        val tv = """{"id":"other","device":{"name":"Living Room TV","kind":"tv"},"title":"Harbour Lights (2012)",""" +
+            """"state":"playing","startedAt":"2026-11-15T18:42:00Z"}"""
+        val desk = """{"id":"desk","device":{"name":"Desk","kind":"computer"},"title":"The Long Pier",""" +
+            """"state":"paused","startedAt":"2026-11-15T18:50:00Z"}"""
+        openings += json("""{"error":"too_many_streams","maxStreams":1,"sessions":[$tv,$desk]}""", 409)
+        openings += json("""{"error":"too_many_streams","maxStreams":1,"sessions":[$desk]}""", 409)
+        openPlayer()
+        waitFor("said where it plays") { shows("playing elsewhere") }
+        val cancel = hasText("cancel") and hasClickAction()
+        val stopTv = hasContentDescription("stop: Living Room TV, Harbour Lights (2012)") and hasClickAction()
+
+        compose.onNode(cancel).assertIsFocused()
+        compose.onNode(hasContentDescription("stop: Desk, The Long Pier") and hasClickAction()).assertExists()
+        compose.onNode(stopTv).performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNode(stopTv).performClick()
+
+        waitFor("listed one stream") { compose.onAllNodes(stopTv).fetchSemanticsNodes().isEmpty() }
+        compose.waitForIdle()
+        compose.onNode(cancel).assertIsFocused()
     }
 
     @Test

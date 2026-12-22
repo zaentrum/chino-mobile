@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -16,7 +17,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cloud.nalet.chino.mobile.data.play.OtherPlaySession
@@ -49,6 +55,9 @@ internal fun PlayingElsewhereDialog(
     val scope = rememberCoroutineScope()
     var stopping by remember { mutableStateOf<String?>(null) }
     var failed by remember { mutableStateOf<String?>(null) }
+    // The focus starts on cancel, and comes back to it once a stream was
+    // stopped: the row that was pressed is gone.
+    val cancelFocus = remember { FocusRequester() }
     QuestionDialog(
         title = PLAYING_ELSEWHERE,
         action = null,
@@ -56,7 +65,12 @@ internal fun PlayingElsewhereDialog(
         onDismiss = onCancel,
         busy = stopping != null,
         dismissLabel = CANCEL_STREAM,
+        dismissModifier = Modifier.focusRequester(cancelFocus).focusProperties { canFocus = true },
     ) {
+        // Asked here, in the dialog's own composition: cancel is there then.
+        LaunchedEffect(busy.sessions.map { it.id }, stopping == null) {
+            if (stopping == null) runCatching { cancelFocus.requestFocus() }
+        }
         failed?.let { ErrorBanner(it) }
         QuestionText(elsewhereSentence(busy.maxStreams))
         for (stream in busy.sessions) {
@@ -98,7 +112,14 @@ private fun StreamRow(stream: OtherPlaySession, busy: Boolean, enabled: Boolean,
                 Text(text = it, color = ChinoMuted, fontSize = 12.sp)
             }
         }
-        DefaultButton(label = STOP_STREAM, onClick = onStop, enabled = enabled, busy = busy)
+        val name = stopStreamName(stream.device.name, stream.title)
+        DefaultButton(
+            label = STOP_STREAM,
+            onClick = onStop,
+            modifier = Modifier.focusProperties { canFocus = true }.semantics { contentDescription = name },
+            enabled = enabled,
+            busy = busy,
+        )
     }
 }
 

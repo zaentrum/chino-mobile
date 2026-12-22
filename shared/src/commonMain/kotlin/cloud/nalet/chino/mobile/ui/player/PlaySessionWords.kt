@@ -13,6 +13,11 @@ const val STOP_STREAM = "stop"
 const val CANCEL_STREAM = "cancel"
 const val COULDNT_STOP_STREAM = "Couldn't stop that stream."
 
+/** A stop button to a screen reader: which stream it stops, by the device
+ *  and the title. */
+fun stopStreamName(device: String, title: String?): String =
+    listOfNotNull("$STOP_STREAM: $device", title).joinToString(", ")
+
 /** The screen in the player's place once the stream was stopped. */
 const val STREAM_STOPPED = "this stream was stopped"
 const val STREAM_STOPPED_BACK = "back"
