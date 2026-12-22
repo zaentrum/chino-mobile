@@ -434,6 +434,21 @@ class PlaySessionTest {
     }
 
     @Test
+    fun aRefusedPassIsRenewedOnce() = runTest {
+        val s = session()
+
+        s.renewPass()
+        runCurrent()
+        assertEquals(2, port.opened.size)
+        assertEquals("pass-2", s.pass())
+
+        // Turned down again: said by the player, and nothing more is opened.
+        s.renewPass()
+        runCurrent()
+        assertEquals(2, port.opened.size)
+    }
+
+    @Test
     fun aPausedPlayerThatCannotGoOnWithoutItsPlaceTakesItBack() = runTest {
         val s = session()
         s.report(PlayReport(paused = true))

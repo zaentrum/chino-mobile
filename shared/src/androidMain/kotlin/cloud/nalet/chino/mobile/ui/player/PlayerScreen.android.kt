@@ -1715,6 +1715,8 @@ private fun PlaybackSurface(
                             onPlaybackError(PlaybackStop(ex.playbackFailure(), ex.playbackDetails(), atMs))
                             return@launch
                         }
+                        // The pass signs the links where there is a session.
+                        playing?.renewPass()
                         onSignedAnew(fresh)
                         pendingResumeMs = atMs
                         reloadKey += 1

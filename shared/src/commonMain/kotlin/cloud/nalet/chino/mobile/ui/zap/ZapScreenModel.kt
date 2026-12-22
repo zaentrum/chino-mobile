@@ -354,6 +354,8 @@ class ZapScreenModel(
     private suspend fun resignNow() {
         container.streamTokenManager.invalidate()
         val fresh = runCatching { container.streamTokenManager.valid() }.getOrNull() ?: return
+        // The pass signs the links where the visit has a session.
+        play.session.value?.renewPass()
         signCards(fresh)
     }
 

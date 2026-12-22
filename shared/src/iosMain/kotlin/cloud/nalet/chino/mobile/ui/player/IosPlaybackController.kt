@@ -347,6 +347,8 @@ internal class IosPlaybackController(
                 val tokens = container.streamTokenManager
                 tokens.invalidate()
                 streamToken = runCatching { tokens.forSession(durationMs.takeIf { it > 0 }, snapshot.positionMs) }.getOrDefault(streamToken)
+                // The pass signs the links where there is a session.
+                session()?.renewPass()
                 loadAgain()
             }
             is Recovery.Stop -> giveUp(

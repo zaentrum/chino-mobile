@@ -157,6 +157,8 @@ class PlaySession internal constructor(
     @Volatile
     private var parked = false
 
+    private var passRenewed = false
+
     /** Asked to check while parked: asked once its place is taken back. */
     @Volatile
     private var askOnceBack = false
@@ -274,6 +276,18 @@ class PlaySession internal constructor(
         title.value = next
         reported = PlayReport(paused = reported.paused)
         scope.launch { beat() }
+    }
+
+    /** A link signed with its pass was turned down (401): another session in
+     *  its place, once. Turned down again, the player says so; no more is
+     *  opened for it. */
+    suspend fun renewPass() {
+        lock.withLock {
+            if (closed || away || passRenewed || _state.value !is SessionState.Open) return
+            passRenewed = true
+            openNow(again = true)
+        }
+        rescheduled.trySend(Unit)
     }
 
     /** Asks now, waiting for no answer: from a thread that loads media, or
