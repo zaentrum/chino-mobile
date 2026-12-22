@@ -8,6 +8,10 @@ import cloud.nalet.chino.mobile.data.play.SessionState
  * token means the title is loaded again where it was.
  */
 
+/** A request the server couldn't hold against its session (503) is asked
+ *  again after this. */
+internal const val UNCHECKED_RETRY_MS = 1_000L
+
 internal sealed interface Recovery {
     /** Loaded again, with the links signed as they are now. */
     data object Reload : Recovery
@@ -47,7 +51,8 @@ internal class PlayerRecovery(private val now: () -> Long) {
                     Recovery.SignAnew
                 }
             }
-            410 -> reload()
+            // 503: the server couldn't check the session just now.
+            410, 503 -> reload()
             else -> Recovery.Fail
         }
     }

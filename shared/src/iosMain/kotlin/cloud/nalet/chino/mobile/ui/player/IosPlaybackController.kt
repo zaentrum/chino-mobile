@@ -17,6 +17,7 @@ import cloud.nalet.chino.mobile.feedback.bugFingerprint
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.client.statement.readRawBytes
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
@@ -321,6 +322,8 @@ internal class IosPlaybackController(
      * panel says why it stopped.
      */
     suspend fun recover(broken: Broken) {
+        // A server that couldn't answer is asked again after a moment.
+        if (broken.status == 503) delay(UNCHECKED_RETRY_MS)
         val held = session()
         val standing = held?.check()
         if (broken.load != loadKey || failure != null) return

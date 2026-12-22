@@ -1647,6 +1647,15 @@ private fun PlaybackSurface(
                     onExtraMissing()
                     return
                 }
+                // The server couldn't check the session just now: nothing
+                // failed, so it is asked again where it was, at its quality.
+                if (sessionUnchecked(http)) {
+                    signScope.launch {
+                        delay(SESSION_UNCHECKED_RETRY_MS)
+                        player.prepare()
+                    }
+                    return
+                }
                 // Still refused as its session's end after being asked again:
                 // the session is asked once more, and the player loads again
                 // where it was, unless the screen has something to say.

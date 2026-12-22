@@ -34,6 +34,11 @@ class PlayerRecoveryTest {
     }
 
     @Test
+    fun aServerThatCouldNotCheckTheSessionIsAskedAgain() {
+        assertEquals(Recovery.Reload, recovery.of(503, open, passChanged = false))
+    }
+
+    @Test
     fun aStoppedStreamIsTheScreensToSayAndAnythingElseThePlayers() {
         assertEquals(Recovery.Wait, recovery.of(410, SessionState.Stopped("admin"), passChanged = false))
         assertEquals(Recovery.Wait, recovery.of(null, SessionState.Busy(1, emptyList()), passChanged = false))

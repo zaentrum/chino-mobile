@@ -58,7 +58,7 @@ internal class MediaLoadErrorPolicy(private val onSessionEnded: () -> Unit = {})
             onSessionEnded()
             return SESSION_REFUSED_RETRY_MS
         }
-        if (unchecked(answer)) return SESSION_UNCHECKED_RETRY_MS
+        if (sessionUnchecked(answer)) return SESSION_UNCHECKED_RETRY_MS
         return super.getRetryDelayMsFor(info)
     }
 
@@ -67,13 +67,16 @@ internal class MediaLoadErrorPolicy(private val onSessionEnded: () -> Unit = {})
         loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo,
     ): LoadErrorHandlingPolicy.FallbackSelection? {
         val answer = loadErrorInfo.exception as? HttpDataSource.InvalidResponseCodeException
-        if (answer?.responseCode == 410 || unchecked(answer)) return null
+        if (answer?.responseCode == 410 || sessionUnchecked(answer)) return null
         return super.getFallbackSelectionFor(fallbackOptions, loadErrorInfo)
     }
 
-    private fun unchecked(answer: HttpDataSource.InvalidResponseCodeException?): Boolean =
-        answer?.responseCode == 503 && answer.responseBody.decodeToString().contains("session_unchecked")
 }
+
+/** Whether the server couldn't hold the request against its session just
+ *  now: nothing was played, and the session has not ended. */
+internal fun sessionUnchecked(answer: HttpDataSource.InvalidResponseCodeException?): Boolean =
+    answer?.responseCode == 503 && answer.responseBody.decodeToString().contains("session_unchecked")
 
 /** A title's HLS source, read through [data]. */
 internal fun titleSources(data: DataSource.Factory, onSessionEnded: () -> Unit = {}): HlsMediaSource.Factory =

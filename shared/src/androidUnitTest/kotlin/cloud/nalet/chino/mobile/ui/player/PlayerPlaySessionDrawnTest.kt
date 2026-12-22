@@ -244,6 +244,17 @@ class PlayerPlaySessionDrawnTest {
     }
 
     @Test
+    fun aSessionTheServerCouldNotCheckIsAskedAgainAtTheSameQualityAndIsNoFailure() {
+        master = { json("""{"error":"session_unchecked"}""", 503).setHeader("Retry-After", "1") }
+        openPlayer()
+
+        waitFor("asked again and again") { masters().size >= 12 }
+
+        assertEquals(1, masters().distinct().size, masters().joinToString("\n"))
+        assertTrue(!shows("try again") && !shows("couldn't play this title"))
+    }
+
+    @Test
     fun aServerWithoutSessionsPlaysWithTheAccountsStreamTokenAsBefore() {
         lastOpening = MockResponse().setResponseCode(404)
         openPlayer()

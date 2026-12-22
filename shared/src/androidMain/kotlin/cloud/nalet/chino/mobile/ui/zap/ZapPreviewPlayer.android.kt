@@ -33,9 +33,14 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsManifest
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.PlayerView
+import androidx.compose.runtime.rememberCoroutineScope
+import cloud.nalet.chino.mobile.ui.player.SESSION_UNCHECKED_RETRY_MS
+import cloud.nalet.chino.mobile.ui.player.sessionUnchecked
 import cloud.nalet.chino.mobile.ui.player.titleSources
 import kotlin.coroutines.resume
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
@@ -112,8 +117,10 @@ actual fun ZapPreviewPlayer(
         }
     }
 
+    val scope = rememberCoroutineScope()
     DisposableEffect(player) {
         var audioSet = false
+        var askingAgain: Job? = null
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) onEnded()
@@ -125,7 +132,16 @@ actual fun ZapPreviewPlayer(
                 selectStartAudio(player, tracks)
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                onError((error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode)
+                val answer = error.cause as? HttpDataSource.InvalidResponseCodeException
+                // The server couldn't check the session just now: asked again.
+                if (sessionUnchecked(answer)) {
+                    askingAgain = scope.launch {
+                        delay(SESSION_UNCHECKED_RETRY_MS)
+                        player.prepare()
+                    }
+                    return
+                }
+                onError(answer?.responseCode)
             }
             // First decoded+presented video frame — the card fades out the
             // cold-start backdrop image layered under this surface (web's
@@ -137,6 +153,7 @@ actual fun ZapPreviewPlayer(
         }
         player.addListener(listener)
         onDispose {
+            askingAgain?.cancel()
             player.removeListener(listener)
             player.release()
         }

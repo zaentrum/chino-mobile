@@ -3,8 +3,10 @@ package cloud.nalet.chino.mobile.cast
 import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.auth.withStreamToken
 import cloud.nalet.chino.mobile.ui.player.HlsMaster
+import cloud.nalet.chino.mobile.ui.player.UNCHECKED_RETRY_MS
 import cloud.nalet.chino.mobile.ui.player.parseHlsMaster
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -211,6 +213,11 @@ internal class CastLoader(
         var fetched = fetchMaster(receiverMasterUrl(input, tok.token))
         if (fetched is MasterFetch.Answered && linkRefused(fetched.status)) {
             tok = tokenOrFail(ask.copy(fresh = true))
+            fetched = fetchMaster(receiverMasterUrl(input, tok.token))
+        }
+        // The server couldn't check the session just now: asked once more.
+        if (fetched is MasterFetch.Answered && fetched.status == 503) {
+            delay(UNCHECKED_RETRY_MS)
             fetched = fetchMaster(receiverMasterUrl(input, tok.token))
         }
         if (fetched is MasterFetch.Answered && fetched.status >= 400) {

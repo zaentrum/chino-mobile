@@ -346,6 +346,16 @@ class CastLoaderTest {
     }
 
     @Test
+    fun aServerThatCouldNotCheckTheSessionIsAskedOnceMoreByThePhone() = runTest {
+        var asked = 0
+        server = { if (asked++ == 0) MasterFetch.Answered(503, "") else MasterFetch.Answered(200, MASTER) }
+
+        assertEquals(CastLoadResult.Playing, loader.load(tv, input()))
+
+        assertEquals(2, asked)
+    }
+
+    @Test
     fun aLinkRefusedAsItsSessionEndedGetsANewPass() = runTest {
         tv.content = "https://media.example.com/api/v1/items/m1/play/master.m3u8?stream=t0&caps=avc:1080,aac"
         server = { url -> if ("stream=t0" in url) MasterFetch.Answered(410, "") else MasterFetch.Answered(200, MASTER) }

@@ -259,6 +259,9 @@ internal class IosVideoPlayer {
         val events = it.errorLog()?.events.orEmpty().filterIsInstance<AVPlayerItemErrorLogEvent>()
         val logged = events.lastOrNull { e -> e.errorStatusCode == 401L || e.errorStatusCode == 410L }
         if (logged != null) return logged.errorStatusCode.toInt()
+        // A 503 that stopped the item: the server couldn't check the session,
+        // or is down. One the item played through says nothing.
+        if (it.error != null && events.any { e -> e.errorStatusCode == 503L }) return 503
         // CoreMedia's HTTP 401.
         return if (errorChain(it.error).any { e -> e.domain == "CoreMediaErrorDomain" && e.code == -12937L }) 401 else null
     }
