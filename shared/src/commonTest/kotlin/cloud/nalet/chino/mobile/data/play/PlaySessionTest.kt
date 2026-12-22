@@ -1,0 +1,339 @@
+package cloud.nalet.chino.mobile.data.play
+
+import cloud.nalet.chino.mobile.data.api.ApiStatusException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** One play session: opened, beaten, ended and refused as the
+ *  specification's "A play session" says (portal/people.md). */
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlaySessionTest {
+    private class Port : PlaySessionPort {
+        val opened = mutableListOf<OpenPlaySession>()
+        val beats = mutableListOf<Pair<String, PlayBeat>>()
+        val ended = mutableListOf<String>()
+        var onOpen: suspend () -> OpenedPlaySession = { OpenedPlaySession("s${opened.size}", "pass-${opened.size}") }
+        var onBeat: suspend () -> Unit = {}
+        var onEnd: suspend () -> Unit = {}
+
+        override suspend fun open(body: OpenPlaySession): OpenedPlaySession {
+            opened += body
+            return onOpen()
+        }
+
+        override suspend fun beat(id: String, body: PlayBeat) {
+            beats += id to body
+            onBeat()
+        }
+
+        override suspend fun end(id: String) {
+            ended += id
+            onEnd()
+        }
+    }
+
+    private val port = Port()
+    private val openings = PlayOpenings()
+    private val phone = PlayDevice("0123456789abcdef0123456789abcdef", "Pocket", "phone")
+
+    private fun TestScope.session(): PlaySession = PlaySession(
+        port = port,
+        kind = "play",
+        device = { phone },
+        client = "chino-mobile-android",
+        scope = backgroundScope,
+        openings = openings,
+        now = { testScheduler.currentTime },
+        itemId = "film",
+    ).also { runCurrent() }
+
+    private fun TestScope.after(ms: Long) {
+        advanceTimeBy(ms)
+        runCurrent()
+    }
+
+    private fun refused(status: Int, code: String? = null, body: String = "", retryAfter: String? = null) =
+        ApiStatusException(status, "/api/v1/play/sessions", code, body = body, retryAfter = retryAfter)
+
+    private fun sessionEnded(by: String, name: String? = null) = refused(
+        410,
+        "session_ended",
+        """{"error":"session_ended","by":"$by"${name?.let { ",\"name\":\"$it\"" }.orEmpty()},"detail":"ended"}""",
+    )
+
+    @Test
+    fun itOpensForTheTitleOnThisDeviceAndSignsLinksWithItsPass() = runTest {
+        val s = session()
+
+        assertEquals(listOf(OpenPlaySession("play", "film", null, phone, "chino-mobile-android")), port.opened)
+        assertEquals(SessionState.Open("s1", "pass-1", 0), s.state.value)
+        assertEquals("pass-1", s.pass())
+        assertEquals("https://m.example.com/x.m3u8?q=auto&stream=pass-1", s.link("https://m.example.com/x.m3u8?q=auto&stream=old"))
+    }
+
+    @Test
+    fun itBeatsEvery30SecondsPlayingOrPausedWithWhatThePlayerSays() = runTest {
+        val s = session()
+        s.report(PlayReport(paused = false, positionSec = 12, height = 1080))
+
+        after(29_999)
+        assertEquals(0, port.beats.size)
+        after(1)
+        assertEquals(listOf("s1" to PlayBeat("playing", "film", null, 12, 1080)), port.beats)
+
+        s.report(PlayReport(paused = true, positionSec = 40))
+        after(30_000)
+        assertEquals("s1" to PlayBeat("paused", "film", null, 40, null), port.beats.last())
+        assertEquals(2, port.beats.size)
+    }
+
+    @Test
+    fun anotherTitleIsNamedAtOnceInTheSameSession() = runTest {
+        val s = session()
+        s.report(PlayReport(positionSec = 1400))
+
+        s.show("next")
+        runCurrent()
+
+        // The next title's position is not the last one's.
+        assertEquals(listOf("s1" to PlayBeat("playing", "next", null, null, null)), port.beats)
+        assertEquals(1, port.opened.size)
+    }
+
+    @Test
+    fun leavingEndsTheSessionAndBeatsNoMore() = runTest {
+        val s = session()
+
+        s.close()
+        runCurrent()
+        after(120_000)
+
+        assertEquals(listOf("s1"), port.ended)
+        assertEquals(0, port.beats.size)
+        assertEquals(SessionState.Closed, s.state.value)
+        assertNull(s.pass())
+    }
+
+    @Test
+    fun leavingWhileItOpensEndsItOnceItIsOpen() = runTest {
+        val answer = CompletableDeferred<OpenedPlaySession>()
+        port.onOpen = { answer.await() }
+        val s = session()
+
+        s.close()
+        runCurrent()
+        answer.complete(OpenedPlaySession("late", "pass"))
+        runCurrent()
+
+        assertEquals(listOf("late"), port.ended)
+        assertEquals(SessionState.Closed, s.state.value)
+    }
+
+    @Test
+    fun anOpeningSlowerThan5SecondsIsNotWaitedForAndEndedWhenItComes() = runTest {
+        val answer = CompletableDeferred<OpenedPlaySession>()
+        port.onOpen = { answer.await() }
+        val s = session()
+
+        after(5_000)
+        assertEquals(SessionState.None, s.state.value)
+        answer.complete(OpenedPlaySession("late", "pass"))
+        runCurrent()
+
+        assertEquals(listOf("late"), port.ended)
+        assertNull(s.pass())
+    }
+
+    @Test
+    fun aServerWithoutSessionsChangesNothing() = runTest {
+        port.onOpen = { throw refused(404, "404 page not found") }
+        val s = session()
+
+        after(120_000)
+
+        assertEquals(SessionState.None, s.state.value)
+        assertNull(s.pass())
+        assertEquals("https://m.example.com/x.m3u8?stream=old", s.link("https://m.example.com/x.m3u8?stream=old"))
+        assertEquals(0, port.beats.size)
+        s.close()
+        runCurrent()
+        assertEquals(emptyList(), port.ended)
+    }
+
+    @Test
+    fun aTitleTheAccountMayNotSeeIsMissing() = runTest {
+        port.onOpen = { throw refused(404, "title_not_found") }
+
+        assertEquals(SessionState.Missing, session().state.value)
+    }
+
+    private val twoStreams = """{"error":"too_many_streams","maxStreams":2,"sessions":[
+        {"id":"a","device":{"name":"Living Room","kind":"tv"},"title":"One","state":"playing","startedAt":"2026-12-22T17:42:00Z"},
+        {"id":"b","device":{"name":"Desk","kind":"computer"},"title":"Two","state":"paused","startedAt":"2026-12-22T17:50:00Z"}
+    ],"detail":"too many"}"""
+
+    @Test
+    fun atTheLimitItSaysWhereTheAccountPlaysAndWaits() = runTest {
+        port.onOpen = { throw refused(409, "too_many_streams", twoStreams) }
+        val s = session()
+        val settled = async { s.settled() }
+        after(120_000)
+
+        val busy = s.state.value as SessionState.Busy
+        assertEquals(2, busy.maxStreams)
+        assertEquals(listOf("a", "b"), busy.sessions.map { it.id })
+        assertEquals("Living Room", busy.sessions[0].device.name)
+        assertEquals("paused", busy.sessions[1].state)
+        assertEquals(1, port.opened.size)
+        assertTrue(settled.isActive)
+        settled.cancel()
+    }
+
+    @Test
+    fun stopEndsThatStreamAndTheTitleStarts() = runTest {
+        port.onOpen = { if (port.ended.isEmpty()) throw refused(409, "too_many_streams", twoStreams) else OpenedPlaySession("mine", "pass") }
+        val s = session()
+        val settled = async { s.settled() }
+
+        s.stopOther("a")
+        runCurrent()
+
+        assertEquals(listOf("a"), port.ended)
+        assertEquals("pass", s.pass())
+        assertEquals("pass", (settled.await() as SessionState.Open).pass)
+    }
+
+    @Test
+    fun aStreamThatCouldNotBeStoppedIsSaidAndTheListStays() = runTest {
+        port.onOpen = { throw refused(409, "too_many_streams", twoStreams) }
+        port.onEnd = { throw refused(503, "unavailable") }
+        val s = session()
+
+        assertFailsWith<ApiStatusException> { s.stopOther("a") }
+
+        assertTrue(s.state.value is SessionState.Busy)
+        assertEquals(1, port.opened.size)
+    }
+
+    @Test
+    fun aStreamAlreadyGoneCountsAsStopped() = runTest {
+        port.onOpen = { if (port.ended.isEmpty()) throw refused(409, "too_many_streams", twoStreams) else OpenedPlaySession("mine", "pass") }
+        port.onEnd = { throw refused(404, "not found") }
+        val s = session()
+
+        s.stopOther("a")
+        runCurrent()
+
+        assertEquals("pass", s.pass())
+    }
+
+    @Test
+    fun stoppedByAnAdminItStaysStoppedAndSaysWho() = runTest {
+        val s = session()
+        port.onBeat = { throw sessionEnded("admin", "Alex Urban") }
+
+        after(30_000)
+        after(120_000)
+
+        assertEquals(SessionState.Stopped("admin", "Alex Urban"), s.state.value)
+        assertEquals(1, port.opened.size)
+        assertEquals(1, port.beats.size)
+        assertNull(s.pass())
+    }
+
+    @Test
+    fun stoppedFromAnotherDeviceItStaysStopped() = runTest {
+        val s = session()
+        port.onBeat = { throw sessionEnded("self") }
+
+        after(30_000)
+        after(120_000)
+
+        assertEquals(SessionState.Stopped("self", null), s.state.value)
+        assertEquals(1, port.opened.size)
+    }
+
+    @Test
+    fun replacedByThisAppsOwnNextSessionItSaysNothing() = runTest {
+        val old = session()
+        port.onBeat = { if (port.beats.last().first == "s1") throw sessionEnded("self") }
+        session()
+
+        assertEquals(SessionState.Closed, old.check())
+    }
+
+    @Test
+    fun timedOutItOpensAgainWithoutAWordForTheSameTitle() = runTest {
+        val s = session()
+        s.report(PlayReport(paused = true, positionSec = 300))
+        after(90_000)
+        port.onBeat = { if (port.beats.last().first == "s1") throw sessionEnded("timeout") }
+
+        assertEquals("pass-2", (s.check() as SessionState.Open).pass)
+        assertEquals(2, port.opened.size)
+        assertEquals("film", port.opened.last().itemId)
+
+        after(30_000)
+        assertEquals("s2" to PlayBeat("paused", "film", null, 300, null), port.beats.last())
+    }
+
+    @Test
+    fun aSessionThatKeepsEndingAtOnceIsGivenUp() = runTest {
+        val s = session()
+        port.onBeat = { throw sessionEnded("timeout") }
+
+        after(30_000)
+        after(30_000)
+        after(300_000)
+
+        assertEquals(SessionState.None, s.state.value)
+        assertEquals(2, port.opened.size)
+    }
+
+    @Test
+    fun aBeatWithoutAnAnswerIsSentAgain5SecondsLater() = runTest {
+        val s = session()
+        port.onBeat = { if (port.beats.size == 1) throw RuntimeException("no answer") }
+
+        after(30_000)
+        assertEquals(1, port.beats.size)
+        after(5_000)
+        assertEquals(2, port.beats.size)
+        assertEquals("pass-1", s.pass())
+    }
+
+    @Test
+    fun aBusyServersRetryAfterIsHonoured() = runTest {
+        session()
+        port.onBeat = { if (port.beats.size == 1) throw refused(503, "session_unchecked", retryAfter = "1") }
+
+        after(30_000)
+        after(1_000)
+
+        assertEquals(2, port.beats.size)
+    }
+
+    @Test
+    fun aReopeningWithoutAnAnswerIsTriedAgain() = runTest {
+        val s = session()
+        after(90_000)
+        port.onBeat = { if (port.beats.last().first == "s1") throw sessionEnded("timeout") }
+        port.onOpen = { if (port.opened.size == 2) throw RuntimeException("no answer") else OpenedPlaySession("s${port.opened.size}", "pass-${port.opened.size}") }
+
+        s.check()
+        assertEquals("pass-1", s.pass())
+        after(5_000)
+
+        assertEquals("pass-3", s.pass())
+    }
+}

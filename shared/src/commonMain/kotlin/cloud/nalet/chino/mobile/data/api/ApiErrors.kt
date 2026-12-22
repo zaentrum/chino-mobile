@@ -38,6 +38,9 @@ class ApiStatusException(
     val values: Map<String, String> = emptyMap(),
     /** The answer's `Retry-After` header, where it has one. */
     val retryAfter: String? = null,
+    /** The answer's body as it came, cut to [MAX_BODY]: what a refusal says
+     *  beside its code (a play session's). Never part of the message. */
+    val body: String = "",
 ) : Exception(
     buildString {
         append(path).append(": HTTP ").append(status)
@@ -51,6 +54,9 @@ private const val MAX_SERVER_MESSAGE = 200
 /** Longest message for the person kept: a sentence or two, not a page. */
 private const val MAX_PERSON_MESSAGE = 300
 
+/** Longest body kept: a refusal's list of streams, not a page. */
+private const val MAX_BODY = 16_384
+
 /** This answer as an [ApiStatusException], with the server's messages. */
 internal suspend fun HttpResponse.apiStatusException(): ApiStatusException {
     val text = runCatching { bodyAsText() }.getOrNull()?.trim().orEmpty()
@@ -62,6 +68,7 @@ internal suspend fun HttpResponse.apiStatusException(): ApiStatusException {
         accountDeleted = saysAccountDeleted(status.value, text),
         values = valuesOf(text),
         retryAfter = headers[io.ktor.http.HttpHeaders.RetryAfter],
+        body = text.take(MAX_BODY),
     )
 }
 
