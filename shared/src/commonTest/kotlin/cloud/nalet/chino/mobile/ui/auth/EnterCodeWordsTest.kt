@@ -74,11 +74,16 @@ class EnterCodeWordsTest {
     }
 
     @Test
-    fun change3_C16_theLockHoldsWithTwoAccountsOneOfWhichHasACode() {
+    fun change3_C16_theLockHoldsForACodeOrOneNeverAskedAbout() {
         fun a(id: String, lock: Boolean?) = Account(id, id, "", "t", null, 0, 0, lockSet = lock)
         assertFalse(lockHolds(listOf(a("alex", true))))
-        assertFalse(lockHolds(listOf(a("alex", false), a("mia", null))))
+        assertFalse(lockHolds(listOf(a("alex", false), a("mia", false))))
         assertTrue(lockHolds(listOf(a("alex", true), a("mia", false))))
+        // Never asked about is not "no code": the account may have one.
+        assertTrue(lockHolds(listOf(a("alex", false), a("mia", null))))
+        // One account is asked for while nobody is open.
+        assertTrue(lockHolds(listOf(a("alex", true)), nobodyIsOpen = true))
+        assertFalse(lockHolds(listOf(a("alex", false)), nobodyIsOpen = true))
     }
 
     @Test

@@ -150,14 +150,14 @@ suspend fun unlockAccount(container: AppContainer, target: String, code: String)
 }
 
 /**
- * Whether the account lock holds on this phone now: the server said of one of
- * its accounts that it has a code, and it holds two or more - or
- * [nobodyIsOpen], where the one account left asks its code too. Then the app
- * opens on who's watching every time it starts and every time it comes back
- * after [AWAY_MS] or more away.
+ * Whether the account lock holds on this phone now: one of its accounts has a
+ * code, or may have one - the server was never asked about it - and it holds
+ * two or more, or [nobodyIsOpen], where the one account left asks its code
+ * too. Then the app opens on who's watching every time it starts and every
+ * time it comes back after [AWAY_MS] or more away.
  */
 fun lockHolds(accounts: List<Account>, nobodyIsOpen: Boolean = false): Boolean =
-    (accounts.size >= 2 || nobodyIsOpen) && accounts.any { it.lockSet == true }
+    (accounts.size >= 2 || nobodyIsOpen) && accounts.any { it.lockSet != false }
 
 /** [target] made the active account: the one casting until now stops, its
  *  last position written first, and a toast says so. [withoutItsCode]: it

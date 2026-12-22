@@ -186,8 +186,8 @@ fun App(
                     // action meant for the player as it closed by itself does
                     // nothing to the screen it returned to.
                     HoldInputAfterAutoClose(autoCloseGuard) {
-                        // Where an account on the phone has a code (3.C16),
-                        // every start opens where startScreen says: the
+                        // Where the account lock holds (3.C16), every
+                        // start opens where startScreen says: the
                         // screens of an app the system ended - in an
                         // account, perhaps, its code given an hour ago - are
                         // not brought back.
@@ -195,8 +195,8 @@ fun App(
                             // An account the server deleted: the app starts
                             // over, whichever screen is open.
                             StartOverWhenAccountDeleted(navigator)
-                            // Back after 15 minutes away, where an account
-                            // has a code: who's watching (3.C16).
+                            // Back after 15 minutes away, where the lock
+                            // holds: who's watching (3.C16).
                             WhosWatchingAfterAWhile(navigator)
                             // An account opened without the server's word on
                             // its code: who's watching as the server answers

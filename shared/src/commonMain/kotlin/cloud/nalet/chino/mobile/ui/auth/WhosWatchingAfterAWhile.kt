@@ -14,7 +14,7 @@ import cloud.nalet.chino.mobile.ui.onboarding.AddServerScreen
 import cloud.nalet.chino.mobile.ui.player.PlayerScreen
 
 /**
- * Where an account on the phone has a code, the app opens on who's watching
+ * Where the account lock holds ([lockHolds]), the app opens on who's watching
  * every time it comes back to the front after [AWAY_MS] or more away
  * (change 3.C16 of the specification, chino, section 3.5.5), so that an
  * account left open does not stay open. The account that was open stays the
