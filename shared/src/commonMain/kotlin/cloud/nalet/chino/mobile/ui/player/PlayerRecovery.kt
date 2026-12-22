@@ -30,6 +30,32 @@ internal class RebuildSpacing(private val now: () -> Long) {
     }
 }
 
+/**
+ * Which troubles of its item a player has answered, so that each gets one
+ * answer: a link turned down once an item, the item's own failure once an
+ * item - also after one of its links was turned down - and a new pass once.
+ */
+internal class ItemTroubles {
+    private var linkOf: Int? = null
+    private var failureOf: Int? = null
+    private var pass: String? = null
+
+    /** Whether item [load] is to be recovered from now. [status]: what a link
+     *  of it was answered; [failed]: the item stopped; [newPass]: a pass it
+     *  was not loaded with. */
+    fun take(load: Int, status: Int?, failed: Boolean, newPass: String? = null): Boolean {
+        val opened = newPass != null && newPass != pass
+        val stopped = failed && failureOf != load
+        val refused = status != null && linkOf != load && failureOf != load
+        if (!opened && !stopped && !refused) return false
+        // A new pass answers what the old one's links are refused.
+        if (opened || status != null) linkOf = load
+        if (failed) failureOf = load
+        if (newPass != null) pass = newPass
+        return true
+    }
+}
+
 /** Where a player built again starts: where it was, if it got there, else
  *  where it was going. An item just built says 0 until its seek lands. */
 internal fun placeKept(startSeekDone: Boolean, positionMs: Long, goingToMs: Long): Long =

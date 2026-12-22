@@ -71,9 +71,8 @@ internal class IosPlaybackController(
     var broken by mutableStateOf<Broken?>(null)
         private set
 
-    /** The item, and the new pass, [recover] was last asked about. */
-    private var recoveredFor = -1
-    private var recoveredPass: String? = null
+    /** What of the item [recover] was asked about already. */
+    private val troubles = ItemTroubles()
 
     /** Where the item stood, and what was seen of it: [failed] its own
      *  failure, [status] the server's answer where it is known, [newPass] a
@@ -288,13 +287,7 @@ internal class IosPlaybackController(
             // A session opened anew has a new pass; the item still has the
             // old one, which opens nothing.
             val pass = held?.pass()?.takeIf { it != linkToken }
-            val newPass = pass != null && pass != recoveredPass
-            val stopped = recoveredFor != loadKey && (failed != null || status != null)
-            if (newPass || stopped) {
-                recoveredFor = loadKey
-                recoveredPass = pass
-                broken = Broken(loadKey, status, failed, pass)
-            }
+            if (troubles.take(loadKey, status, failed != null, pass)) broken = Broken(loadKey, status, failed, pass)
         }
         val dur = durationMs
         val credits = inCredits(state.segments, s.positionMs)
@@ -524,8 +517,7 @@ internal class IosPlaybackController(
     /** A link beside the item's own was answered [status] while item [load]
      *  was on: recovered from once per item, as the item's are. */
     private fun turnedDown(load: Int, status: Int) {
-        if (load != loadKey || recoveredFor == load || failure != null) return
-        recoveredFor = load
+        if (load != loadKey || failure != null || !troubles.take(load, status, failed = false)) return
         broken = Broken(load, status, null, null)
     }
 

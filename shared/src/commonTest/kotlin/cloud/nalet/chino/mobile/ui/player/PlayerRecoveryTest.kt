@@ -3,7 +3,9 @@ package cloud.nalet.chino.mobile.ui.player
 import cloud.nalet.chino.mobile.data.play.SessionState
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** What a player that keeps its link does when its media stops. */
 class PlayerRecoveryTest {
@@ -79,6 +81,32 @@ class PlayerRecoveryTest {
         assertEquals(3_000, spacing.next())
         now += 60_000
         assertEquals(0, spacing.next())
+    }
+
+    @Test
+    fun anItemThatFailsAfterALinkOfItWasTurnedDownIsStillAnswered() {
+        val troubles = ItemTroubles()
+        assertTrue(troubles.take(load = 0, status = 503, failed = false))
+        // Seen at every look: answered once.
+        assertFalse(troubles.take(load = 0, status = 503, failed = false))
+
+        // It stops: without this the spinner stayed for ever.
+        assertTrue(troubles.take(load = 0, status = 503, failed = true))
+        assertFalse(troubles.take(load = 0, status = 503, failed = true))
+        assertFalse(troubles.take(load = 0, status = 410, failed = false))
+
+        // The item built again is another one.
+        assertTrue(troubles.take(load = 1, status = 410, failed = false))
+    }
+
+    @Test
+    fun aNewPassIsAnsweredOnceAndAFailureAfterItAsWell() {
+        val troubles = ItemTroubles()
+        assertTrue(troubles.take(load = 0, status = null, failed = false, newPass = "pass-2"))
+        assertFalse(troubles.take(load = 0, status = null, failed = false, newPass = "pass-2"))
+        // What the old links are refused meanwhile is the same trouble.
+        assertFalse(troubles.take(load = 0, status = 410, failed = false, newPass = "pass-2"))
+        assertTrue(troubles.take(load = 0, status = 410, failed = true, newPass = "pass-2"))
     }
 
     @Test
