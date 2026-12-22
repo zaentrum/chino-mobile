@@ -157,6 +157,10 @@ class PlaySession internal constructor(
     @Volatile
     private var parked = false
 
+    /** Asked to check while parked: asked once its place is taken back. */
+    @Volatile
+    private var askOnceBack = false
+
     /** The session was lost: the account's stream token plays on while another
      *  is asked for. */
     @Volatile
@@ -275,6 +279,7 @@ class PlaySession internal constructor(
     /** Asks now, waiting for no answer: from a thread that loads media, or
      *  as the app comes back to the front. */
     fun checkSoon() {
+        if (parked) askOnceBack = true
         scope.launch { beat() }
     }
 
@@ -295,6 +300,10 @@ class PlaySession internal constructor(
             openNow(again = true)
         }
         rescheduled.trySend(Unit)
+        if (askOnceBack) {
+            askOnceBack = false
+            beat()
+        }
     }
 
     /** The opening held back, asked for now that the app is in front. */

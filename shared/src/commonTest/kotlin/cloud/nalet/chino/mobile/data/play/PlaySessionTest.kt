@@ -411,6 +411,29 @@ class PlaySessionTest {
     }
 
     @Test
+    fun aCheckAskedOfAParkedSessionIsMadeOnceItsPlaceIsBack() = runTest {
+        val s = session()
+        s.report(PlayReport(paused = true, positionSec = 300))
+        port.onBeat = { if (port.beats.last().first == "s1") throw sessionEnded("timeout") }
+        after(30_000)
+
+        // The app is back in front, or a link was refused: it rests.
+        s.checkSoon()
+        runCurrent()
+        assertEquals(1, port.beats.size)
+
+        s.report(PlayReport(paused = false, positionSec = 300))
+        runCurrent()
+        assertEquals("s2" to PlayBeat("playing", "film", null, 300, null), port.beats.last())
+        assertEquals(2, port.beats.size)
+
+        // Asked once.
+        s.report(PlayReport(paused = false, positionSec = 301))
+        runCurrent()
+        assertEquals(2, port.beats.size)
+    }
+
+    @Test
     fun aPausedPlayerThatCannotGoOnWithoutItsPlaceTakesItBack() = runTest {
         val s = session()
         s.report(PlayReport(paused = true))
