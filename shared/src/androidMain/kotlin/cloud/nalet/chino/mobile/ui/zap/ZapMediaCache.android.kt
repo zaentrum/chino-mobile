@@ -7,6 +7,7 @@ import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import cloud.nalet.chino.mobile.ui.player.sessionSources
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -24,10 +25,12 @@ import java.util.concurrent.TimeUnit
  * bytes never grow unbounded on disk.
  *
  * The cache key for both reader (player) and writer (prefetcher) is the
- * default one (the request URI), so a segment the prefetcher wrote under its
- * resolved URL is found by the player requesting that same URL — "correct
- * format per device" falls out because the master.m3u8 already encodes the
- * device caps, so both paths resolve to the same per-device variant URL.
+ * request URI with the stream token ([ZapLinks.cacheKey]), so a segment the
+ * prefetcher wrote is found by the player whatever signs its requests then -
+ * "correct format per device" falls out because the master.m3u8 already
+ * encodes the device caps, so both paths resolve to the same per-device
+ * variant URL. What goes to the server is signed as the request is made
+ * ([ZapLinks.link]).
  */
 object ZapMediaCache {
     /** ~256 MB on-disk ceiling for cached Zap teaser bytes. */
@@ -74,12 +77,17 @@ object ZapMediaCache {
      * Reads hit the cache first (so prefetched segments serve locally), misses
      * fall through to the network and are written back so a re-watch is warm.
      */
-    fun playerDataSourceFactory(context: Context, userAgent: String): DataSource.Factory {
+    fun playerDataSourceFactory(context: Context, userAgent: String): DataSource.Factory =
+        cached(cache(context), userAgent)
+
+    /** [cache] over the server, each request signed as it goes out. */
+    fun cached(cache: Cache, userAgent: String): CacheDataSource.Factory {
         val upstream = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(httpClient())
             .setUserAgent(userAgent)
         return CacheDataSource.Factory()
-            .setCache(cache(context))
-            .setUpstreamDataSourceFactory(upstream)
+            .setCache(cache)
+            .setCacheKeyFactory { spec -> spec.key ?: ZapLinks.cacheKey(spec.uri.toString()) }
+            .setUpstreamDataSourceFactory(sessionSources(upstream, ZapLinks::link))
             // Don't poison the cache on a partial/aborted read; just refetch.
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }

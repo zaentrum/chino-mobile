@@ -76,7 +76,14 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.data.model.Item
+import cloud.nalet.chino.mobile.data.play.SessionState
+import cloud.nalet.chino.mobile.ui.components.CouldntLoad
+import cloud.nalet.chino.mobile.ui.downloads.LocalDeviceKind
 import cloud.nalet.chino.mobile.ui.player.PlayerScreen
+import cloud.nalet.chino.mobile.ui.player.PlayingElsewhereDialog
+import cloud.nalet.chino.mobile.ui.player.StreamStoppedScreen
+import cloud.nalet.chino.mobile.ui.player.heading
+import cloud.nalet.chino.mobile.ui.player.screenSentence
 import coil3.compose.AsyncImage
 import com.composables.icons.lucide.Bookmark
 import com.composables.icons.lucide.BookmarkFilled
@@ -103,7 +110,10 @@ import com.composables.icons.lucide.Zap
  * rail (10.C1): back from it is as back from the other tabs.
  */
 @Composable
-fun ZapSection() {
+fun ZapSection(
+    /** Out of Zap, where its stream was stopped or nothing may start. */
+    onLeave: () -> Unit,
+) {
     val container = LocalAppContainer.current
     val nav = LocalNavigator.currentOrThrow
     val model = remember { ZapScreenModel(container) }
@@ -116,6 +126,13 @@ fun ZapSection() {
     // Back in the foreground - after a night, its cards' token may be
     // past its 6 h: re-signed (ZapScreenModel.onResume).
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.onResume() }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { model.onPause() }
+
+    // The visit's play session: at the limit of streams the screen asks, and
+    // a stopped one is said in the cards' place.
+    val session by model.playSession.collectAsState()
+    val standing = session?.state?.collectAsState()?.value
+    val refused by model.refused.collectAsState()
 
     // Reels feed = portrait on a phone, where the card turned sideways is
     // too short for its overlay; a large screen turns freely and the card
@@ -126,25 +143,42 @@ fun ZapSection() {
     // at once, here and on Detail, and a title saved elsewhere shows saved.
     val watchlist by model.watchlist.collectAsState()
 
+    val device = LocalDeviceKind.current
+    val notTaken = refused
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        when (val s = state) {
-            ZapUiState.Loading -> ZapMessage("Tuning in…", spinner = true)
-            // What is true, and nothing it can't keep: no step the
-            // viewer may not have, no word of the server's own work.
-            ZapUiState.Empty -> ZapMessage("Nothing to zap right now")
-            is ZapUiState.Active -> ZapPager(
+        val s = state
+        when {
+            standing is SessionState.Stopped -> StreamStoppedScreen(stopped = standing, onBack = onLeave)
+            notTaken != null -> CouldntLoad(
+                title = notTaken.heading,
+                sentence = notTaken.screenSentence(device),
+                action = "try again",
+                onAction = model::tryAgain,
+            )
+            s is ZapUiState.Active -> ZapPager(
                 cards = s.cards,
+                // Nothing plays while the limit of streams is asked about.
+                waiting = standing is SessionState.Busy,
                 isSaved = { it in watchlist },
                 onPageSettled = model::onPageSettled,
                 onPositionUpdate = model::onPositionUpdate,
                 onComplete = model::onComplete,
                 onSaveToggle = model::onSaveToggle,
+                onRefused = model::onRefused,
                 onExpand = { index ->
                     model.onExpand(index)?.let { (itemId, resumeSec) ->
                         nav.push(PlayerScreen(itemId = itemId, fromStart = false, resumeSec = resumeSec))
                     }
                 },
             )
+            // What is true, and nothing it can't keep: no step the
+            // viewer may not have, no word of the server's own work.
+            s == ZapUiState.Empty -> ZapMessage("Nothing to zap right now")
+            else -> ZapMessage("Tuning in…", spinner = true)
+        }
+        val held = session
+        if (standing is SessionState.Busy && held != null) {
+            PlayingElsewhereDialog(busy = standing, stop = held::stopOther, onCancel = onLeave)
         }
     }
 }
@@ -152,11 +186,13 @@ fun ZapSection() {
 @Composable
 private fun ZapPager(
     cards: List<ZapCardState>,
+    waiting: Boolean,
     isSaved: (String) -> Boolean,
     onPageSettled: (Int) -> Unit,
     onPositionUpdate: (Int, Int) -> Unit,
     onComplete: (Int) -> Unit,
     onSaveToggle: (Int) -> Unit,
+    onRefused: (ZapCardState, Int?) -> Unit,
     onExpand: (Int) -> Unit,
 ) {
     val pagerState = rememberPagerState(pageCount = { cards.size })
@@ -176,12 +212,13 @@ private fun ZapPager(
         val card = cards[page]
         // Only the settled page plays; neighbours are prepared but paused so
         // we don't run several decoders at once on a phone.
-        val active = page == pagerState.settledPage
+        val active = page == pagerState.settledPage && !waiting
         ZapCard(
             card = card,
             active = active,
             saved = isSaved(card.item.id),
             onPositionSec = { sec -> onPositionUpdate(page, sec) },
+            onRefused = { status -> onRefused(card, status) },
             onComplete = { onComplete(page) },
             onTapExpand = { onExpand(page) },
             onToggleSave = { onSaveToggle(page) },
@@ -195,6 +232,7 @@ private fun ZapCard(
     active: Boolean,
     saved: Boolean,
     onPositionSec: (Int) -> Unit,
+    onRefused: (Int?) -> Unit,
     onComplete: () -> Unit,
     onTapExpand: () -> Unit,
     onToggleSave: () -> Unit,
@@ -255,7 +293,8 @@ private fun ZapCard(
                 // A dead channel just shows the card; the next swipe moves on
                 // (the ScreenModel doesn't auto-advance on mobile — the user
                 // controls the pager). Bounded auto-skip is a TV-remote concern.
-                onError = {},
+                // A 401 is the screen's: the links are signed anew.
+                onError = onRefused,
                 onFirstFrame = { hasFirstFrame = true },
                 onAmbientFrame = ambient::offer,
             )

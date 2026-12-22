@@ -6,6 +6,11 @@ import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.auth.StreamTokenManager
 import cloud.nalet.chino.mobile.data.model.Item
+import cloud.nalet.chino.mobile.data.play.PlaySession
+import cloud.nalet.chino.mobile.data.play.SessionState
+import cloud.nalet.chino.mobile.ui.player.MediaRefusal
+import cloud.nalet.chino.mobile.ui.player.PlaybackFailure
+import cloud.nalet.chino.mobile.ui.player.PlayerSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -79,6 +84,19 @@ class ZapScreenModel(
     private var token: String = ""
     private val caps: String = zapCodecCaps()
 
+    /** The visit's play session: cards that stream open one. */
+    private val play = ZapPlay(PlayerSession(open = { itemId, _ -> container.playSessions.zap(itemId) }), { token })
+    val playSession: StateFlow<PlaySession?> = play.session
+
+    private val _refused = MutableStateFlow<PlaybackFailure?>(null)
+
+    /** What the server refuses the cards, after the links were signed anew;
+     *  null while they play. */
+    val refused: StateFlow<PlaybackFailure?> = _refused.asStateFlow()
+
+    private var resigning = false
+    private var foreground = true
+
     // Pager-backed card list. Cards are appended as the queue refills; cards
     // already left (scrolled past) are NOT removed so scroll-back keeps them.
     private val cards = ArrayList<ZapCardState>()
@@ -97,6 +115,7 @@ class ZapScreenModel(
     init {
         telemetry.event("zap_session_start", extra = mapOf("source" to "nav"))
         screenModelScope.launch { container.userFlags.warm() }
+        ZapLinks.serve(play)
         load()
     }
 
@@ -108,6 +127,12 @@ class ZapScreenModel(
             if (cards.isEmpty()) {
                 _state.value = ZapUiState.Empty
                 return@launch
+            }
+            // Before a card streams: the visit's session, waited for at the
+            // limit of streams until one is stopped.
+            if (zapPreviewsStream) {
+                if (closed) return@launch
+                if (play.open(cards.first().item.id) == SessionState.Closed) return@launch
             }
             _state.value = ZapUiState.Active(cards.toList())
             // First card becomes active immediately (page 0) — settle it so
@@ -191,6 +216,7 @@ class ZapScreenModel(
 
         lastActiveIndex = index
         card.activeSince = currentTimeMillis()
+        play.show(card.item.id)
 
         // Impression (deduped — pager fling can settle/re-settle the same id).
         if (impressionsFired.add(card.item.id)) {
@@ -222,6 +248,7 @@ class ZapScreenModel(
     /** Report the live playhead so expand resumes from the exact scene. */
     fun onPositionUpdate(index: Int, positionSec: Int) {
         cards.getOrNull(index)?.currentPositionSec = positionSec
+        if (index == lastActiveIndex) play.report(positionSec, paused = !foreground)
     }
 
     /** The teaser played to the natural end of source. */
@@ -270,7 +297,62 @@ class ZapScreenModel(
      */
     /** Zap is in the foreground again: its cards' links re-signed if the
      *  stream token has turned over meanwhile. */
-    fun onResume() = resignIfTokenTurned()
+    fun onResume() {
+        foreground = true
+        play.checkSoon()
+        resignIfTokenTurned()
+    }
+
+    /** Behind the home screen or another app: the card waits, and the
+     *  session says so. */
+    fun onPause() {
+        foreground = false
+        cards.getOrNull(lastActiveIndex)?.let { play.report(it.currentPositionSec, paused = true) }
+    }
+
+    /**
+     * The player of [card] was answered [status]. A 401 - the server takes
+     * the links' token no longer - signs the cards anew, once; turned down
+     * again, the screen says so. Any other answer leaves the card as it is,
+     * and the next swipe moves on.
+     */
+    fun onRefused(card: ZapCardState, status: Int?) {
+        // Heard of a card that is being signed anew, or was: not this one's.
+        if (resigning || cards.none { it === card }) return
+        when (val refusal = play.refused(status)) {
+            MediaRefusal.SignAnew -> {
+                resigning = true
+                screenModelScope.launch {
+                    resignNow()
+                    resigning = false
+                }
+            }
+            is MediaRefusal.Stop -> _refused.value = refusal.failure
+            null -> Unit
+        }
+    }
+
+    /** **try again** on what was refused: signed anew and played once more. */
+    fun tryAgain() {
+        play.tryAgain()
+        _refused.value = null
+        screenModelScope.launch { resignNow() }
+    }
+
+    /** A token minted anew in place of the one refused. */
+    private suspend fun resignNow() {
+        container.streamTokenManager.invalidate()
+        val fresh = runCatching { container.streamTokenManager.valid() }.getOrNull() ?: return
+        signCards(fresh)
+    }
+
+    private fun signCards(fresh: String) {
+        token = fresh
+        for (i in cards.indices) cards[i] = cards[i].resigned()
+        prefetched.clear()
+        if (_state.value is ZapUiState.Active) _state.value = ZapUiState.Active(cards.toList())
+        prefetchAhead(lastActiveIndex.coerceAtLeast(0))
+    }
 
     /**
      * The cards' links signed with the stream token valid now, when it has
@@ -285,11 +367,7 @@ class ZapScreenModel(
         screenModelScope.launch {
             val fresh = runCatching { container.streamTokenManager.valid() }.getOrNull() ?: return@launch
             if (fresh == token) return@launch
-            token = fresh
-            for (i in cards.indices) cards[i] = cards[i].resigned()
-            prefetched.clear()
-            if (_state.value is ZapUiState.Active) _state.value = ZapUiState.Active(cards.toList())
-            prefetchAhead(lastActiveIndex.coerceAtLeast(0))
+            signCards(fresh)
         }
     }
 
@@ -400,6 +478,8 @@ class ZapScreenModel(
         closed = true
         // Stop any in-flight client prefetch the moment Zap is left.
         ZapPrefetchBridge.cancel()
+        play.end()
+        ZapLinks.leave(play)
         reportDwell(cards.getOrNull(lastActiveIndex))
         telemetry.event("zap_session_end")
     }

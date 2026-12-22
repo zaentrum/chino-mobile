@@ -25,7 +25,9 @@ import androidx.compose.ui.graphics.ImageBitmap
  * @param onPositionSec invoked ~periodically with the current playhead in
  *   whole seconds, so the card can hand the live position to the expand action
  * @param onEnded    fired when the teaser reaches natural end of source
- * @param onError    fired on a dead channel (e.g. 404 master.m3u8 / no asset)
+ * @param onError    fired where the card's player stops for good: a dead
+ *        channel (e.g. 404 master.m3u8 / no asset) or a refused link, with the
+ *        server's status where it answered
  * @param onFirstFrame fired once the player has rendered its first video frame
  *   (Media3 Player.Listener.onRenderedFirstFrame). The card uses this to fade
  *   out the cold-start backdrop image layered underneath the surface.
@@ -43,7 +45,7 @@ expect fun ZapPreviewPlayer(
     modifier: Modifier = Modifier,
     onPositionSec: (Int) -> Unit = {},
     onEnded: () -> Unit = {},
-    onError: () -> Unit = {},
+    onError: (status: Int?) -> Unit = {},
     onFirstFrame: () -> Unit = {},
     onAmbientFrame: (ImageBitmap) -> Unit = {},
 )

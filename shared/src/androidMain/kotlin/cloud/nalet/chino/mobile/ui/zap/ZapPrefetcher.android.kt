@@ -60,13 +60,8 @@ class ZapPrefetcher(context: Context) {
 
     /** Shared cache-backed factory used for the CacheWriter (downloads + writes
      *  through to the SimpleCache; reads served from cache are skipped). */
-    private val cacheFactory: CacheDataSource.Factory = CacheDataSource.Factory()
-        .setCache(ZapMediaCache.cache(appContext))
-        .setUpstreamDataSourceFactory(
-            androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(ZapMediaCache.httpClient())
-                .setUserAgent(PREFETCH_UA),
-        )
-        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    private val cacheFactory: CacheDataSource.Factory =
+        ZapMediaCache.cached(ZapMediaCache.cache(appContext), PREFETCH_UA)
 
     /**
      * Schedule a prefetch of up to [MAX_AHEAD] of the given upcoming cards that
@@ -198,7 +193,7 @@ class ZapPrefetcher(context: Context) {
         coroutineScopeEnsureActive()
         runCatching {
             val uri = Uri.parse(url)
-            URL(url).openStream().use { input ->
+            URL(ZapLinks.link(url)).openStream().use { input ->
                 HlsPlaylistParser().parse(uri, input)
             }
         }.getOrNull()
