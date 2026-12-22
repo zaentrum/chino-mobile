@@ -19,6 +19,7 @@ import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.api.artworkUrl
+import cloud.nalet.chino.mobile.data.api.callsOf
 import cloud.nalet.chino.mobile.data.downloads.AvailabilityChange
 import cloud.nalet.chino.mobile.data.downloads.AvailabilityCheck
 import cloud.nalet.chino.mobile.data.downloads.BookChange
@@ -42,6 +43,7 @@ import cloud.nalet.chino.mobile.data.downloads.SIDECAR_TRIES
 import cloud.nalet.chino.mobile.data.downloads.SidecarMiss
 import cloud.nalet.chino.mobile.data.downloads.sidecarMiss
 import cloud.nalet.chino.mobile.data.downloads.STOP_NONE
+import cloud.nalet.chino.mobile.data.downloads.STOP_OWNER_AWAY
 import cloud.nalet.chino.mobile.data.downloads.StorageUse
 import cloud.nalet.chino.mobile.data.downloads.applyAvailability
 import cloud.nalet.chino.mobile.data.downloads.askAvailable
@@ -251,8 +253,10 @@ internal class AndroidDownloads(
 
     override suspend fun setWifiOnly(wifiOnly: Boolean) = engine.setWifiOnly(wifiOnly)
 
+    /** Starts [plan] for the account that asked for it ([AppContainer.callOwner]).
+     *  Where another one is signed in by now it waits, stopped, for its own. */
     override suspend fun start(plan: DownloadPlan) = withContext(Dispatchers.IO) {
-        val owner = container.activeOwner.value ?: return@withContext
+        val owner = container.callOwner() ?: return@withContext
         if (plan.server != owner.server) return@withContext
         engine.titles.awaitReady()
         val key = downloadKey(plan.server, plan.item.id)
@@ -306,7 +310,8 @@ internal class AndroidDownloads(
                 ).encodeToByteArray(),
             )
             .build()
-        if (!hand(request)) {
+        val away = stopReasonFor(engine.titles[key], container.activeOwner.value, serverOffersDownloads = true) == STOP_OWNER_AWAY
+        if (!(if (away) engine.addDirectly(request, STOP_OWNER_AWAY) else hand(request))) {
             engine.starting.value = engine.starting.value - key
             engine.titles.update(key) { it.copy(failure = DownloadFailure.Stopped) }
         }
@@ -436,7 +441,7 @@ internal class AndroidDownloads(
                 // again, as it was asked for - queued meanwhile, not failed.
                 engine.starting.value = engine.starting.value + key
                 engine.titles.update(key) { it.copy(failure = null) }
-                container.appScope.launch {
+                container.appScope.launch(callsOf(owner.subject)) {
                     val failure = try {
                         val settings = container.settings.flow.first()
                         val r = container.downloadPlanner.plan(itemId, engine.preferences.value.quality, settings.preferredAudioLang)
@@ -527,14 +532,11 @@ internal class AndroidDownloads(
         // With the owner's own bearer, and only while it is signed in. A
         // renewal of it that got no answer is no answer either, and no
         // lapsed sign-in: the check asks again at its next turn.
-        val token = try {
-            container.tokenManager.validAccessToken()
+        val bearer = try {
+            container.bearerWhileActive(owner.subject)
         } catch (e: IOException) {
             null
-        }
-        val bearer = token
-            ?.takeIf { container.accountStore.snapshotBlocking().activeAccount?.id == owner.subject }
-            ?: return AvailabilityCheck.NotAnswered
+        } ?: return AvailabilityCheck.NotAnswered
         // No answer, a refusal of the request, a server without the route:
         // none of them says a title is not the account's.
         val answer = withTimeoutOrNull(CHECK_WAIT_MS) { askAvailable(container.chinoApi, ids, bearer) }
@@ -746,7 +748,7 @@ internal class AndroidDownloads(
             val owner = container.activeOwner.value ?: return
             val title = engine.titles[key] ?: return
             if (!title.ownedBy(owner) || title.server != container.serverBase || title.extrasDone) return
-            val token = container.streamTokenManager.valid()
+            val token = withContext(callsOf(owner.subject)) { container.streamTokenManager.valid() }
             engine.titles.awaitWrites()
             val subsDir = engine.titles.subtitlesDir(key).apply { mkdirs() }
             val gone = mutableSetOf<String>()
@@ -851,7 +853,9 @@ internal class AndroidDownloads(
         val title = engine.titles[key] ?: return@withContext
         if (!title.ownedBy(owner) || title.server != container.serverBase) return@withContext
         if (title.poster != null && title.backdrop != null) return@withContext
-        val t = token ?: runCatching { container.streamTokenManager.valid() }.getOrNull() ?: return@withContext
+        val t = token
+            ?: runCatching { withContext(callsOf(owner.subject)) { container.streamTokenManager.valid() } }.getOrNull()
+            ?: return@withContext
         engine.titles.awaitWrites()
         val dir = engine.titles.dirOf(key).apply { mkdirs() }
         val posterId = title.item.parentId?.takeIf { title.isEpisode } ?: title.itemId

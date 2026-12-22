@@ -308,7 +308,7 @@ class AccountDeletedSignOutTest {
         val c = phone(active = "anna")
         // Her token is renewed here; a request that went out with the one
         // before has its answer after that.
-        assertEquals("tok-renewed", runBlocking { c.tokenManager.forceRefresh() })
+        assertEquals("tok-renewed", runBlocking { c.tokenManager.renewedAfter("anna", "tok-anna") })
         assertEquals("tok-renewed", c.accountStore.snapshotBlocking().accounts.first { it.id == "anna" }.accessToken)
 
         assertFailsWith<ApiStatusException> {

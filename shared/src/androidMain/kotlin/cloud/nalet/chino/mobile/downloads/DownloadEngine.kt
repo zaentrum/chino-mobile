@@ -29,6 +29,7 @@ import androidx.media3.exoplayer.scheduler.Requirements
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.ServerBootstrap
 import cloud.nalet.chino.mobile.data.api.SharedConnections
+import cloud.nalet.chino.mobile.data.api.callsOf
 import cloud.nalet.chino.mobile.data.auth.withoutStreamToken
 import cloud.nalet.chino.mobile.data.downloads.DEFAULT_DOWNLOAD_QUALITY
 import cloud.nalet.chino.mobile.data.downloads.DownloadFailure
@@ -422,8 +423,9 @@ internal class DownloadEngine private constructor(context: Context) {
      */
     private fun tokenFor(url: HttpUrl): String? {
         val graph = app ?: return null
-        return streamTokenFor(url, graph.serverBase, graph.activeOwner.value, titles.titles.value) {
-            runCatching { runBlocking { withTimeoutOrNull(TOKEN_WAIT_MS) { graph.streamTokenManager.valid() } } }.getOrNull()
+        val owner = graph.activeOwner.value
+        return streamTokenFor(url, graph.serverBase, owner, titles.titles.value) {
+            runCatching { runBlocking(callsOf(owner?.subject)) { withTimeoutOrNull(TOKEN_WAIT_MS) { graph.streamTokenManager.valid() } } }.getOrNull()
         }
     }
 

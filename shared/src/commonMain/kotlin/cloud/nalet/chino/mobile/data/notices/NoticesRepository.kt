@@ -2,6 +2,7 @@ package cloud.nalet.chino.mobile.data.notices
 
 import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.api.ChinoApi
+import cloud.nalet.chino.mobile.data.api.callsOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -30,6 +31,9 @@ class NoticesRepository(
      *  even when the screen that made it is gone. */
     private val scope: CoroutineScope,
     private val now: () -> Long = ::currentTimeMillis,
+    /** The account signed in now: a change is sent as the one it is made
+     *  for. */
+    private val account: () -> String? = { null },
 ) {
     private val _state = MutableStateFlow(NoticesState())
     val state: StateFlow<NoticesState> = _state.asStateFlow()
@@ -76,7 +80,7 @@ class NoticesRepository(
     private fun change(local: (NoticeList) -> NoticeList, remote: suspend () -> Unit): Job? {
         if (_state.value.list == null) return null
         _state.update { it.copy(list = it.list?.let(local)) }
-        return scope.launch {
+        return scope.launch(callsOf(account())) {
             try {
                 remote()
             } catch (e: CancellationException) {

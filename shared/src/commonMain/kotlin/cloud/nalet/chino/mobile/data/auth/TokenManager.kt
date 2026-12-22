@@ -10,16 +10,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlin.concurrent.Volatile
 
 /**
- * Owns the access/refresh-token lifecycle for the currently active account.
+ * Owns the access/refresh-token lifecycle of the accounts on this device.
  *
- * Ktor's `Auth` plugin loadTokens / refreshTokens callbacks are themselves
- * suspending, so the API surface here is suspending too — no platform-
- * specific runBlocking like chino-androidtv's TokenManager needs to bridge
- * the OkHttp synchronous Interceptor / Authenticator contract.
- *
- * When the user switches accounts via the picker, [AccountStore.setActive]
- * flips the active id and subsequent calls here naturally read tokens for
- * the new account — no rewiring of the HttpClient needed.
+ * Every question names its account, and the answer is that account's token
+ * or none, whoever is signed in: a call keeps the account it was made for,
+ * through a switch and a removal (data/api/CallAccount.kt).
  *
  * A renewal runs to its end once started, whoever stops waiting for it: the
  * sign-in service gives a new refresh token with each, so a renewal cut off
@@ -48,39 +43,13 @@ class TokenManager(
     fun accountOf(token: String): String? =
         accounts.snapshotBlocking().accounts.firstOrNull { it.accessToken == token }?.id ?: renewedFrom[token]
 
-    /** Returns a token guaranteed valid for at least [REFRESH_SLACK_MS]
-     *  longer, refreshing under a mutex if the cached one is too close to
-     *  expiry. Null when no account is active or no refresh token is
-     *  available — caller falls back to picker / AUTH. An account that may
-     *  not be renewed ([mayRenew]) has the token it holds, and so has one
-     *  whose renewal got no answer, as long as that token is still valid
-     *  ([renewedOrStillValid]). */
-    suspend fun validAccessToken(): String? {
-        val current = accounts.activeAccount.first() ?: return null
-        if (currentTimeMillis() < current.expiresAtEpochMillis - REFRESH_SLACK_MS) {
-            return current.accessToken
-        }
-        // Bind the refresh to THIS account's id — if the user switches
-        // accounts via the picker between this read and the write below,
-        // we still update the right row.
-        val refreshingId = current.id
-        return renewing {
-            val latest = accounts.activeAccount.first()
-            val target = latest?.takeIf { it.id == refreshingId } ?: latest ?: return@renewing null
-            if (currentTimeMillis() < target.expiresAtEpochMillis - REFRESH_SLACK_MS) {
-                return@renewing target.accessToken
-            }
-            if (!mayRenew(target.id)) return@renewing target.accessToken
-            renewedOrStillValid(target)
-        }
-    }
-
     /** [accountId]'s own token, valid for at least [REFRESH_SLACK_MS] longer
      *  - renewed under the mutex where it must be - whoever is active: never
-     *  another account's. Null where the account isn't on this device, has
-     *  no refresh token, may not be renewed ([mayRenew]), or its renewal was
-     *  refused; a renewal that got no
-     *  answer throws once the token has run out, as [validAccessToken]'s does. */
+     *  another account's. One that may not be renewed ([mayRenew]), or whose
+     *  renewal got no answer, has the token it holds as long as that is
+     *  still valid ([renewedOrStillValid]). Null where the account isn't on
+     *  this device, has no refresh token, or its renewal was refused; a
+     *  renewal that got no answer throws once the token has run out. */
     suspend fun validAccessTokenOf(accountId: String): String? {
         val current = accounts.accounts.first().firstOrNull { it.id == accountId } ?: return null
         if (currentTimeMillis() < current.expiresAtEpochMillis - REFRESH_SLACK_MS) {
@@ -95,22 +64,13 @@ class TokenManager(
         }
     }
 
-    /** Called by the Ktor Auth plugin on a 401. Always attempts a refresh
-     *  even if the cached token looks fresh — server-side revocation can
-     *  invalidate a not-yet-expired token. Returns null when there's
-     *  nothing to do (no refresh token, the renewal was refused, or the
-     *  account may not be renewed); a renewal that got no answer - a server
-     *  error of the sign-in service among them - throws. */
-    suspend fun forceRefresh(): String? = renewing {
-        val latest = accounts.activeAccount.first() ?: return@renewing null
-        renew(latest)
-    }
-
     /** [accountId]'s token after [refused] was refused (401): the one it holds
      *  now where another call renewed it meanwhile, else renewed under the
-     *  mutex - whoever is active, never another account's. Null where the
-     *  account isn't on this device or the renewal was refused; a renewal
-     *  that got no answer throws. */
+     *  mutex, however long it still runs - whoever is active, never another
+     *  account's. Null where the account isn't on this device, has no
+     *  refresh token, may not be renewed ([mayRenew]) or the renewal was
+     *  refused; a renewal that got no answer - a server error of the sign-in
+     *  service among them - throws. */
     suspend fun renewedAfter(accountId: String, refused: String): String? = renewing {
         val target = accounts.accounts.first().firstOrNull { it.id == accountId } ?: return@renewing null
         if (target.accessToken != refused) return@renewing target.accessToken
@@ -124,9 +84,10 @@ class TokenManager(
     /** [target]'s token renewed ([renew]), ahead of its end: where the sign-in
      *  service gives no answer - also while a pause runs ([RenewalPauses]) -,
      *  the one it holds, while that one is still valid and its account is
-     *  still on the device. */
+     *  still on the device. The one it holds, too, where it may not be
+     *  renewed ([mayRenew]). */
     private suspend fun renewedOrStillValid(target: Account): String? = try {
-        renew(target)
+        if (mayRenew(target.id)) renew(target) else target.accessToken.takeIf { currentTimeMillis() < target.expiresAtEpochMillis }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

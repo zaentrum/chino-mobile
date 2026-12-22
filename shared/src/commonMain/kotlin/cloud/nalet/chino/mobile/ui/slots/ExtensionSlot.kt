@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cloud.nalet.chino.mobile.LocalAppContainer
+import cloud.nalet.chino.mobile.data.api.callsOf
 import cloud.nalet.chino.mobile.data.slots.SlotButton
 import cloud.nalet.chino.mobile.data.slots.SlotKind
 import cloud.nalet.chino.mobile.data.slots.slotButtons
@@ -110,7 +111,7 @@ fun ExtensionSlot(slot: String, vars: Map<String, String> = emptyMap(), modifier
                         SlotKind.Action -> scope.launch {
                             sending = sending + button.key
                             try {
-                                container.appScope.async {
+                                container.appScope.async(callsOf(container.accountNow())) {
                                     runCatching { container.chinoApi.sendSlotAction(button.href) }
                                 }.await()
                             } finally {

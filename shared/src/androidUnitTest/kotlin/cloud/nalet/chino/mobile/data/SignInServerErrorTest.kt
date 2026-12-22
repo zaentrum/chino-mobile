@@ -145,7 +145,7 @@ class SignInServerErrorTest {
     /** A job of the app's scope that asks for the account's token and
      *  catches nothing, run to its end. */
     private fun jobThatAsksForTheToken(c: AppContainer): Job =
-        c.appScope.launch { c.tokenManager.validAccessToken() }.also { job -> runBlocking { withTimeout(WAIT_MS) { job.join() } } }
+        c.appScope.launch { c.tokenManager.validAccessTokenOf("viewer") }.also { job -> runBlocking { withTimeout(WAIT_MS) { job.join() } } }
 
     private fun Throwable.isIoFailure(): Boolean = generateSequence(this) { it.cause }.take(8).any { it is IOException }
 
@@ -183,16 +183,14 @@ class SignInServerErrorTest {
         assertEquals(LoadFailure.NoAnswer, failure.loadFailure(singleThing = false))
         assertFalse(failure.signInRefused)
         // The renewal itself fails as one that did not reach the server.
-        assertFailsWith<IOException> { runBlocking { c.tokenManager.validAccessToken() } }
+        assertFailsWith<IOException> { runBlocking { c.tokenManager.validAccessTokenOf("viewer") } }
         // In a job in the background that catches nothing, it closes nothing.
         assertTrue(jobThatAsksForTheToken(c).isCancelled, "the job failed")
         assertEquals(emptyList(), uncaught.filter { it.isIoFailure() }, "nothing reaches the uncaught-exception handler")
         // The job's failure is reported, and the report asks for the token
-        // too, with a renewal of its own (issue 32). Ktor's Auth plugin shares
-        // a renewal that is on its way among the requests that need one: a
-        // call made while the report's is out gets its answer - the outage's -
-        // instead of asking anew. The sign-in service answers again only once
-        // the report has ended.
+        // too, with a renewal of its own (issue 32). It would take the press
+        // below, meant for the call after it. The sign-in service answers
+        // again only once the report has ended.
         runBlocking { withTimeout(WAIT_MS) { c.bugReporter.reportsEnded() } }
         assertSignedInAsBefore(c)
 
@@ -212,8 +210,8 @@ class SignInServerErrorTest {
         signIn = { refused(400, "invalid_grant") }
         val c = phone()
 
-        // What a screen asks is refused by chino-api: signed out, the case
-        // the screens answer with the sign-in.
+        // What a screen asks ends as refused: signed out, the case the
+        // screens answer with the sign-in.
         val refusal = assertFailsWith<ApiStatusException> { runBlocking { c.chinoApi.listWatchlists() } }
         assertEquals(401, refusal.status)
         assertEquals(LoadFailure.SignedOut, refusal.loadFailure(singleThing = false))

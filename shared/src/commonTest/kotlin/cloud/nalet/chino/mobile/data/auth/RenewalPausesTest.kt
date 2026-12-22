@@ -308,12 +308,10 @@ class RenewalPausesTest {
     fun issue92_aTokenStillValidIsUsedWhileNoAnswerComesAndWhileThePauseRuns() = runTest {
         // Half a minute left: renewed ahead of its end.
         val tokens = tokens(this, signedIn(life = 30_000))
-        assertEquals("access-1", tokens.validAccessToken(), "no answer")
-        assertEquals("access-1", tokens.validAccessToken(), "while the pause runs")
-        assertEquals("access-1", tokens.validAccessTokenOf("mia"))
+        assertEquals("access-1", tokens.validAccessTokenOf("mia"), "no answer")
+        assertEquals("access-1", tokens.validAccessTokenOf("mia"), "while the pause runs")
         assertEquals(1, sent)
         // After a 401 the token is no use: the call fails as not answered.
-        assertFailsWith<SignInNotAnswered> { tokens.forceRefresh() }
         assertFailsWith<SignInNotAnswered> { tokens.renewedAfter("mia", "access-1") }
         assertEquals(1, sent)
     }
@@ -321,7 +319,6 @@ class RenewalPausesTest {
     @Test
     fun issue92_aTokenRunOutIsNotUsed() = runTest {
         val tokens = tokens(this, signedIn(life = -1_000))
-        assertFailsWith<SignInNotAnswered> { tokens.validAccessToken() }
         assertFailsWith<SignInNotAnswered> { tokens.validAccessTokenOf("mia") }
         assertEquals(1, sent)
     }
@@ -339,28 +336,20 @@ class RenewalPausesTest {
 
     @Test
     fun issue92_theTokenOfAnAccountRemovedMeanwhileIsNotUsedThoughItIsStillValid() = runTest {
-        val asked: List<Pair<String, suspend (TokenManager) -> String?>> = listOf(
-            "the request's token" to { it.validAccessToken() },
-            "the account's token" to { it.validAccessTokenOf("mia") },
-        )
-        for ((what, ask) in asked) {
-            // Half a minute left: renewed ahead of its end.
-            val store = signedIn(life = 30_000).andLeo()
-            val tokens = tokens(this, store)
-            val held = CompletableDeferred<Unit>().also { gate = it }
-            val waiting = async { runCatching { ask(tokens) } }
-            runCurrent()
-            store.remove("mia")
-            held.complete(Unit)
-            assertTrue(waiting.await().exceptionOrNull() is SignInNotAnswered, "$what: ${waiting.await()}")
-        }
+        // Half a minute left: renewed ahead of its end.
+        val store = signedIn(life = 30_000).andLeo()
+        val tokens = tokens(this, store)
+        val held = CompletableDeferred<Unit>().also { gate = it }
+        val waiting = async { runCatching { tokens.validAccessTokenOf("mia") } }
+        runCurrent()
+        store.remove("mia")
+        held.complete(Unit)
+        assertTrue(waiting.await().exceptionOrNull() is SignInNotAnswered, "${waiting.await()}")
     }
 
     @Test
     fun issue92_aRefusalOfAnAccountRemovedMeanwhileGivesNoOtherAccountsToken() = runTest {
         val asked: List<Pair<String, suspend (TokenManager) -> String?>> = listOf(
-            "the request's token" to { it.validAccessToken() },
-            "the token after a 401" to { it.forceRefresh() },
             "the account's token" to { it.validAccessTokenOf("mia") },
             "the account's token after a 401" to { it.renewedAfter("mia", "access-1") },
         )
@@ -384,10 +373,10 @@ class RenewalPausesTest {
             val tokens = tokens(this, signedIn(life = -1_000))
             val before = sent
             val held = CompletableDeferred<Unit>().also { gate = it }
-            val first = async { runCatching { tokens.forceRefresh() } }
+            val first = async { runCatching { tokens.renewedAfter("mia", "access-1") } }
             runCurrent()
             if (pressed) RenewalPauses.personPressed()
-            val second = async { runCatching { tokens.forceRefresh() } }
+            val second = async { runCatching { tokens.renewedAfter("mia", "access-1") } }
             runCurrent()
             assertEquals(before + 1, sent, "two renewals side by side")
             held.complete(Unit)

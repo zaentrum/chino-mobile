@@ -21,17 +21,21 @@ const val FAKE_API_BASE = "https://media.example.com/api/"
  * A [ChinoApi] over a MockEngine: [handler] answers each request in place of
  * chino-api, and every request is recorded in [requests]. The client is set
  * up as the app's is ([chinoApiClient]): its JSON, its base URL, its bearer
- * (from [accessToken], [renewedToken] after a 401) and its check of every
- * answer — so a test sees what the app would see. [dispatcher]: where the
+ * (from [accessToken], [renewedToken] after a 401; nobody signed in without
+ * [accessToken]) and its check of every answer — so a test sees what the app
+ * would see. [dispatcher]: where the
  * fake answers, the test's own where a test waits for requests the app sends
  * in the background (its IO threads else). [onAccountDeleted]: the bearer of
- * each request answered 401 `account_deleted`.
+ * each request answered 401 `account_deleted`. [signedIn]: for a test with
+ * more than one account, the one signed in now, in place of [accessToken];
+ * the token of an account "x" is "token-of-x".
  */
 class FakeServer(
-    private val accessToken: suspend () -> String? = { null },
+    private val accessToken: (suspend () -> String?)? = null,
     private val renewedToken: suspend () -> String? = { null },
     dispatcher: CoroutineDispatcher? = null,
     private val onAccountDeleted: (bearer: String) -> Unit = {},
+    private val signedIn: (() -> String?)? = null,
     private val handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
 ) {
     val requests = mutableListOf<HttpRequestData>()
@@ -47,7 +51,13 @@ class FakeServer(
             },
         ),
     ) {
-        chinoApiClient(FAKE_API_BASE, accessToken, renewedToken, onAccountDeleted = onAccountDeleted)
+        chinoApiClient(
+            FAKE_API_BASE,
+            account = signedIn ?: { if (accessToken != null) "viewer" else null },
+            tokenOf = { id -> if (signedIn != null) "token-of-$id" else accessToken?.invoke() },
+            renewedAfter = { _, _ -> renewedToken() },
+            onAccountDeleted = onAccountDeleted,
+        )
     }
 
     val api: ChinoApi = ChinoApi(http)

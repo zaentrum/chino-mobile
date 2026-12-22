@@ -3,6 +3,7 @@ package cloud.nalet.chino.mobile.feedback
 import cloud.nalet.chino.mobile.data.api.ChinoApi
 import cloud.nalet.chino.mobile.data.api.FeedbackReport
 import cloud.nalet.chino.mobile.data.api.FeedbackResponse
+import cloud.nalet.chino.mobile.data.api.callsOf
 import cloud.nalet.chino.mobile.sha256Hex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +39,9 @@ class BugReporter(
      *  previous process's way down; [flushPending] drains them once signed
      *  in. Null on hosts without a crash handler (iOS for now). */
     private val pendingStore: PendingReportStore? = null,
+    /** The account signed in as a report is made, as far as is known: an
+     *  auto report goes as that one. */
+    private val account: () -> String? = { null },
 ) {
     /** Own supervisor scope (not appScope) so a failed auto report can never
      *  cancel siblings and reports outlive any screen-model's onCleared. */
@@ -70,7 +74,7 @@ class BugReporter(
         context: Map<String, String> = emptyMap(),
         screenshot: ByteArray? = null,
     ) {
-        scope.launch {
+        scope.launch(callsOf(account())) {
             runCatching {
                 val fp = fingerprint?.takeIf { it.isNotBlank() }
                 val allowed = throttle.withLock {

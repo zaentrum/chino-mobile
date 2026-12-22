@@ -165,12 +165,12 @@ class RenewalWithoutAnAnswerTest {
 
     /** The token a job of the app's scope gets for the account now. */
     private fun tokenNow(c: AppContainer): String? =
-        runBlocking { withTimeout(WAIT_MS) { c.appScope.async { c.tokenManager.validAccessToken() }.await() } }
+        runBlocking { withTimeout(WAIT_MS) { c.appScope.async { c.tokenManager.validAccessTokenOf("viewer") }.await() } }
 
     /** A job of the app's scope that asks for the account's token and
      *  catches nothing, run to its end. */
     private fun jobThatAsksForTheToken(c: AppContainer): Job =
-        c.appScope.launch { c.tokenManager.validAccessToken() }.also { job -> runBlocking { withTimeout(WAIT_MS) { job.join() } } }
+        c.appScope.launch { c.tokenManager.validAccessTokenOf("viewer") }.also { job -> runBlocking { withTimeout(WAIT_MS) { job.join() } } }
 
     private fun reports() = seen.count { it.startsWith("POST /api/v1/feedback ") }
 
@@ -188,7 +188,7 @@ class RenewalWithoutAnAnswerTest {
 
         // The sign-in service says nothing: the app's own timeout ends the
         // renewal, and the job, which caught nothing.
-        val job = c.appScope.launch { c.tokenManager.validAccessToken() }
+        val job = c.appScope.launch { c.tokenManager.validAccessTokenOf("viewer") }
         // A press while that renewal is out: the automatic report of its
         // failure, which needs a token too, waits out no pause (issue 92).
         waitFor { renewals.get() >= 1 }
@@ -278,10 +278,10 @@ class RenewalWithoutAnAnswerTest {
 
         // The sign-in service answered, with a no: no token, and nothing
         // thrown - in a job in the background too.
-        assertNull(runBlocking { c.tokenManager.validAccessToken() })
+        assertNull(runBlocking { c.tokenManager.validAccessTokenOf("viewer") })
         assertFalse(jobThatAsksForTheToken(c).isCancelled)
-        // What a screen asks then is refused by chino-api: signed out, the
-        // case the screens answer with the sign-in.
+        // What a screen asks then ends as refused, not sent without a
+        // sign-in: signed out, the case the screens answer with the sign-in.
         val refusal = assertFailsWith<ApiStatusException> { runBlocking { c.chinoApi.listWatchlists() } }
         assertEquals(401, refusal.status)
         assertEquals(LoadFailure.SignedOut, refusal.loadFailure(singleThing = false))

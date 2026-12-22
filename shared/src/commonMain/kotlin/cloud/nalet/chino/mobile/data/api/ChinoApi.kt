@@ -48,7 +48,7 @@ import kotlinx.serialization.json.floatOrNull
  *
  * Every call throws [ApiStatusException] for a non-2xx answer, with the
  * server's message: the client checks every answer ([chinoApiClient]), after
- * the Auth plugin's refresh-and-retry.
+ * a renewed token's retry.
  */
 class ChinoApi(private val http: HttpClient) {
     /** GET /v1/items. chino-api pages with `limit` (default 50) + `offset`
@@ -539,14 +539,9 @@ class ChinoApi(private val http: HttpClient) {
 
     /** GET /v1/notices: `{notices, unread, available}`, a 200 whether or not
      *  portal-api answered — [cloud.nalet.chino.mobile.data.notices.noticesAnswer]
-     *  reads it. The bearer is loaded afresh first ([forgetBearer]): what a
-     *  person was told is theirs, so the list is asked for
-     *  with the bearer of the account signed in now — on a switch, never the
-     *  one signed in before it. */
-    suspend fun notices(): JsonElement {
-        http.forgetBearer()
-        return http.get("v1/notices").body()
-    }
+     *  reads it. What a person was told is theirs: the list is that of the
+     *  account the call is made for. */
+    suspend fun notices(): JsonElement = http.get("v1/notices").body()
 
     /** POST /v1/notices/{id}/read: one of the person's notices, read. */
     suspend fun readNotice(id: String) {
@@ -1034,12 +1029,10 @@ data class AvailableIds(
     val titles: Int? = null,
 )
 
-/** This request with [bearer] - an account's own - and not the one the
- *  client holds for whoever is signed in now: the auth plugin leaves it be. */
+/** This request with [bearer] - an account's own - whoever it is made for:
+ *  the client leaves it be, and a 401 for it is the answer, no renewal. */
 internal fun io.ktor.client.request.HttpRequestBuilder.asAccount(bearer: String) {
     attributes.put(AccountBearer, bearer)
-    // A 401 for it is the answer: no renewal with another account's token.
-    attributes.put(io.ktor.client.plugins.auth.AuthCircuitBreaker, Unit)
     headers[io.ktor.http.HttpHeaders.Authorization] = "Bearer $bearer"
 }
 

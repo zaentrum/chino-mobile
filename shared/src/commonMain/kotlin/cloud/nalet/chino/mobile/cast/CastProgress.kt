@@ -95,6 +95,36 @@ suspend fun writeCastProgress(
     return failure == null
 }
 
+/**
+ * [w] sent as the account it is of ([writeCastProgress]), whoever is signed
+ * in by now: with that account's own token ([tokenOf]), or not at all. No
+ * token now - a renewal with no answer, or refused -: the last position is
+ * kept, and goes once it can. True when the server has it.
+ */
+suspend fun sendCastProgress(
+    w: CastProgressWrite,
+    tokenOf: suspend (accountId: String) -> String?,
+    post: suspend (itemId: String, body: ProgressBody, bearer: String) -> Unit,
+    progressSync: ProgressSync?,
+): Boolean {
+    val bearer = try {
+        tokenOf(w.accountId)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+    if (bearer != null) return writeCastProgress(w, { id, body -> post(id, body, bearer) }, progressSync)
+    try {
+        keepForLater(w, progressSync)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Unit
+    }
+    return false
+}
+
 /** The last position of what the TV played, which could not be sent now
  *  ([w] final; no bearer to send it with, or no answer): kept for its
  *  account, and sent with its age once the server can be reached. Nothing

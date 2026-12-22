@@ -49,8 +49,8 @@ class NoticesRepositoryTest {
 
     @Test
     fun theListIsAskedForWithTheBearerOfTheAccountSignedInNow() = runTest {
-        // The Auth plugin keeps the bearer it loaded first. Another account
-        // signed in since (Switch account) is never shown the first one's.
+        // Another account signed in since (Switch account) is never shown the
+        // first one's.
         var active = "tok-first"
         val server = FakeServer(accessToken = { active }) { call ->
             if (call.url.encodedPath.endsWith("/notices")) respondJson(twoUnread) else respondJson("""{"items":[]}""")

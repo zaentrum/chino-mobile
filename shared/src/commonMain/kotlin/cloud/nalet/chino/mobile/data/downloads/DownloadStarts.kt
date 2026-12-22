@@ -1,5 +1,6 @@
 package cloud.nalet.chino.mobile.data.downloads
 
+import cloud.nalet.chino.mobile.data.api.callsOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,9 +15,13 @@ import kotlinx.coroutines.launch
  * twenty episodes takes a while - still gets every one of them. What is
  * being worked out ([working]) and why one could not start ([failed])
  * outlive the page as well, so its controls say so when it is opened again.
+ * A download is the account's that asked for it, from its first request to
+ * its place on the phone, whoever is signed in by then.
  */
 class DownloadStarts(
     private val scope: CoroutineScope,
+    /** The account signed in now; null for nobody. */
+    private val account: () -> String? = { null },
     /** Works [itemId]'s download out and starts it; why it could not, or
      *  null once it is on its way. */
     private val startOne: suspend (itemId: String) -> DownloadFailure?,
@@ -44,7 +49,8 @@ class DownloadStarts(
         }
         if (fresh.isEmpty()) return
         _failed.update { it - fresh.toSet() }
-        scope.launch {
+        val asking = account()
+        scope.launch(callsOf(asking)) {
             try {
                 for (id in fresh) {
                     val failure = try {
@@ -54,7 +60,8 @@ class DownloadStarts(
                     } catch (e: Exception) {
                         failureOf(e)
                     }
-                    if (failure != null) _failed.update { it + (id to failure) }
+                    // Said to the account that asked alone.
+                    if (failure != null && account() == asking) _failed.update { it + (id to failure) }
                     _working.update { it - id }
                 }
             } finally {

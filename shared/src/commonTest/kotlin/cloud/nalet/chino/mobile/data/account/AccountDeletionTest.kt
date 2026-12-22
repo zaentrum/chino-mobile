@@ -1,7 +1,6 @@
 package cloud.nalet.chino.mobile.data.account
 
 import cloud.nalet.chino.mobile.data.api.FakeServer
-import cloud.nalet.chino.mobile.data.api.forgetBearer
 import cloud.nalet.chino.mobile.data.api.respondJson
 import cloud.nalet.chino.mobile.data.api.respondText
 import io.ktor.client.engine.mock.respond
@@ -48,9 +47,8 @@ class AccountDeletionTest {
     }
 
     @Test
-    fun theDeletionCarriesItsAccountsOwnTokenNotTheOneTheClientHolds() = runTest {
-        // The Auth plugin holds the token of whoever it loaded one for;
-        // another account signed in since must not be deleted in its place,
+    fun theDeletionCarriesItsAccountsOwnTokenNotThatOfTheOneSignedIn() = runTest {
+        // Another account signed in since must not be deleted in its place,
         // nor the account deleted be another than the one asked for.
         var active = "tok-first"
         val server = FakeServer(accessToken = { active }) { request ->
@@ -70,8 +68,7 @@ class AccountDeletionTest {
 
     @Test
     fun afterTheDeletionTheNextRequestCarriesTheNextAccountsToken() = runTest {
-        // What forgetDeletedAccount does once the account is gone: the
-        // deleted account's bearer is not sent again, whoever comes next.
+        // The deleted account's bearer is not sent again, whoever comes next.
         var active = "tok-deleted"
         val server = FakeServer(accessToken = { active }) { request ->
             if (request.method == HttpMethod.Delete) respondJson("""{"account":"deleted"}""")
@@ -79,7 +76,6 @@ class AccountDeletionTest {
         }
         server.api.deleteAccount("tok-deleted")
         active = "tok-next"
-        server.http.forgetBearer()
 
         server.api.listItems()
 

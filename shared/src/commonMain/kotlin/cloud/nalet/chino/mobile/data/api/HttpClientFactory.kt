@@ -6,17 +6,11 @@ import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.HttpClientEngineConfig
 import io.ktor.client.plugins.HttpResponseValidator
-import io.ktor.client.plugins.auth.Auth
-import io.ktor.client.plugins.auth.authProvider
-import io.ktor.client.plugins.auth.providers.BearerAuthProvider
-import io.ktor.client.plugins.auth.providers.BearerTokens
-import io.ktor.client.plugins.auth.providers.bearer
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.logging.LogLevel
 import io.ktor.client.plugins.logging.Logging
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.URLBuilder
 import io.ktor.http.isSuccess
@@ -36,11 +30,13 @@ internal val ChinoJson: Json = Json { ignoreUnknownKeys = true; explicitNulls = 
 
 /**
  * How the app talks to chino-api — the app's client and the tests' FakeServer
- * alike: JSON as chino-api writes it ([ChinoJson]), the bearer from
- * [accessToken] (and [renewedToken] after a 401), requests relative to
+ * alike: JSON as chino-api writes it ([ChinoJson]), the bearer of the
+ * account each request was made for, through a renewal and its retry
+ * ([bearerOfTheCallsAccount]: [account] the one signed in now, [tokenOf] and
+ * [renewedAfter] an account's own tokens), requests relative to
  * [apiBaseUrl], and every non-2xx answer an [ApiStatusException] with the
- * server's message. Ktor installs the response check before the Auth plugin
- * sends, so it sees the answer after a renewed token's retry: a 401 the
+ * server's message. Ktor installs the response check before that bearer's
+ * plugin, so it sees the answer after a renewed token's retry: a 401 the
  * renewal fixes is no error. Every 2xx answer is the server reached
  * ([onAnswered]). A 401 `account_deleted` is never renewed: it goes to
  * [onAccountDeleted] with the bearer the request went out with, before the
@@ -48,32 +44,15 @@ internal val ChinoJson: Json = Json { ignoreUnknownKeys = true; explicitNulls = 
  */
 internal fun HttpClientConfig<*>.chinoApiClient(
     apiBaseUrl: String,
-    accessToken: suspend () -> String?,
-    renewedToken: suspend () -> String?,
+    account: () -> String? = { null },
+    tokenOf: suspend (accountId: String) -> String? = { null },
+    renewedAfter: suspend (accountId: String, refused: String) -> String? = { _, _ -> null },
     onAnswered: () -> Unit = {},
     onAccountDeleted: (bearer: String) -> Unit = {},
 ) {
     install(ContentNegotiation) { json(ChinoJson) }
     apiTimeouts()
-    install(Auth) {
-        bearer {
-            // A request that carries an account's own bearer (asAccount) keeps
-            // it: the plugin adds the one signed in now's to the others only.
-            sendWithoutRequest { request -> !request.attributes.contains(AccountBearer) }
-            // refresh_token is opaque to Ktor's Auth plugin — it never sends
-            // it itself; TokenManager owns refresh entirely via the issuer's
-            // token endpoint. An empty string satisfies BearerTokens.
-            loadTokens { accessToken()?.let { BearerTokens(accessToken = it, refreshToken = "") } }
-            refreshTokens {
-                // The account is deleted on the server (section 16.5.6): no
-                // fresh token mends that, so none is asked for and the
-                // request is not sent again.
-                val text = runCatching { response.bodyAsText() }.getOrDefault("")
-                if (saysAccountDeleted(response.status.value, text)) return@refreshTokens null
-                renewedToken()?.let { BearerTokens(accessToken = it, refreshToken = "") }
-            }
-        }
-    }
+    bearerOfTheCallsAccount(account, tokenOf, renewedAfter)
     HttpResponseValidator {
         validateResponse { response ->
             if (!response.status.isSuccess()) {
@@ -154,24 +133,16 @@ internal fun HttpClientConfig<*>.contributionsClient(onAnswered: () -> Unit = {}
     }
 }
 
-/**
- * Drops the bearer the Auth plugin holds. The plugin keeps what loadTokens
- * returned first (until a 401 renews it), so after the active account
- * changes it would go on sending the previous one's token; the next request
- * after this loads the token of whoever is active then.
- */
-internal fun HttpClient.forgetBearer() {
-    authProvider<BearerAuthProvider>()?.clearToken()
-}
-
 object HttpClientFactory {
-    /** Authenticated client used for every chino-api call. Auth plugin reads
-     *  tokens through [TokenManager] which is multi-account aware — switching
-     *  the active account in AccountStore propagates here without rewiring.
+    /** Authenticated client used for every chino-api call. Each call is the
+     *  account's signed in as it is made ([account]), or the one its
+     *  coroutine is for ([callsOf]), and [tokenManager] gives that account's
+     *  own tokens.
      *  [onAnswered]: a call had its answer, a 2xx - the server is reached. */
     fun create(
         config: AppConfig,
         tokenManager: TokenManager,
+        account: () -> String?,
         onAnswered: () -> Unit = {},
         onAccountDeleted: (bearer: String) -> Unit = {},
     ): HttpClient = HttpClient {
@@ -180,8 +151,9 @@ object HttpClientFactory {
         engine { shareConnections() }
         chinoApiClient(
             apiBaseUrl = config.apiBaseUrl,
-            accessToken = { tokenManager.validAccessToken() },
-            renewedToken = { tokenManager.forceRefresh() },
+            account = account,
+            tokenOf = tokenManager::validAccessTokenOf,
+            renewedAfter = tokenManager::renewedAfter,
             onAnswered = onAnswered,
             onAccountDeleted = onAccountDeleted,
         )
@@ -232,7 +204,7 @@ object HttpClientFactory {
 
     /** Unauthenticated client used by [cloud.nalet.chino.mobile.data.auth.OidcDeviceClient]
      *  for the Keycloak device/token/userinfo endpoints. We can't share the
-     *  authenticated client there because the Auth plugin would attach a
+     *  authenticated client there because it would attach a
      *  Bearer header to the unauthenticated token-exchange call, which
      *  Keycloak rejects with `unauthorized_client`. */
     fun createUnauthenticated(config: AppConfig): HttpClient = HttpClient {
@@ -251,8 +223,8 @@ object HttpClientFactory {
     }
 }
 
-/** A request that carries an account's own bearer ([asAccount]): the auth
- *  plugin neither replaces it nor renews it with the one signed in now's. */
+/** A request that carries an account's own bearer ([asAccount]): the client
+ *  neither replaces nor renews it. */
 internal val AccountBearer = io.ktor.util.AttributeKey<String>("chino-account-bearer")
 
 /** Keeps no answer on disk: no HTTP cache under the engine - an addon's

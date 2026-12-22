@@ -132,7 +132,7 @@ class ApiErrorsTest {
 
     @Test
     fun aSignInTheAuthPluginRenewsIsNoError() = runTest {
-        // The check sees the answer after the Auth plugin's refresh-and-retry.
+        // The check sees the answer after the renewal and the repeat.
         val server = FakeServer(accessToken = { "old" }, renewedToken = { "new" }) { request ->
             if (request.headers[HttpHeaders.Authorization] == "Bearer new") respondJson("""{"position_sec":1834}""")
             else respondText("no subject\n", HttpStatusCode.Unauthorized)

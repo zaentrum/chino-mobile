@@ -3,11 +3,13 @@ package cloud.nalet.chino.mobile.data.downloads
 import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.api.ProgressBody
+import cloud.nalet.chino.mobile.data.api.callsOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -314,7 +316,7 @@ internal val SERVER_DOWN = 502..504
 class ProgressSync(
     private val queue: ProgressQueue,
     /** POSTs a position, with [bearer] - the account's own - where given,
-     *  else as the account signed in now. */
+     *  else as the account its coroutine is for (callsOf). */
     private val post: suspend (itemId: String, body: ProgressBody, bearer: String?) -> Unit,
     /** The account signed in now, or null. */
     private val account: suspend () -> String?,
@@ -490,7 +492,11 @@ class ProgressSync(
         // A queued position goes with its age now: the server writes it only
         // over an older one (chino-api's played_ms_ago).
         val age = if (queued) (now() - p.atMs).coerceAtLeast(0L) else null
-        post(p.itemId, ProgressBody(positionSec = p.positionSec, durationSec = p.durationSec, playedMsAgo = age), bearer)
+        // Without a bearer of its own given, the client's - of the account
+        // that played it all the same.
+        withContext(callsOf(p.accountId)) {
+            post(p.itemId, ProgressBody(positionSec = p.positionSec, durationSec = p.durationSec, playedMsAgo = age), bearer)
+        }
         onReach(true)
         SendOutcome.Sent
     } catch (e: CancellationException) {
@@ -504,7 +510,9 @@ class ProgressSync(
     private suspend fun sendWatched(m: WatchedMark, bearer: String?, queued: Boolean): SendOutcome = try {
         // A queued mark goes with its age, as a queued position does: the
         // server marks it watched when it was finished.
-        postWatched(m.itemId, bearer, if (queued) (now() - m.atMs).coerceAtLeast(0L) else null)
+        withContext(callsOf(m.accountId)) {
+            postWatched(m.itemId, bearer, if (queued) (now() - m.atMs).coerceAtLeast(0L) else null)
+        }
         onReach(true)
         SendOutcome.Sent
     } catch (e: CancellationException) {

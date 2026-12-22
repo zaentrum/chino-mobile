@@ -3,7 +3,6 @@ package cloud.nalet.chino.mobile.data.downloads
 import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.api.FakeServer
 import cloud.nalet.chino.mobile.data.api.ProgressBody
-import cloud.nalet.chino.mobile.data.api.forgetBearer
 import cloud.nalet.chino.mobile.data.api.respondJson
 import cloud.nalet.chino.mobile.data.api.respondText
 import io.ktor.http.HttpHeaders
@@ -209,7 +208,6 @@ class ProgressSyncTest {
     private val bearers = mutableListOf<String?>()
     private val refused = mutableListOf<String>()
     private var switchToBenAfterFirstPost = false
-    private var forgetBearer = false
     private val server = FakeServer(accessToken = { account?.let { "token-of-$it" } }) { request ->
         if (!serverUp) throw IOException("no connection")
         bearers += request.headers[HttpHeaders.Authorization]
@@ -223,12 +221,8 @@ class ProgressSyncTest {
         if (id == "gone") return@FakeServer respondText("not found", HttpStatusCode.NotFound)
         val body = (request.body as io.ktor.http.content.TextContent).text
         posted += id to lenient.decodeFromString(ProgressBody.serializer(), body)
-        // Another account picked while the flush is on its way - and the
-        // client's own bearer forgotten, as the app does on a switch.
-        if (switchToBenAfterFirstPost && posted.size == 1) {
-            account = "ben"
-            forgetBearer = true
-        }
+        // Another account picked while the flush is on its way.
+        if (switchToBenAfterFirstPost && posted.size == 1) account = "ben"
         respondJson("{}")
     }
     private var clock = 1_000L
@@ -238,13 +232,7 @@ class ProgressSyncTest {
 
     private fun TestScope.sync(store: ProgressBookStore) = ProgressSync(
         queue = ProgressQueue(store),
-        post = { id, body, bearer ->
-            if (forgetBearer) {
-                server.http.forgetBearer()
-                forgetBearer = false
-            }
-            server.api.postProgress(id, body, bearer)
-        },
+        post = { id, body, bearer -> server.api.postProgress(id, body, bearer) },
         account = { account },
         server = { SERVER },
         scope = this,
@@ -298,9 +286,6 @@ class ProgressSyncTest {
         // now: her player's last position and its watched mark go to nobody,
         // at once or later.
         account = "ben"
-        // The client's bearer forgotten, as the app does when another
-        // account is signed in: his, from the next request.
-        forgetBearer = true
         bearers.clear()
         assertNull(s.saveNow("film", 610, 5_400, openedFor = "anna"))
         assertNull(s.markWatchedNow("film", openedFor = "anna"))

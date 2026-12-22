@@ -62,8 +62,6 @@ class RefusalAfterASignInTest {
 
     /** Each way a renewal is asked for: what its caller gets. */
     private val ways: List<Pair<String, suspend (TokenManager) -> String?>> = listOf(
-        "the request's token" to { it.validAccessToken() },
-        "the token after a 401" to { it.forceRefresh() },
         "the account's token" to { it.validAccessTokenOf("mia") },
         "the account's token after a 401" to { it.renewedAfter("mia", "access-1") },
     )

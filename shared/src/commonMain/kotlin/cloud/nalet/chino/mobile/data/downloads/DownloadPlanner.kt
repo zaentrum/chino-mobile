@@ -4,6 +4,8 @@ import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.api.ChinoApi
 import cloud.nalet.chino.mobile.data.api.PlayInfo
+import cloud.nalet.chino.mobile.data.api.callAccountOr
+import cloud.nalet.chino.mobile.data.api.callsOf
 import cloud.nalet.chino.mobile.data.auth.withoutStreamToken
 import cloud.nalet.chino.mobile.feedback.BugReporter
 import cloud.nalet.chino.mobile.feedback.backgroundFailures
@@ -59,16 +61,19 @@ class DownloadPlanner(
     private val apiBase: () -> String,
     private val caps: () -> String,
     private val now: () -> Long = { currentTimeMillis() },
+    /** The account signed in now; null for nobody. */
+    private val account: () -> String? = { null },
     /** Where a failure of its scope's that no job caught is reported
      *  ([backgroundFailures]); null: nowhere. */
     reporter: () -> BugReporter? = { null },
 ) {
     private class Probe(val info: PlayInfo, val masterText: String?, val masterUrl: String?, val at: Long)
 
+    /** What was read, per account and title ([keyOf]). */
     private val probes = HashMap<String, Probe>()
     private val lock = Mutex()
 
-    /** The reads under way, one per title: a season's control and its rows
+    /** The reads under way, one per account and title: a season's control and its rows
      *  ask for the same episodes at once, and share each answer. */
     private val inFlight = HashMap<String, Deferred<Probe>>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + backgroundFailures("DownloadPlanner", reporter))
@@ -133,25 +138,31 @@ class DownloadPlanner(
     }
 
     private suspend fun countable(itemId: String): Downloadability {
-        known(itemId)?.let { return it }
+        val key = keyOf(itemId)
+        known(key)?.let { return it }
         // A read of it under way - its size, its download - answers it too.
-        lock.withLock { inFlight[itemId]?.takeIf { it.isActive } }?.let { return downloadability(it.await().info) }
+        lock.withLock { inFlight[key]?.takeIf { it.isActive } }?.let { return downloadability(it.await().info) }
         return countGate.withPermit {
             // Answered while this one waited its turn: by another count, or
             // by a read.
-            known(itemId) ?: run {
+            known(key) ?: run {
                 val caps = caps()
                 val info = api.playInfo(itemId, caps = caps.ifEmpty { null }, timeoutMs = PLAY_INFO_WAIT_MS)
-                downloadability(info).also { d -> lock.withLock { counted[itemId] = d to now() } }
+                downloadability(info).also { d -> lock.withLock { counted[key] = d to now() } }
             }
         }
     }
 
-    /** Whether [itemId] can come along, as a probe or a count kept it; null
-     *  where neither has, or long enough ago to ask again. */
-    private suspend fun known(itemId: String): Downloadability? = lock.withLock {
-        probes[itemId]?.takeIf { now() - it.at < CACHE_MS }?.let { return@withLock downloadability(it.info) }
-        counted[itemId]?.takeIf { now() - it.second < CACHE_MS }?.first
+    /** Where what was read of [itemId] is kept: each account's own - one may
+     *  be refused a title that another may watch, and a read under way is
+     *  answered to the account it was made for. */
+    private suspend fun keyOf(itemId: String): String = callAccountOr(account).orEmpty() + "|" + itemId
+
+    /** Whether the title kept at [key] can come along, as a probe or a count
+     *  kept it; null where neither has, or long enough ago to ask again. */
+    private suspend fun known(key: String): Downloadability? = lock.withLock {
+        probes[key]?.takeIf { now() - it.at < CACHE_MS }?.let { return@withLock downloadability(it.info) }
+        counted[key]?.takeIf { now() - it.second < CACHE_MS }?.first
     }
 
     /** Everything a download of [itemId] at [quality] keeps, for the
@@ -228,9 +239,10 @@ class DownloadPlanner(
 
     /** Forgets what was read of [itemId]: it is asked for again. */
     suspend fun forget(itemId: String) {
+        val key = keyOf(itemId)
         lock.withLock {
-            probes.remove(itemId)
-            counted.remove(itemId)
+            probes.remove(key)
+            counted.remove(key)
         }
     }
 
@@ -238,14 +250,16 @@ class DownloadPlanner(
      *  as this device is served them; kept for [CACHE_MS], or read again
      *  when [fresh]. */
     private suspend fun probe(itemId: String, fresh: Boolean = false): Probe {
+        val key = keyOf(itemId)
+        val whose = callsOf(callAccountOr(account))
         val ask = lock.withLock {
-            if (!fresh) probes[itemId]?.takeIf { now() - it.at < CACHE_MS }?.let { return it }
-            inFlight[itemId]?.takeIf { it.isActive } ?: scope.async { read(itemId) }.also { inFlight[itemId] = it }
+            if (!fresh) probes[key]?.takeIf { now() - it.at < CACHE_MS }?.let { return it }
+            inFlight[key]?.takeIf { it.isActive } ?: scope.async(whose) { read(itemId, key) }.also { inFlight[key] = it }
         }
         return try {
             ask.await()
         } finally {
-            lock.withLock { if (inFlight[itemId] === ask && !ask.isActive) inFlight.remove(itemId) }
+            lock.withLock { if (inFlight[key] === ask && !ask.isActive) inFlight.remove(key) }
         }
     }
 
@@ -257,7 +271,7 @@ class DownloadPlanner(
         api.hlsMaster(signed) to withoutStreamToken(signed)
     }
 
-    private suspend fun read(itemId: String): Probe {
+    private suspend fun read(itemId: String, key: String): Probe {
         return gate.withPermit {
             val caps = caps()
             // Not the player's budget: a server whose storage is slow can
@@ -273,7 +287,7 @@ class DownloadPlanner(
                 text = api.hlsMaster(signed)
                 url = withoutStreamToken(signed)
             }
-            Probe(info, text, url, now()).also { p -> lock.withLock { probes[itemId] = p } }
+            Probe(info, text, url, now()).also { p -> lock.withLock { probes[key] = p } }
         }
     }
 

@@ -88,8 +88,7 @@ interface AccountStore {
         val openWithoutItsCode: Boolean = false,
     )
 
-    /** Ktor `Auth` plugin loadTokens hook — runs on dispatcher threads,
-     *  blocking IO on the storage is fine here. */
+    /** The active account's token as it is held, never renewed. */
     fun currentAccessTokenBlocking(): String?
 
     /** Replaces just the token fields on the named account; preserves

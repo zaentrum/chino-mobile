@@ -2,11 +2,15 @@ package cloud.nalet.chino.mobile.data.auth
 
 import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.api.ChinoApi
+import cloud.nalet.chino.mobile.data.api.callAccountOr
+import cloud.nalet.chino.mobile.data.api.callsOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.concurrent.Volatile
 
 /**
  * Caches the chino-api-minted `?stream=` HMAC token across all consumers
@@ -18,16 +22,15 @@ import kotlinx.coroutines.sync.withLock
  * [valid()] instead of a blocking one — Ktor's flow doesn't need the sync
  * helper that OkHttp's interceptor contract forces on us in TV.
  *
- * Token rotation on user switch is implicit: switching the active account in
- * [AccountStore.setActive] doesn't tear this manager down, but the next
- * mintStreamToken call will use the new user's bearer (the TokenManager's
- * Auth plugin reads from the same AccountStore). Stale tokens for the
- * previous user expire on the 6 h TTL — pre-prod follow-up is to clear
- * [_current] explicitly on account switch so the next valid() call mints
- * fresh.
+ * A token is one account's: it is minted for, and given to, the account the
+ * caller asks for - the one signed in, or the one its coroutine is for
+ * ([callsOf]) - and only the signed-in account's is kept in [current]. One
+ * that arrives after another account was chosen goes to its caller alone.
  */
 class StreamTokenManager(
     private val api: ChinoApi,
+    /** The account signed in now; null for nobody. */
+    private val account: () -> String? = { null },
     /** The wall clock the token's life is told by - not a monotonic one,
      *  which stands still while the device sleeps. Tests pass their own. */
     private val now: () -> Long = { currentTimeMillis() },
@@ -36,6 +39,10 @@ class StreamTokenManager(
     private val _current = MutableStateFlow<String?>(null)
     val current: StateFlow<String?> = _current.asStateFlow()
     private var expiresAtEpochMillis: Long = 0L
+
+    /** The account [current] was minted for. */
+    @Volatile
+    private var heldFor: String? = null
 
     /** Returns a valid stream token, minting if expired or missing. Callers
      *  are coroutine-scoped (the player VM, Coil's interceptor on a worker
@@ -54,24 +61,30 @@ class StreamTokenManager(
      */
     suspend fun validFor(lifeMs: Long): String {
         val need = lifeMs.coerceAtMost(TOKEN_LIFE_MS - SLACK_MS)
-        lasting(need)?.let { return it }
+        val who = callAccountOr(account)
+        lasting(need, who)?.let { return it }
         return mutex.withLock {
-            lasting(need)?.let { return@withLock it }
-            val resp = api.mintStreamToken()
+            lasting(need, who)?.let { return@withLock it }
+            val resp = withContext(callsOf(who)) { api.mintStreamToken() }
+            // Another account signed in since, or asked for beside the one
+            // signed in: nothing of its screens is signed with this one.
+            if (account() != who) return@withLock resp.token
             // chino-api's tokens live 6 h (streamTokenTTL). Counted from
             // when this one arrived, by this device's clock - the server's
             // expires_at is its own clock's.
             expiresAtEpochMillis = now() + TOKEN_LIFE_MS
+            heldFor = who
             _current.value = resp.token
             resp.token
         }
     }
 
-    /** The current token, when it has more than [SLACK_MS] of its life left
+    /** The current token, when it is [who]'s and has more than [SLACK_MS] of its life left
      *  now and [lifeMs] at least. Past [SLACK_MS] the next one is minted,
      *  while links still signed with this one keep working for those last
      *  minutes. */
-    private fun lasting(lifeMs: Long): String? {
+    private fun lasting(lifeMs: Long, who: String?): String? {
+        if (heldFor != who) return null
         val left = expiresAtEpochMillis - now()
         return _current.value?.takeIf { left > SLACK_MS && left >= lifeMs }
     }

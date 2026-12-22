@@ -12,6 +12,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.AppContainer
+import cloud.nalet.chino.mobile.data.api.callsOf
 import cloud.nalet.chino.mobile.data.api.readableRetryAfter
 import cloud.nalet.chino.mobile.data.auth.StreamTokenManager
 import cloud.nalet.chino.mobile.feedback.backgroundFailures
@@ -406,7 +407,7 @@ internal object ChinoCast {
      * shown in the bar's place. Asked from a screen, it starts casting's
      * service first: the TV may take long, and the phone be locked meanwhile.
      */
-    suspend fun load(input: CastMediaInput): CastLoadResult = scope.async {
+    suspend fun load(input: CastMediaInput): CastLoadResult = scope.async(callsOf(activeAccountId)) {
         if (connectedSession() == null) return@async CastLoadResult.Ended
         _failure.value = null
         failing = false
@@ -493,7 +494,7 @@ internal object ChinoCast {
     /** Its links signed anew where they run out ([CastLoader.renewLinks]);
      *  a reload that fails ends as a recovery that does. */
     private fun renew() {
-        scope.launch {
+        scope.launch(callsOf(activeAccountId)) {
             val renewal = busyWith { runCatching { loader.renewLinks(Tv) }.getOrNull() }
             if (renewal is CastRenewal.Failed) fail(renewal.failure)
         }
@@ -517,7 +518,7 @@ internal object ChinoCast {
             activeTrackIds = base?.activeTrackIds.orEmpty(),
         )
         recovering = true
-        scope.launch {
+        scope.launch(callsOf(activeAccountId)) {
             val failure = busyWith {
                 try {
                     loader.recover(Tv, at, report)
@@ -635,8 +636,8 @@ internal object ChinoCast {
         runCatching { client()?.requestStatus() }
     }
 
-    /** One position write, for the account it is of - refused once another
-     *  is signed in, and while the account's writes are held (it is being
+    /** One position write, for the account it is of - none is begun once
+     *  another is signed in, or while the account's writes are held (it is being
      *  deleted). */
     private fun write(w: CastProgressWrite) {
         val c = container ?: return
@@ -645,27 +646,17 @@ internal object ChinoCast {
         keepAliveChanged()
         c.appScope.launch {
             try {
-                // Once more as it goes out: the request carries the bearer of
-                // whoever is signed in then, and none goes for an account
-                // being deleted.
-                if (w.accountId == activeAccountId && w.accountId != held) {
-                    // With the account's own bearer, and only while it is
-                    // the one signed in - never the shared client's, which
-                    // may be the next account's by the time it goes out.
-                    val bearer = runCatching { c.tokenManager.validAccessToken() }.getOrNull()
-                        ?.takeIf { c.accountStore.snapshotBlocking().activeAccount?.id == w.accountId }
+                // Once more as it goes out: none goes for an account being
+                // deleted, or gone from the phone. One chosen in its place
+                // meanwhile changes nothing: the write is still the
+                // account's that cast.
+                if (w.accountId != held && c.accountStore.snapshotBlocking().accounts.any { it.id == w.accountId }) {
                     // Newer than any position of the title the phone still
                     // keeps from playing it without the server: that one
                     // goes, and a download of it resumes here where the TV
                     // is.
-                    if (bearer != null) {
-                        val sent = writeCastProgress(w, { id, body -> c.chinoApi.postProgress(id, body, bearer) }, c.progressSync)
-                        if (sent && w.final) CastEvents.keptPositionOf(w.itemId)
-                    } else {
-                        // No bearer now (a renewal with no answer): the last
-                        // position is kept, and goes once it can.
-                        runCatching { keepForLater(w, c.progressSync) }
-                    }
+                    val sent = sendCastProgress(w, c.tokenManager::validAccessTokenOf, c.chinoApi::postProgress, c.progressSync)
+                    if (sent && w.final) CastEvents.keptPositionOf(w.itemId)
                 }
             } finally {
                 _writing.update { it - 1 }
@@ -678,7 +669,8 @@ internal object ChinoCast {
     private suspend fun awaitWriter(): CastWriter? =
         writer.value ?: withTimeoutOrNull(WRITER_WAIT_MS) { writer.filterNotNull().first() }
 
-    /** A token for the TV's links: one that lives as long as a token is
+    /** A token for the TV's links, of the account that casts ([callsOf], as
+     *  the load, the renewal or the recovery began): one that lives as long as a token is
      *  minted for, near enough ([StreamTokenManager.validFor]); [fresh], the
      *  current one turned down, minted anew. */
     private suspend fun tvToken(fresh: Boolean): CastToken {

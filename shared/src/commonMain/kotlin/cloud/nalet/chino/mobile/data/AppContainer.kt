@@ -20,7 +20,7 @@ import cloud.nalet.chino.mobile.data.model.acceptLanguage
 import cloud.nalet.chino.mobile.preferredLanguageTags
 import cloud.nalet.chino.mobile.data.api.ChinoApi
 import cloud.nalet.chino.mobile.data.api.HttpClientFactory
-import cloud.nalet.chino.mobile.data.api.forgetBearer
+import cloud.nalet.chino.mobile.data.api.callAccountOr
 import cloud.nalet.chino.mobile.data.auth.AccountStore
 import cloud.nalet.chino.mobile.data.auth.OidcDeviceClient
 import cloud.nalet.chino.mobile.data.auth.OidcDiscovery
@@ -199,16 +199,12 @@ class AppContainer(
             // Invalidate the stream token whenever the active user changes
             // so poster/player URLs the next screen renders are signed for
             // the new user — the old token is HMAC-bound to the previous
-            // Keycloak sub and chino-stream would reject it. The bearer the
-            // HTTP client holds goes too: the Auth plugin keeps the first
-            // one it loaded (or none, loaded while nobody was signed in) and
-            // would send it on the new user's requests.
+            // Keycloak sub and chino-stream would reject it.
             appScope.launch {
                 var seen: String? = store.snapshotBlocking().activeAccount?.id
                 store.activeAccountId.collect { id ->
                     if (id != seen) {
                         streamTokenManager.invalidate()
-                        http.forgetBearer()
                         seen = id
                     }
                 }
@@ -216,8 +212,8 @@ class AppContainer(
         }
     }
 
-    /** Unauthenticated client for the OIDC token / userinfo endpoints. Can't share the authenticated client because the Auth
-     *  plugin would attach a Bearer header to the unauthenticated token
+    /** Unauthenticated client for the OIDC token / userinfo endpoints. Can't share the authenticated client because it
+     *  would attach a Bearer header to the unauthenticated token
      *  exchange, which Keycloak rejects with `unauthorized_client`. */
     private val unauthHttp: HttpClient by lazy { HttpClientFactory.createUnauthenticated(config) }
 
@@ -261,11 +257,12 @@ class AppContainer(
         TokenManager(accountStore, oidcDeviceClient, appScope, mayRenew = { it !in answeredDeleted.value })
     }
 
-    /** Authenticated client — every chino-api call routes through here. A
+    /** Authenticated client — every chino-api call routes through here, for
+     *  the account it was made for. A
      *  401 `account_deleted` signs out the account whose bearer the request
      *  carried ([accountDeletedWith]). */
     val http: HttpClient by lazy {
-        HttpClientFactory.create(config, tokenManager, onAnswered = ::serverAnswered, onAccountDeleted = ::accountDeletedWith)
+        HttpClientFactory.create(config, tokenManager, ::accountNow, onAnswered = ::serverAnswered, onAccountDeleted = ::accountDeletedWith)
     }
 
     /**
@@ -284,7 +281,7 @@ class AppContainer(
 
     val chinoApi: ChinoApi by lazy { ChinoApi(http) }
 
-    val streamTokenManager: StreamTokenManager by lazy { StreamTokenManager(chinoApi) }
+    val streamTokenManager: StreamTokenManager by lazy { StreamTokenManager(chinoApi, ::accountNow) }
 
     val settings: SettingsStore by lazy { settingsStoreFactory.create() }
 
@@ -324,6 +321,15 @@ class AppContainer(
 
     /** The account signed in now: the one a press made now is for. */
     internal fun accountNow(): String? = accountStore.snapshotBlocking().activeAccount?.id
+
+    /** Who a download worked out here is for: the account it was asked for
+     *  ([cloud.nalet.chino.mobile.data.api.callsOf]), else the one signed in
+     *  now, on the connected server. Null for nobody, or for an account that
+     *  has left the phone since. */
+    internal suspend fun callOwner(): Owner? {
+        val id = callAccountOr(::accountNow) ?: return null
+        return Owner(serverBase, id).takeIf { accountStore.snapshotBlocking().accounts.any { it.id == id } }
+    }
 
     /** The likes and watchlist flag; what a press writes goes for the
      *  account of the press, with its own token, and nothing once another
@@ -440,7 +446,7 @@ class AppContainer(
      *  it opens. Asked for by the poll beside the navigator
      *  (ui/notices/NoticesPolling), which forgets them whenever the
      *  signed-in account changes. */
-    val notices: NoticesRepository by lazy { NoticesRepository(chinoApi, appScope) }
+    val notices: NoticesRepository by lazy { NoticesRepository(chinoApi, appScope, account = ::accountNow) }
 
     /** portal-api's contribution routes on this server's origin, with the
      *  bearer each call is given and no redirect followed. A 2xx of theirs
@@ -583,13 +589,8 @@ class AppContainer(
     /** chino-api answered a request that went out with [bearer] that its
      *  account is deleted (401 `account_deleted`): that account - the one
      *  whose token it is, or was until it was renewed - while it is on this
-     *  phone, is signed out on the app's scope. The bearer the client holds
-     *  goes at once: after that answer the Auth plugin holds none, and a
-     *  request sent without one until the sign-out ends would be answered a
-     *  plain 401 and renew a token; the next request loads the token of the
-     *  account signed in then. */
+     *  phone, is signed out on the app's scope. */
     private fun accountDeletedWith(bearer: String) {
-        http.forgetBearer()
         val accountId = tokenManager.accountOf(bearer) ?: return
         answeredDeleted.update { it + accountId }
         appScope.launch {
@@ -628,8 +629,7 @@ class AppContainer(
      * positions and watched marks, sent or not; where it was the account
      * signed in, nobody is signed in after it - who's watching follows, or
      * sign in where nobody is left - and what the process still holds for it
-     * goes as well — the bearer the HTTP client keeps (it would ride on the
-     * next requests, whoever signs in next), the stream token, and the
+     * goes as well — the stream token, and the
      * watchlist, likes and lists cached for it. Whether it was the account
      * signed in, as the store says, removing it.
      */
@@ -655,7 +655,6 @@ class AppContainer(
         // Its list of what the addons add, too (19.8).
         contributions.forget(accountId)
         if (!wasActive) return false
-        http.forgetBearer()
         streamTokenManager.invalidate()
         userFlags.clear()
         watchlists.clear()
@@ -670,6 +669,7 @@ class AppContainer(
             api = chinoApi,
             staticContext = deviceStaticContext,
             pendingStore = pendingReportStore,
+            account = { telemetry.activeAccount },
         )
     }
 
@@ -695,13 +695,14 @@ class AppContainer(
             apiBase = { serverBase },
             caps = { downloadsPlatform?.downloadCaps().orEmpty() },
             reporter = { bugReporter },
+            account = ::accountNow,
         )
     }
 
     /** Downloads asked for on a page: worked out and started in the app's
      *  scope, so leaving the page stops none of them. */
     val downloadStarts: DownloadStarts by lazy {
-        DownloadStarts(appScope) { itemId ->
+        DownloadStarts(appScope, ::accountNow) { itemId ->
             val d = downloads ?: return@DownloadStarts null
             val prefs = settings.flow.first()
             when (

@@ -4,6 +4,7 @@ import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.api.ChinoApi
 import cloud.nalet.chino.mobile.data.api.TelemetryBatch
 import cloud.nalet.chino.mobile.data.api.TelemetryEvent
+import cloud.nalet.chino.mobile.data.api.callsOf
 import cloud.nalet.chino.mobile.feedback.withoutQuotedAnswers
 import kotlin.concurrent.Volatile
 import kotlin.random.Random
@@ -46,15 +47,20 @@ class Telemetry(
     @Volatile private var accountIdSnapshot: String? = null
     fun setActiveAccount(id: String?) { accountIdSnapshot = id }
 
+    /** The active account as last heard of; null before that. Read without
+     *  a touch of the account store, which may not be built yet. */
+    internal val activeAccount: String? get() = accountIdSnapshot
+
     /** Fire an event. Doesn't block — schedules a fire-and-forget POST that
      *  swallows failures (chino-api's /v1/play/events is best-effort
      *  logging). No event carries an answer the decoder's words quote
      *  ([withoutQuotedAnswers]). */
     fun event(kind: String, itemId: String? = null, extra: Map<String, String> = emptyMap()) {
+        val account = accountIdSnapshot
         val payload = buildMap<String, String> {
             putAll(staticContext)
             put("session_uptime_ms", (currentTimeMillis() - sessionStartMs).toString())
-            accountIdSnapshot?.let { put("account_id", it) }
+            account?.let { put("account_id", it) }
             extra.forEach { (key, value) -> put(key, withoutQuotedAnswers(value)) }
         }
         val ev = TelemetryEvent(
@@ -63,7 +69,8 @@ class Telemetry(
             itemId = itemId,
             payload = payload,
         )
-        appScope.launch {
+        // Sent as the account it names.
+        appScope.launch(callsOf(account)) {
             runCatching {
                 api.postTelemetry(TelemetryBatch(sessionId = sessionId, events = listOf(ev)))
             }
