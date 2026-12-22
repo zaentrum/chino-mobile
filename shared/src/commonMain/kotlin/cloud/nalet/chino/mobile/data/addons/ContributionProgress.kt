@@ -190,16 +190,14 @@ fun shareText(share: Double, numbers: NumberForm): String {
     return numbers.percent(shown.toInt())
 }
 
-private val UNITS = listOf("byte", "kB", "MB", "GB", "TB")
+/** What stands before the byte's symbol, a unit a thousand apart. */
+private val PREFIXES = listOf("", "k", "M", "G", "T")
 
-/** The unit a number of bytes is written in (an index into [UNITS]). */
+/** The unit a number of bytes is written in (an index into [PREFIXES]): the
+ *  next one up once it would round to a thousand. */
 private fun unitOf(bytes: Double): Int {
     var i = 0
-    var step = 1_000.0
-    while (i < UNITS.size - 1 && bytes >= step) {
-        i++
-        step *= 1_000
-    }
+    while (i < PREFIXES.size - 1 && rounded(bytes / stepOf(i)) >= 1_000) i++
     return i
 }
 
@@ -211,10 +209,14 @@ private fun stepOf(unit: Int): Double {
 
 private const val UNIT_GAP = ' '
 
+/** A written number with its unit, the two kept together. */
+private fun withUnit(number: String, unit: Int, numbers: NumberForm): String =
+    "$number$UNIT_GAP${PREFIXES[unit]}${numbers.byteSymbol}"
+
 /** A number of bytes: "2.2 GB", "512 kB". */
 fun bytesText(bytes: Double, numbers: NumberForm): String {
     val u = unitOf(bytes)
-    return "${digits(bytes / stepOf(u), numbers)}$UNIT_GAP${UNITS[u]}"
+    return withUnit(digits(bytes / stepOf(u), numbers), u, numbers)
 }
 
 /** The bytes done of the bytes in all, in the unit of the whole: "1.4 of 2.2 GB". */
@@ -222,10 +224,11 @@ fun sizeText(done: Double, total: Double, numbers: NumberForm): String {
     val u = unitOf(total)
     val step = stepOf(u)
     val n = total / step
-    // As many digits after the point as the whole shows: "1.0 of 1.6 GB",
-    // "0.8 of 2.1 GB", "3 of 15 GB".
-    val places = if (n < 10 && rounded(n * 10) % 10 != 0L) 1 else 0
-    return "${fixed(done / step, places, numbers)} of ${bytesText(total, numbers)}"
+    // Below 10, both with one digit after the point where either has one:
+    // "1.0 of 1.6 GB", "1.4 of 2.0 GB", "3 of 15 GB". Bytes have none.
+    fun fraction(v: Double) = rounded(v * 10) % 10 != 0L
+    val places = if (n < 10 && u > 0 && (fraction(n) || fraction(done / step))) 1 else 0
+    return "${fixed(done / step, places, numbers)} of ${withUnit(fixed(n, places, numbers), u, numbers)}"
 }
 
 /** Bytes a second: "12 MB/s". */

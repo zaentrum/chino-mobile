@@ -20,6 +20,10 @@ data class NumberForm(val languageTag: String) {
 
     /** A whole percent: "62%", in German "62 %". */
     fun percent(percent: Int): String = formatPercent(percent, languageTag)
+
+    /** The byte's symbol, as in "512 B" and "2.2 GB": French counts in
+     *  octets ("o", "Go"). */
+    val byteSymbol: String get() = if (languageTag.substringBefore('-').substringBefore('_').lowercase() == "fr") "o" else "B"
 }
 
 /** The number form of the phone's language, the first it prefers. */
