@@ -60,6 +60,13 @@ class CodeExchangeAnswersTest {
     }
 
     @Test
+    fun aSuccessWithAnEmptyAccessTokenSignsNobodyIn() = runTest {
+        val said = "Code exchange failed: HTTP 200 without readable tokens"
+        assertEquals(said, words(200, """{"access_token":"","refresh_token":"secret-2","expires_in":300}"""))
+        assertEquals(said, words(200, """{"access_token":" ","refresh_token":"secret-2","expires_in":300}"""))
+    }
+
+    @Test
     fun aSuccessThatCannotBeReadCarriesNoCauseThatQuotesIt() = runTest {
         val body = """{"access_token":"secret-1","expires_in":"soon"}"""
         assertFalse("secret-1" in failure(200, body).stackTraceToString())

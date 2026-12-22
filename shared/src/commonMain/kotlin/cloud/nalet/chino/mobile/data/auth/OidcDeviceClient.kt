@@ -80,7 +80,7 @@ class OidcDeviceClient(
         val text = response.bodyAsText()
         // The decoder's own words quote the answer, the tokens in it with
         // them: neither said nor kept as the cause.
-        val tok = runCatching { json.decodeFromString(TokenResponse.serializer(), text) }.getOrNull()
+        val tok = readableTokens(text)
             ?: error("Code exchange failed: HTTP ${response.status.value} without readable tokens")
         return Tokens(
             accessToken = tok.accessToken,
@@ -126,7 +126,7 @@ class OidcDeviceClient(
             if (refusesTheGrant(status, text)) return null
             throw SignInNotAnswered("the sign-in service answered HTTP $status, which refuses no grant")
         }
-        val tok = runCatching { json.decodeFromString(TokenResponse.serializer(), text) }.getOrNull()
+        val tok = readableTokens(text)
             ?: throw SignInNotAnswered("the sign-in service's HTTP $status carries no tokens")
         return Tokens(
             accessToken = tok.accessToken,
@@ -137,6 +137,14 @@ class OidcDeviceClient(
             expiresAtEpochMillis = currentTimeMillis() + tok.expiresIn * 1000L,
         )
     }
+
+    /** The tokens a success of the token endpoint carries: null where [text]
+     *  is no token response, or its access token is empty. An empty refresh
+     *  token is none. */
+    private fun readableTokens(text: String): TokenResponse? =
+        runCatching { json.decodeFromString(TokenResponse.serializer(), text) }.getOrNull()
+            ?.takeIf { it.accessToken.isNotBlank() }
+            ?.let { it.copy(refreshToken = it.refreshToken?.takeIf(String::isNotBlank)) }
 
     /** Whether the token endpoint's answer [status] with [text] says the
      *  refresh token no longer holds: the OAuth error `invalid_grant` (RFC

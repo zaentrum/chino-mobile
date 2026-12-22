@@ -226,6 +226,12 @@ class SignInServerErrorTest {
         assertNoAnswerAndNobodySignedOut { MockResponse().setResponseCode(401) }
 
     @Test
+    fun aSuccessWithAnEmptyAccessTokenLeavesTheAccountSignedInAndALaterRenewalIsKept() =
+        assertNoAnswerAndNobodySignedOut {
+            MockResponse().setHeader("Content-Type", "application/json").setBody("""{"access_token":"","refresh_token":"","expires_in":300}""")
+        }
+
+    @Test
     fun issue92_a401InvalidGrantStillLeadsToTheSignIn() {
         signIn = { refused(401, "invalid_grant") }
         val c = phone()

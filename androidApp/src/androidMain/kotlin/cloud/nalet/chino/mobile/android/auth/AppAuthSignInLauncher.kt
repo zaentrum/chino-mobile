@@ -107,7 +107,7 @@ class AppAuthSignInLauncher private constructor(
                 ex != null -> deferred.complete(
                     SignInResult.Error(ex.errorDescription ?: ex.error ?: "token exchange failed"),
                 )
-                else -> deferred.complete(SignInResult.Error("token exchange returned no token"))
+                else -> deferred.complete(SignInResult.Error("Code exchange failed without readable tokens"))
             }
         }
     }

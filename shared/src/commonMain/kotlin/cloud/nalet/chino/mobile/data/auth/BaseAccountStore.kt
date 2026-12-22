@@ -70,6 +70,8 @@ abstract class BaseAccountStore : AccountStore {
         // A sign-in says nothing of the code or the cap: what the server
         // said of them last stays until it is asked again.
         val kept = account.copy(
+            // Signed in again without a refresh token: the one it had stays.
+            refreshToken = account.refreshToken?.takeIf(String::isNotBlank) ?: before?.refreshToken,
             lockSet = account.lockSet ?: before?.lockSet,
             capped = account.capped ?: before?.capped,
             limited = account.limited ?: before?.limited,

@@ -107,4 +107,26 @@ class RenewalAnswersTest {
         val kept = client(200, """{"access_token":"access-2","expires_in":300}""").refresh("refresh-1")
         assertEquals("refresh-1", kept?.refreshToken)
     }
+
+    @Test
+    fun aSuccessWithAnEmptyOrNoAccessTokenIsNoAnswer() = runTest {
+        for (body in listOf(
+            """{"access_token":"","refresh_token":"refresh-2","expires_in":300}""",
+            """{"access_token":"  ","refresh_token":"refresh-2","expires_in":300}""",
+            """{"access_token":null,"refresh_token":"refresh-2","expires_in":300}""",
+            """{"refresh_token":"refresh-2","expires_in":300}""",
+        )) {
+            val failure = assertFailsWith<SignInNotAnswered>(body) { client(200, body).refresh("refresh-1") }
+            assertEquals(LoadFailure.NoAnswer, failure.loadFailure(singleThing = false), body)
+        }
+    }
+
+    @Test
+    fun aRenewalWithAnEmptyRefreshTokenKeepsTheOneItHad() = runTest {
+        for (empty in listOf("", " ")) {
+            val renewed = client(200, """{"access_token":"access-2","refresh_token":"$empty","expires_in":300}""").refresh("refresh-1")
+            assertEquals("access-2", renewed?.accessToken)
+            assertEquals("refresh-1", renewed?.refreshToken)
+        }
+    }
 }
