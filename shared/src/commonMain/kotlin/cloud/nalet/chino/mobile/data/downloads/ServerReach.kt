@@ -110,12 +110,13 @@ class ServerReach(
             null
         }
         if (doc == null) return set(Reach.Unreachable)
-        answered()
         val features = doc.features ?: ServerFeatures()
         _features.value = features
         _watchlistKinds.value = features.watchlistKinds
         keep(features.watchlistKinds)
-        return set(Reach.Reachable)
+        set(Reach.Reachable)
+        answered()
+        return Reach.Reachable
     }
 
     /** [on] kept on the device where it isn't yet. The copy is a
@@ -134,8 +135,8 @@ class ServerReach(
 
     /** What another request found: it was answered, or not. */
     fun report(answered: Boolean) {
-        if (answered) answered()
         set(if (answered) Reach.Reachable else Reach.Unreachable)
+        if (answered) answered()
     }
 
     /**
@@ -145,10 +146,9 @@ class ServerReach(
      * True where it was out of reach until now: what waited for it can go.
      */
     fun requestAnswered(): Boolean {
-        answered()
         val was = _state.value
-        if (was == Reach.Reachable) return false
         set(Reach.Reachable)
+        answered()
         return was == Reach.Unreachable
     }
 
