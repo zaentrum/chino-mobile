@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.time.Duration
 
 plugins {
     alias(libs.plugins.android.library)
@@ -186,9 +187,16 @@ android {
 
 // A test that fails shows its whole stack in the build's log (issue 32): the
 // workflow keeps the log, and the first line alone doesn't say which step threw.
+// Each test is named as it starts, and the task has a time limit below the
+// CI job's: a run that hangs fails with the log, and the last test STARTED
+// there is the one it hangs in.
 tasks.withType<Test>().configureEach {
+    timeout.set(Duration.ofMinutes(12))
     testLogging {
-        events(org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED)
+        events(
+            org.gradle.api.tasks.testing.logging.TestLogEvent.STARTED,
+            org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED,
+        )
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     }
 }
