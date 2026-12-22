@@ -1,0 +1,139 @@
+package cloud.nalet.chino.mobile.ui.player
+
+import cloud.nalet.chino.mobile.data.play.OpenPlaySession
+import cloud.nalet.chino.mobile.data.play.OpenedPlaySession
+import cloud.nalet.chino.mobile.data.play.PlayBeat
+import cloud.nalet.chino.mobile.data.play.PlayDevice
+import cloud.nalet.chino.mobile.data.play.PlayOpenings
+import cloud.nalet.chino.mobile.data.play.PlaySession
+import cloud.nalet.chino.mobile.data.play.PlaySessionPort
+import cloud.nalet.chino.mobile.data.play.SessionState
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+
+/** A player screen's one session: kept across its titles, handed to the next
+ *  player, ended as it is left - and ended before a cast opens one. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlayerSessionTest {
+    private val calls = mutableListOf<String>()
+    private var endAnswer: CompletableDeferred<Unit>? = null
+    private var openFails = false
+
+    private val port = object : PlaySessionPort {
+        private var opened = 0
+        override suspend fun open(body: OpenPlaySession): OpenedPlaySession {
+            calls += "open ${body.itemId}"
+            if (openFails) error("no answer")
+            opened++
+            return OpenedPlaySession("s$opened", "pass-$opened")
+        }
+
+        override suspend fun beat(id: String, body: PlayBeat) {
+            calls += "beat $id ${body.itemId}"
+        }
+
+        override suspend fun end(id: String) {
+            endAnswer?.await()
+            calls += "end $id"
+        }
+    }
+
+    private val openings = PlayOpenings()
+
+    private fun TestScope.player(handed: PlaySession? = null) = PlayerSession(
+        open = { itemId, extraId ->
+            PlaySession(
+                port, "play", { PlayDevice("d", "Pocket", "phone") }, "c", backgroundScope, openings,
+                { testScheduler.currentTime }, itemId, extraId,
+            )
+        },
+        handed = handed,
+    )
+
+    @Test
+    fun theNextEpisodeKeepsTheSessionAndNamesItself() = runTest {
+        val first = player()
+        val session = first.of("one", null)
+        runCurrent()
+
+        val handed = first.handOn()
+        first.end()
+        val next = player(handed)
+        assertSame(session, next.of("two", null))
+        runCurrent()
+
+        assertEquals(listOf("open one", "beat s1 two"), calls)
+    }
+
+    @Test
+    fun leftItEndsTheSession() = runTest {
+        val player = player()
+        player.of("one", null)
+        runCurrent()
+
+        player.end()
+        runCurrent()
+
+        assertEquals(listOf("open one", "end s1"), calls)
+        assertNull(player.session.value)
+    }
+
+    @Test
+    fun theCastOpensOnlyOnceThePlayersSessionHasEnded() = runTest {
+        val player = player()
+        player.of("one", null)
+        runCurrent()
+        endAnswer = CompletableDeferred()
+
+        backgroundScope.launch {
+            player.end()?.join()
+            calls += "cast"
+        }
+        runCurrent()
+        assertEquals(listOf("open one"), calls)
+        endAnswer!!.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("open one", "end s1", "cast"), calls)
+    }
+
+    @Test
+    fun aCastThatDidNotStartTakesTheSessionBack() = runTest {
+        val player = player()
+        player.of("one", null)
+        runCurrent()
+        player.end()
+        runCurrent()
+
+        val again = player.of("one", null)
+        runCurrent()
+
+        assertEquals(listOf("open one", "end s1", "open one"), calls)
+        assertEquals("pass-2", again.pass())
+    }
+
+    @Test
+    fun aSessionThatPlaysNoMoreIsReplacedAndNotHandedOn() = runTest {
+        openFails = true
+        val player = player()
+        val session = player.of("one", null)
+        runCurrent()
+        assertEquals(SessionState.None, session.state.value)
+        assertNull(player.handOn())
+
+        openFails = false
+        player.of("one", null)
+        runCurrent()
+
+        assertEquals(listOf("open one", "open one"), calls)
+        assertEquals("pass-1", player.session.value?.pass())
+    }
+}
