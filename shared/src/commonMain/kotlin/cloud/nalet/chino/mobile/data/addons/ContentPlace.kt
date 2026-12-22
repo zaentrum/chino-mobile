@@ -89,7 +89,7 @@ class ContentPlace(
         val was = (before as? ContentRead.Answered)?.content ?: return
         val now = (contentRead as? ContentRead.Answered)?.content ?: return
         if (place != Place.Page) return
-        val said = toldOnRead(thingsOf(was), thingsOf(now), numbers())
+        val said = toldOnRead(was, now, numbers())
         if (said.isNotEmpty()) _told.value = Told(said.joinToString(". "), (_told.value?.at ?: 0) + 1)
     }
 

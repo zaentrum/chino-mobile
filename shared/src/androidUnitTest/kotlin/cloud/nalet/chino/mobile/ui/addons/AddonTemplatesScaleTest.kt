@@ -63,7 +63,7 @@ class AddonTemplatesScaleTest {
     fun anActionsLabelWrapsAndItsSpinnerStandsBeforeIt() {
         compose.setContent {
             Twice {
-                Box(Modifier.width(240.dp)) { AddonActionButton(ask, ButtonLook.Primary, onAction = {}, busy = true) }
+                Box(Modifier.width(240.dp)) { AddonActionButton(ask, ButtonLook.Primary, onAction = { _, _ -> }, busy = true) }
             }
         }
         val label = compose.onNodeWithText(ask.label, useUnmergedTree = true)

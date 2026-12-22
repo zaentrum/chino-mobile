@@ -20,6 +20,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -45,7 +46,7 @@ import androidx.compose.ui.unit.sp
 import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.addons.actionId
 import cloud.nalet.chino.mobile.data.addons.Ago
-import cloud.nalet.chino.mobile.data.addons.rowKeys
+import cloud.nalet.chino.mobile.data.addons.RowKeys
 import cloud.nalet.chino.mobile.data.addons.Card
 import cloud.nalet.chino.mobile.data.addons.CardPlaces
 import cloud.nalet.chino.mobile.data.addons.CardRow
@@ -84,8 +85,9 @@ import cloud.nalet.chino.mobile.utcOffsetMillis
  * templates hand them on.
  */
 
-/** An action pressed, for the slot to run (19.7). */
-typealias OnAction = (ContentAction) -> Unit
+/** An action pressed, for the slot to run (19.7); [there] says, then and
+ *  once its question is answered, whether what it was pressed on still is. */
+typealias OnAction = (action: ContentAction, there: () -> Boolean) -> Unit
 
 /** Whether an action is sent now: its button, or its row's menu, rests. */
 typealias Busy = (ContentAction) -> Boolean
@@ -188,16 +190,22 @@ fun actionsFor(title: String): String = "actions for $title"
  * A row's menu, the design system's action menu: "actions for" and the
  * row's title, with a touch area of 48 dp; each action one item, one the
  * addon marks as a danger in the design system's danger colour. While one of
- * the row's actions is sent ([busy]) it rests: no menu opens.
+ * the row's actions is sent ([busy]) it rests: no menu opens. Opened, it
+ * shows the actions there were then, whatever a read brings, and a press
+ * sends the one shown - unless the row has gone ([there]).
  */
 @Composable
-fun AddonActionMenu(title: String, actions: List<ContentAction>, onAction: OnAction?, busy: Boolean) {
+fun AddonActionMenu(title: String, actions: List<ContentAction>, onAction: OnAction?, busy: Boolean, there: () -> Boolean = { true }) {
     var open by remember { mutableStateOf(false) }
+    var shown by remember { mutableStateOf(actions) }
     Box {
         Box(
             modifier = Modifier
                 .size(48.dp)
-                .clickable(enabled = !busy, role = Role.Button) { open = true }
+                .clickable(enabled = !busy, role = Role.Button) {
+                    shown = actions
+                    open = true
+                }
                 .semantics {
                     contentDescription = actionsFor(title)
                     if (busy) disabled()
@@ -215,14 +223,14 @@ fun AddonActionMenu(title: String, actions: List<ContentAction>, onAction: OnAct
             onDismissRequest = { open = false },
             modifier = Modifier.background(ChinoSurface).border(1.dp, ChinoBorder2, RectangleShape),
         ) {
-            actions.forEach { a ->
+            shown.forEach { a ->
                 DropdownMenuItem(
                     text = {
                         Text(a.label, color = if (a.danger) ChinoWarning else ChinoFg2, fontSize = 13.sp, style = ChinoMono)
                     },
                     onClick = {
                         open = false
-                        onAction?.invoke(a)
+                        onAction?.invoke(a, there)
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                 )
@@ -238,7 +246,7 @@ fun AddonActionMenu(title: String, actions: List<ContentAction>, onAction: OnAct
  * described by the rest.
  */
 @Composable
-fun ListRow(item: ListItem, origin: String?, onOpen: OnOpen?, onAction: OnAction?, busy: Busy?, now: Long) {
+fun ListRow(item: ListItem, origin: String?, onOpen: OnOpen?, onAction: OnAction?, busy: Busy?, now: Long, there: () -> Boolean = { true }) {
     val ago = if (item.time.isNotEmpty()) agoText(item.time, now, ::utcOffsetMillis) else ""
     val since: Ago = { agoText(it, now, ::utcOffsetMillis) }
     val numbers = phoneNumbers()
@@ -320,7 +328,7 @@ fun ListRow(item: ListItem, origin: String?, onOpen: OnOpen?, onAction: OnAction
             }
             if (item.actions.isNotEmpty()) {
                 Box(modifier = Modifier.padding(top = 8.dp)) {
-                    AddonActionMenu(item.title, item.actions, onAction, busy = busy != null && item.actions.any(busy))
+                    AddonActionMenu(item.title, item.actions, onAction, busy = busy != null && item.actions.any(busy), there = there)
                 }
             } else {
                 Box(modifier = Modifier.width(48.dp))
@@ -331,14 +339,20 @@ fun ListRow(item: ListItem, origin: String?, onOpen: OnOpen?, onAction: OnAction
 }
 
 /** `list`: rows of one thing each, up to 50. Each row is drawn under a key
- *  of its own ([rowKeys]), so that across a read its open menu and a screen
- *  reader's place stay with it while rows before it come and go (19.8). */
+ *  of its own ([RowKeys]), so that across a read its open menu and a screen
+ *  reader's place stay with it while rows before it come and go (19.8). A
+ *  press for a row that has gone sends nothing. */
 @Composable
 fun ListTemplate(items: List<ListItem>, origin: String?, onOpen: OnOpen?, onAction: OnAction?, busy: Busy?, now: Long = currentTimeMillis()) {
-    val keys = rowKeys(items)
+    val rows = remember { RowKeys() }
+    val keys = remember(items) { rows.of(items) }
+    DisposableEffect(rows) { onDispose { rows.clear() } }
     Column {
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(ChinoBorder))
-        items.forEachIndexed { i, item -> key(keys[i]) { ListRow(item, origin, onOpen, onAction, busy, now) } }
+        items.forEachIndexed { i, item ->
+            val row = keys[i]
+            key(row) { ListRow(item, origin, onOpen, onAction, busy, now, there = { rows.has(row) }) }
+        }
     }
 }
 
@@ -372,7 +386,7 @@ fun AddonActionButton(action: ContentAction, look: ButtonLook, onAction: OnActio
             .heightIn(min = 48.dp)
             .border(1.dp, border, RectangleShape)
             .background(fill)
-            .clickable(enabled = !busy, role = Role.Button) { onAction?.invoke(action) }
+            .clickable(enabled = !busy, role = Role.Button) { onAction?.invoke(action) { true } }
             .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center,
     ) {

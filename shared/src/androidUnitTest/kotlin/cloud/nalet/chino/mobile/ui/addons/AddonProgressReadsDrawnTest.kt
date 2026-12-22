@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -41,6 +42,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -65,11 +67,15 @@ class AddonProgressReadsDrawnTest {
     @Volatile private var body = list(row("Pioneer One", share = 62))
     private val reads = AtomicInteger()
 
+    /** The bodies of the actions sent. */
+    private val posted = CopyOnWriteArrayList<String>()
+
     private val web = MockWebServer().apply {
         dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
                 return when {
+                    "/actions/" in path -> json("""{"done":{"toast":"done"}}""").also { posted += request.body.readUtf8() }
                     path == "/api/config" -> json("""{"product":"chino","features":{"extensions":true}}""")
                     path == "/api/portal/contributions/chino?schema=1" -> json(LIST).setHeader("ETag", LIST_ETAG)
                     path == "/api/portal/contributions/chino/sample/kept" -> json(body).also { reads.incrementAndGet() }
@@ -225,6 +231,108 @@ class AddonProgressReadsDrawnTest {
         assertFalse(shows("let go of Third"))
         // The same node: what a screen reader was on, it still is.
         assertEquals(place, nodeOf(said))
+    }
+
+    /** A row that opens [open], or nothing, with its buttons [actions]. */
+    private fun rowOf(title: String, open: String?, actions: String, status: String = "on its way") =
+        """{"title": "$title", ${open?.let { """"open": {"item": "$it"}, """ }.orEmpty()}
+            "status": {"state": "information", "text": "$status"}, "actions": [$actions], "progress": {"share": 10}}"""
+
+    private fun button(label: String, id: Int, key: String = "let-go", confirm: String = "") =
+        """{"key": "$key", "label": "$label", "with": {"id": $id}${if (confirm.isEmpty()) "" else ""","confirm": "$confirm""""}}"""
+
+    private fun menuOf(title: String) {
+        compose.onNodeWithContentDescription("actions for $title", useUnmergedTree = true).performClick()
+        compose.waitUntil(10_000) { shows("let go of $title") }
+    }
+
+    private fun press(label: String) = compose.onNode(hasText(label) and hasClickAction()).performClick()
+
+    /** Whether an action was sent, once the app had its turn: its sends run
+     *  on the main thread. */
+    private fun sent(): Boolean {
+        compose.waitForIdle()
+        return posted.isNotEmpty()
+    }
+
+    private fun readNow(vararg rows: String, gone: String) {
+        body = list(*rows)
+        nextRead()
+        compose.waitUntil(10_000) { !shows(gone) }
+    }
+
+    @Test
+    fun issue80_theMenuOfARowThatLeftIsNotHandedToOneThatOpensTheSameThing() {
+        val bravo = rowOf("Bravo", "demo-x", button("let go of Bravo", 2))
+        body = list(rowOf("Alpha", "demo-x", button("let go of Alpha", 1)), bravo)
+        open("Alpha")
+        menuOf("Alpha")
+
+        readNow(bravo, gone = "Alpha")
+        assertFalse(shows("let go of Bravo"))
+    }
+
+    @Test
+    fun issue80_ofTwoRowsAlikeNeitherKeepsAMenuOnceOneLeft() {
+        val first = rowOf("First", "demo-first", button("let go of First", 9))
+        val alpha = rowOf("Alpha", "demo-x", button("let go of Alpha", 1))
+        val bravo = rowOf("Bravo", "demo-x", button("let go of Bravo", 1))
+        body = list(first, alpha, bravo)
+        open("First")
+        menuOf("Alpha")
+
+        // Both still there: the menu stays with its row.
+        readNow(alpha, bravo, gone = "First")
+        assertTrue(shows("let go of Alpha"))
+        // One of them left: neither keeps it.
+        readNow(bravo, gone = "Alpha")
+        assertFalse(shows("let go of Bravo"))
+    }
+
+    @Test
+    fun issue80_aRowWithoutAnOpenKeepsItsMenuWhenItsButtonsChangeAndSendsWhatItShowed() {
+        body = list(rowOf("Sintel", null, button("let go of Sintel", 8)))
+        open("Sintel")
+        val said = "Sintel, on its way, 10%"
+        val place = nodeOf(said)
+        menuOf("Sintel")
+
+        body = list(
+            rowOf("Sintel", null, button("let go now", 9) + "," + button("retry", 9, key = "retry"), status = "failed"),
+        )
+        nextRead()
+        compose.waitUntil(10_000) { told("Sintel, failed") }
+        assertEquals(place, nodeOf("Sintel, failed, 10%"))
+        // What it showed when it was opened, and that is what goes.
+        assertTrue(shows("let go of Sintel"))
+        assertFalse(shows("retry"))
+        press("let go of Sintel")
+        compose.waitUntil(10_000) { sent() }
+        assertEquals(listOf("""{"id":8}"""), posted.toList())
+    }
+
+    @Test
+    fun issue80_aPressForARowThatIsGoneSendsNothing() =
+        aPressForAGoneRow(rowOf("Bravo", "demo-bravo", button("let go of Bravo", 2)))
+
+    /** With no row left the list isn't drawn at all. */
+    @Test
+    fun issue80_aPressForTheLastRowOnceItIsGoneSendsNothing() = aPressForAGoneRow()
+
+    private fun aPressForAGoneRow(vararg others: String) {
+        body = list(rowOf("Alpha", "demo-alpha", button("let go of Alpha", 1, confirm = "Let go of Alpha?")), *others)
+        open("Alpha")
+        menuOf("Alpha")
+        press("let go of Alpha")
+        compose.waitUntil(10_000) { shows("Let go of Alpha?") }
+
+        // The row leaves while its question shows.
+        body = list(*others)
+        nextRead()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasContentDescription("actions for Alpha"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
+        press("let go of Alpha")
+        compose.waitUntil(10_000) { !shows("Let go of Alpha?") }
+        assertFalse(runCatching { compose.waitUntil(1_000) { sent() } }.isSuccess)
     }
 
     @Test

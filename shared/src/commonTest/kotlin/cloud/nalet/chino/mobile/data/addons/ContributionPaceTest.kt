@@ -92,24 +92,71 @@ class ContributionPaceTest {
         assertEquals(READ_AGAIN_MOVING_MS, readAgainIn(thingsOf(detail)))
     }
 
+    /** A row for [matches]: it opens [open], or nothing; a button for each of
+     *  [ids], in this order. */
+    private fun item(title: String, open: String? = null, vararg ids: Int) =
+        (answered(rowSaying(title, open, "s", *ids)).content as ContributionContent.ListOf).items.single()
+
+    private fun matches(before: List<ListItem>, vararg after: ListItem) = matchRows(before, after.toList())
+
     @Test
-    fun issue80_aRowKeepsItsKeyWhileRowsBeforeItComeAndGo() {
-        fun row(title: String, fields: String = "") = """{"title": "$title"$fields}"""
-        fun keys(vararg rows: String): List<String> {
-            val body = """{"addon": "sample", "key": "kept", "template": "list", "items": [${rows.joinToString(",")}]}"""
-            return rowKeys((contentOf(Json.parseToJsonElement(body), kept) as ContributionContent.ListOf).items)
-        }
-        val opens = row("Opens", """, "open": {"item": "demo-opens"}""")
-        val acts = row("Acts", """, "actions": [{"key": "let-go", "label": "let go", "with": {"id": 8}}]""")
-        val both = keys(opens, acts)
-        assertEquals(2, both.toSet().size)
-        assertEquals(both[1], keys(row("New"), acts)[1])
-        assertEquals(listOf(both[1]), keys(acts))
-        // Where it leads is the row, whatever else changes.
-        assertEquals(both[0], keys(row("Renamed", """, "open": {"item": "demo-opens"}, "progress": {"share": 5}"""))[0])
-        // Two the same are told apart by their count.
-        assertEquals(2, keys(opens, opens).toSet().size)
-        assertEquals(both[0], keys(opens, opens)[0])
+    fun issue80_aRowIsKnownByWhereItLeadsAndTheValuesOfItsActions() {
+        val alpha = item("Alpha", "demo-x", 1)
+        val bravo = item("Bravo", "demo-x", 2)
+        // The same place to lead to: the values tell them apart.
+        assertEquals(listOf<Int?>(1), matches(listOf(alpha, bravo), bravo))
+        assertEquals(listOf<Int?>(1, 0, null), matches(listOf(alpha, bravo), bravo, alpha, item("New", "demo-new")))
+        // Its title may change, and the order of its actions.
+        assertEquals(listOf<Int?>(0), matches(listOf(alpha), item("Renamed", "demo-x", 1)))
+        assertEquals(listOf<Int?>(0), matches(listOf(item("Two", null, 1, 2)), item("Two", null, 2, 1)))
+        // Without a place to lead to, its values alone.
+        assertEquals(listOf<Int?>(0), matches(listOf(item("Acts", null, 8)), item("Acted", null, 8)))
+        // With neither, its title.
+        assertEquals(listOf<Int?>(1, 0), matches(listOf(item("One"), item("Other")), item("Other"), item("One")))
+        assertEquals(listOf<Int?>(null), matches(listOf(item("One")), item("Another")))
+    }
+
+    @Test
+    fun issue80_rowsAlikeArePairedOnlyWhileNoneOfThemLeft() {
+        val alpha = item("Alpha", "demo-x", 1)
+        val bravo = item("Bravo", "demo-x", 1)
+        assertEquals(listOf<Int?>(1, 0), matches(listOf(alpha, bravo), bravo, alpha))
+        assertEquals(listOf<Int?>(0, 1, null), matches(listOf(alpha, bravo), alpha, bravo, item("Third", "demo-x", 1)))
+        // One left: neither is a row from before, whatever its title.
+        assertEquals(listOf<Int?>(null), matches(listOf(alpha, bravo), bravo))
+        assertEquals(listOf<Int?>(null, null), matches(listOf(alpha, bravo), bravo, item("Third", "demo-x", 1)))
+        // Two of one title: paired while both are there, never once one left.
+        assertEquals(listOf<Int?>(0, 1), matches(listOf(alpha, alpha), alpha, alpha))
+        assertEquals(listOf<Int?>(null), matches(listOf(alpha, alpha), alpha))
+    }
+
+    @Test
+    fun issue80_aRowWhoseButtonsChangedIsFoundByATitleOfItsOwn() {
+        // A button more, with values of its own.
+        assertEquals(listOf<Int?>(0), matches(listOf(item("Sintel", null, 8)), item("Sintel", null, 8, 9)))
+        assertEquals(listOf<Int?>(0), matches(listOf(item("Sintel", "demo-s", 8)), item("Sintel", "demo-s", 9)))
+        assertEquals(listOf<Int?>(0), matches(listOf(item("Sintel")), item("Sintel", null, 9)))
+        // Not to another place, and not where two have the title.
+        assertEquals(listOf<Int?>(null), matches(listOf(item("Sintel", "demo-s", 8)), item("Sintel", "demo-t", 9)))
+        assertEquals(listOf<Int?>(null, null), matches(listOf(item("Sintel", null, 8)), item("Sintel", null, 9), item("Sintel", null, 7)))
+        assertEquals(listOf<Int?>(null), matches(listOf(item("Sintel", null, 8), item("Sintel", null, 7)), item("Sintel", null, 9)))
+    }
+
+    @Test
+    fun issue80_aRowKeepsItsKeyAndANewOneGetsOneNeverUsed() {
+        val rows = RowKeys()
+        val alpha = item("Alpha", "demo-a", 1)
+        val bravo = item("Bravo", "demo-b", 2)
+        val (a, b) = rows.of(listOf(alpha, bravo))
+        assertEquals(listOf(b), rows.of(listOf(bravo)))
+        assertEquals(false, rows.has(a))
+        assertEquals(true, rows.has(b))
+        // Back again: a new row, not the one that left.
+        val (again, kept) = rows.of(listOf(alpha, bravo))
+        assertEquals(b, kept)
+        assertEquals(false, again == a || again == b)
+        rows.clear()
+        assertEquals(false, rows.has(b))
     }
 
     @Test
@@ -270,9 +317,8 @@ class ContributionPaceTest {
         assertEquals(0, p.clock.armed)
     }
 
-    private fun thing(status: String, progress: String?, key: String = "a", title: String = "Sintel") = ProgressThing(
-        key,
-        title,
+    private fun thing(status: String, progress: String?) = ProgressThing(
+        "Sintel",
         status,
         progress?.let { progressOf(Json.parseToJsonElement("""{$it}""")) },
     )
@@ -282,7 +328,7 @@ class ContributionPaceTest {
     @Test
     fun issue80_aScreenReaderIsToldANewStepAndTheEndOfAProgressNeverANumber() {
         val moving = thing("on its way", """"share": 40""")
-        fun told(now: ProgressThing, before: ProgressThing = moving) = toldOnRead(listOf(before), listOf(now), en)
+        fun told(now: ProgressThing, before: ProgressThing = moving) = listOfNotNull(toldOf(before, now, en))
         assertEquals(emptyList(), told(thing("on its way", """"share": 70, "speed": 12, "left": 90, "failed": 1""")))
         assertEquals(listOf("Sintel, being prepared"), told(thing("being prepared", """"share": 100""")))
         // The end: gone, or failed, told once.
@@ -300,8 +346,9 @@ class ContributionPaceTest {
         )
         assertEquals(emptyList(), told(thing("", null), before = noStatus))
         // A row that came or left is told nothing.
-        assertEquals(emptyList(), toldOnRead(emptyList(), listOf(failed), en))
-        assertEquals(emptyList(), toldOnRead(listOf(moving), emptyList(), en))
+        val one = answered(rowSaying("Sintel", "demo-s", "on its way")).content
+        assertEquals(emptyList(), toldOnRead(answered().content, one, en))
+        assertEquals(emptyList(), toldOnRead(one, answered().content, en))
     }
 
     @Test
@@ -326,6 +373,50 @@ class ContributionPaceTest {
         assertEquals(1, p.content.told.value?.at)
         read(at("on its way"))
         assertEquals(Told("Sintel, on its way. Other, on its way", 2), p.content.told.value)
+    }
+
+    /** A list's answer with [rows] as written. */
+    private fun answered(vararg rows: String): ContentRead.Answered {
+        val body = """{"addon": "sample", "key": "kept", "template": "list", "items": [${rows.joinToString(",")}]}"""
+        return ContentRead.Answered(contentOf(Json.parseToJsonElement(body), kept)!!)
+    }
+
+    /** A row that opens [open], or nothing, with a button for each of [ids]. */
+    private fun rowSaying(title: String, open: String?, status: String, vararg ids: Int): String {
+        val actions = ids.joinToString(",") { """{"key": "a$it", "label": "do $it", "with": {"id": $it}}""" }
+        val opens = open?.let { """"open": {"item": "$it"}, """ }.orEmpty()
+        return """{"title": "$title", $opens"status": {"state": "information", "text": "$status"}, "actions": [$actions]}"""
+    }
+
+    /** What is told of a page that showed [before] and reads [after]. */
+    private fun TestScope.saidOf(before: ContentRead, after: ContentRead): String? {
+        val p = shown(withOneMoving(before))
+        p.clock.advance(5_000)
+        p.reads.answer(withOneMoving(after))
+        return p.content.told.value?.said
+    }
+
+    /** [read] with a row that moves last, so that the page reads again. */
+    private fun withOneMoving(read: ContentRead): ContentRead {
+        val rows = (read as ContentRead.Answered).content as ContributionContent.ListOf
+        val moving = (list("active").content as ContributionContent.ListOf).items
+        return ContentRead.Answered(rows.copy(items = rows.items + moving))
+    }
+
+    @Test
+    fun issue80_aRowThatLeftDoesNotHandItsNewsToOneThatOpensTheSameThing() = runTest {
+        val bravo = rowSaying("Bravo", "demo-x", "waiting", 2)
+        assertEquals(null, saidOf(answered(rowSaying("Alpha", "demo-x", "on its way", 1), bravo), answered(bravo)))
+    }
+
+    @Test
+    fun issue80_aRowWhoseButtonsChangeIsStillToldItsNewStatus() = runTest {
+        for (open in listOf(null, "demo-sintel")) {
+            // A button more with the same values, and buttons with other ones.
+            val before = answered(rowSaying("Sintel", open, "on its way", 8))
+            assertEquals("Sintel, failed", saidOf(before, answered(rowSaying("Sintel", open, "failed", 8, 9))))
+            assertEquals("Sintel, failed", saidOf(before, answered(rowSaying("Sintel", open, "failed", 9))))
+        }
     }
 
     @Test

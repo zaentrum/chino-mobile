@@ -13,32 +13,15 @@ const val READ_AGAIN_MOVING_MS = 5_000L
 const val READ_AGAIN_WAITING_MS = 30_000L
 
 /** What a page reads again for: its progresses, each with its row's or the
- *  page's title and status, and a key that stays with it from read to read. */
-data class ProgressThing(val key: String, val title: String, val status: String, val progress: Progress?)
-
-/**
- * Each row of a list, as a key of its own that stays with it while rows
- * before it come and go: where it leads, else its title and its actions'
- * values; one the same as an earlier row's is told apart by its count.
- */
-fun rowKeys(items: List<ListItem>): List<String> {
-    val seen = mutableMapOf<String, Int>()
-    return items.map { item ->
-        val base = item.open?.let { "open $it" } ?: "row ${item.title} ${item.actions.joinToString(" ") { actionId(it) }}"
-        val n = (seen[base] ?: 0) + 1
-        seen[base] = n
-        if (n == 1) base else "$base #$n"
-    }
-}
+ *  page's title and status. */
+data class ProgressThing(val title: String, val status: String, val progress: Progress?)
 
 /** The rows of a list, or the page for one thing, of [content]; none for any
  *  other template, or no content. */
 fun thingsOf(content: ContributionContent?): List<ProgressThing> = when (content) {
-    is ContributionContent.ListOf -> rowKeys(content.items).zip(content.items) { key, item ->
-        ProgressThing(key, item.title, item.status?.text.orEmpty(), item.progress)
-    }
+    is ContributionContent.ListOf -> content.items.map { ProgressThing(it.title, it.status?.text.orEmpty(), it.progress) }
     is ContributionContent.OneThing -> content.detail.let {
-        listOf(ProgressThing("page", it.title, it.status?.text.orEmpty(), it.progress))
+        listOf(ProgressThing(it.title, it.status?.text.orEmpty(), it.progress))
     }
     else -> emptyList()
 }
@@ -48,27 +31,39 @@ fun thingsOf(content: ContributionContent?): List<ProgressThing> = when (content
 data class Told(val said: String, val at: Int)
 
 /**
- * What a screen reader is told once a page read again: for each row, or the
- * page, whose status changed, or whose progress ended - gone, or failed -
- * its title and its status, "Sintel, being prepared", once. A progress that
- * failed without a status is told with its value. Nothing for a number that
- * moved, or a row that came or left.
+ * What a screen reader is told of one row, or of the page, that was [before]
+ * and is [now]: where its status changed, or its progress ended - gone, or
+ * failed - its title and its status, "Sintel, being prepared". A progress
+ * that failed without a status is told with its value. Null for nothing, as
+ * for a number that moved.
  */
-fun toldOnRead(before: List<ProgressThing>, after: List<ProgressThing>, numbers: NumberForm): List<String> {
-    val was = before.associateBy { it.key }
-    return after.mapNotNull { now ->
-        val old = was[now.key] ?: return@mapNotNull null
-        val ended = old.progress != null && old.progress.state != ProgressState.Failed &&
-            (now.progress == null || now.progress.state == ProgressState.Failed)
-        if (old.status == now.status && !ended) return@mapNotNull null
-        val failed = now.progress?.takeIf { it.state == ProgressState.Failed }
-        val what = now.status.ifEmpty { failed?.let { spokenValue(it, numbers) }.orEmpty() }
-        when {
-            what.isEmpty() -> null
-            now.title.isEmpty() -> what
-            else -> "${now.title}, $what"
-        }
+fun toldOf(before: ProgressThing, now: ProgressThing, numbers: NumberForm): String? {
+    val ended = before.progress != null && before.progress.state != ProgressState.Failed &&
+        (now.progress == null || now.progress.state == ProgressState.Failed)
+    if (before.status == now.status && !ended) return null
+    val failed = now.progress?.takeIf { it.state == ProgressState.Failed }
+    val what = now.status.ifEmpty { failed?.let { spokenValue(it, numbers) }.orEmpty() }
+    return when {
+        what.isEmpty() -> null
+        now.title.isEmpty() -> what
+        else -> "${now.title}, $what"
     }
+}
+
+/**
+ * What a screen reader is told once a page read again, [before] to [after]:
+ * [toldOf] each row that is one from before ([matchRows]), or of the page,
+ * once. Nothing of a row that came or left.
+ */
+fun toldOnRead(before: ContributionContent, after: ContributionContent, numbers: NumberForm): List<String> {
+    val same: List<Int?> = when {
+        before is ContributionContent.ListOf && after is ContributionContent.ListOf -> matchRows(before.items, after.items)
+        before is ContributionContent.OneThing && after is ContributionContent.OneThing -> listOf(0)
+        else -> emptyList()
+    }
+    val was = thingsOf(before)
+    val now = thingsOf(after)
+    return same.mapIndexedNotNull { i, old -> old?.let { toldOf(was[it], now[i], numbers) } }
 }
 
 /**

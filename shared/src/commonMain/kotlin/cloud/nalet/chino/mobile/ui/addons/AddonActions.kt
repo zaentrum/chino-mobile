@@ -124,6 +124,9 @@ class PageActions(
     var asking: ContentAction? by mutableStateOf(null)
         private set
 
+    /** Whether what that action was pressed on is still there. */
+    private var askedOn: () -> Boolean = { true }
+
     /** The banner, where an action failed; null for none. */
     var failure: ActionFailure? by mutableStateOf(null)
         private set
@@ -146,17 +149,24 @@ class PageActions(
         return runs.busy(action)
     }
 
-    /** A button or a menu's item pressed: asks first, or sends. */
-    fun onAction(action: ContentAction) {
-        if (busy(action) || renewing > 0) return
-        if (questionOf(action) != null) asking = action else sendNow(action)
+    /** A button or a menu's item pressed: asks first, or sends. Nothing where
+     *  what it was pressed on has gone ([there]). */
+    fun onAction(action: ContentAction, there: () -> Boolean = { true }) {
+        if (busy(action) || renewing > 0 || !there()) return
+        if (questionOf(action) != null) {
+            askedOn = there
+            asking = action
+        } else {
+            sendNow(action)
+        }
     }
 
-    /** The question's confirming button. */
+    /** The question's confirming button: nothing is sent where what the
+     *  action was pressed on has gone meanwhile. */
     fun confirm() {
         val a = asking ?: return
         asking = null
-        sendNow(a)
+        if (askedOn()) sendNow(a)
     }
 
     /** The question's cancel, its close or Back. */

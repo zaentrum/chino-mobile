@@ -189,8 +189,11 @@ fun actionFailed(refused: Boolean, addonTitle: String): String =
 
 /** One button: an action by its key and its values, so a list's rows, each
  *  with its own values, are buttons of their own. */
-fun actionId(action: ContentAction): String =
-    "${action.key} ${action.with.keys.sorted().joinToString(",") { "$it=${action.with.getValue(it)}" }}"
+fun actionId(action: ContentAction): String = "${action.key} ${actionValues(action)}"
+
+/** An action's values, whatever order they came in; "" for none. */
+fun actionValues(action: ContentAction): String =
+    action.with.keys.sorted().joinToString(",") { "$it=${action.with.getValue(it)}" }
 
 /**
  * The actions of one page: [run] sends an action in [scope] while its button
