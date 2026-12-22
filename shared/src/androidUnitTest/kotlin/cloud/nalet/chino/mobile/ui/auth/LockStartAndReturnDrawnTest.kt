@@ -601,6 +601,55 @@ class LockStartAndReturnDrawnTest {
         assertTrue(server.lockRequests.isEmpty())
     }
 
+    /** [name] removed on who's watching, its question answered. */
+    private fun removeOnWhosWatching(name: String) {
+        compose.onNode(hasContentDescription("remove account") and hasAnyAncestor(hasText(name))).performClick()
+        compose.onNode(hasText("remove account") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+        val c = processes.last()
+        waitMovingTheClock {
+            c.accountStore.snapshotBlocking().accounts.size == 1 &&
+                compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    @Test
+    fun change3_C16_theOtherAccountRemovedOnWhosWatchingAtTheStartTheOneLeftAsksItsCode() {
+        // Alex, open until now, has a code, and who's watching asks at the
+        // start; Mia's account goes there.
+        start(bothWithACode())
+        waitMovingTheClock { onWhosWatching() }
+        removeOnWhosWatching("Mia")
+
+        choosingAlexAsksTheCode()
+    }
+
+    @Test
+    fun change3_C16_theOtherAccountRemovedOnWhosWatchingTheNextStartAsksToo() {
+        start(bothWithACode())
+        waitMovingTheClock { onWhosWatching() }
+        removeOnWhosWatching("Mia")
+
+        start(server.again(app))
+
+        waitMovingTheClock { onWhosWatching() }
+        choosingAlexAsksTheCode()
+    }
+
+    @Test
+    fun change3_C16_theOneAccountLeftWithoutACodeStartsOnHome() {
+        val c = server.phone(app, "alex", "mia")
+        server.codes = emptyMap()
+        start(c)
+        waitMovingTheClock { onWhosWatching() && server.answersHad(c) }
+        removeOnWhosWatching("Mia")
+
+        val next = server.again(app)
+        start(next)
+
+        waitMovingTheClock { compose.onAllNodes(hasContentDescription(", user menu", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        assertFalse(onWhosWatching())
+    }
+
     private companion object {
         const val CHANGE_SERVER = "Change server"
         const val SERVER_ADDRESS_ASKED = "Server address"

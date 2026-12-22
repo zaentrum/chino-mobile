@@ -55,6 +55,11 @@ interface AccountStore {
      *  Nothing where [id] isn't the active account. */
     suspend fun keepOpenWithoutItsCode(id: String)
 
+    /** Keeps of the active account that who's watching stands alone before
+     *  it: it stays the active one and is not open, until an account is
+     *  opened ([setActive]). Nothing where nobody is active. */
+    suspend fun keepBehindWhosWatching()
+
     /** Whether the account open now was opened without the server's word on
      *  its code ([setActive], [keepOpenWithoutItsCode]). */
     val openWithoutItsCode: Flow<Boolean>
@@ -86,6 +91,9 @@ interface AccountStore {
         /** The account open now was opened without the server's word on its
          *  code. */
         val openWithoutItsCode: Boolean = false,
+        /** Who's watching stands alone before the active account: it is not
+         *  open ([keepBehindWhosWatching]). */
+        val behindWhosWatching: Boolean = false,
     )
 
     /** Ktor `Auth` plugin loadTokens hook — runs on dispatcher threads,

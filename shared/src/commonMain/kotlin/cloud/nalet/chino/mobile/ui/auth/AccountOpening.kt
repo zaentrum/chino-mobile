@@ -91,7 +91,8 @@ suspend fun openAccount(container: AppContainer, target: String, by: OpenedBy): 
     val store = container.accountStore
     val now = store.snapshotBlocking()
     // The one account of the phone, open already: there is nothing to open.
-    val openAlready = now.accounts.size < 2 && now.activeAccount?.id == target
+    // Behind who's watching alone it is not open, though it is the active one.
+    val openAlready = now.accounts.size < 2 && now.activeAccount?.id == target && !now.behindWhosWatching
     when {
         now.accounts.none { it.id == target } -> Opening.NotHere
         by == OpenedBy.SignIn || openAlready -> activate(container, target)
@@ -180,7 +181,7 @@ private suspend fun activate(container: AppContainer, target: String, withoutIts
 suspend fun keepOpenedWithoutTheServer(container: AppContainer) {
     val now = container.accountStore.snapshotBlocking()
     val open = now.activeAccount ?: return
-    if (now.accounts.size < 2 || open.lockSet == false) return
+    if ((now.accounts.size < 2 && !now.behindWhosWatching) || open.lockSet == false) return
     container.answersAsOpenedWithoutItsCode = container.serverReach.answers.value
     container.accountStore.keepOpenWithoutItsCode(open.id)
 }

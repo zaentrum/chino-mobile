@@ -148,6 +148,12 @@ class AccountPickerScreen(
         // One entry for each account, each written only by its own answer:
         // the answers come in any order, and none may undo another's.
         val needsServer = remember { mutableStateMapOf<String, Boolean>() }
+        // Alone, with no account's screen under it, nobody is open: the
+        // account that stays the active one too, also where it is the only
+        // one left after the other was removed here.
+        LaunchedEffect(Unit) {
+            if (nav.size == 1) store.keepBehindWhosWatching()
+        }
         // Whether each account has a code, asked as it as the screen opens
         // and kept with it for when the server can't be reached. The account
         // open now, where it may stay without the server, isn't dimmed.

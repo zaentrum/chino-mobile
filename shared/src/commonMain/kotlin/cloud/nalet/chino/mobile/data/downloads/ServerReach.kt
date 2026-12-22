@@ -203,7 +203,9 @@ enum class StartScreen {
  * are an account's: nobody signed in sees none, and the sign-in waits for
  * the server. Else as before: the sign-in, the account picker for several
  * accounts, the shell. Accounts on the phone with none of them signed in -
- * the one signed in deleted - open on the account picker too.
+ * the one signed in deleted - open on the account picker too, and so does
+ * a phone whose one account is not open ([behindWhosWatching]: who's
+ * watching stood alone before it, and it has a code or may have one).
  * [downloadsSupported]: the platform keeps downloads (Android); without them
  * the server's reach changes nothing. [offlineOpensTheOpenAccount]: without
  * the server, several accounts open on the downloads of the one open last,
@@ -218,15 +220,18 @@ fun startScreen(
     reach: Reach,
     downloadsSupported: Boolean,
     offlineOpensTheOpenAccount: Boolean = false,
+    behindWhosWatching: Boolean = false,
 ): StartScreen {
     val offline = reach == Reach.Unreachable && downloadsSupported
+    // No account opens by itself: several accounts, or none of them open.
+    val whoIsAsked = accounts >= 2 || !hasActiveAccount || behindWhosWatching
     return when {
         !serverConfigured -> StartScreen.AddServer
         accounts == 0 -> StartScreen.SignIn
         offline && hasActiveAccount && offlineOpensTheOpenAccount -> StartScreen.Downloads
-        offline && (accounts >= 2 || !hasActiveAccount) -> StartScreen.AccountPickerThenDownloads
+        offline && whoIsAsked -> StartScreen.AccountPickerThenDownloads
         offline -> StartScreen.Downloads
-        accounts >= 2 || !hasActiveAccount -> StartScreen.AccountPicker
+        whoIsAsked -> StartScreen.AccountPicker
         else -> StartScreen.Home
     }
 }

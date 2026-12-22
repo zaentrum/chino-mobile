@@ -50,6 +50,17 @@ class OpenedWithoutTheServerTest {
     }
 
     @Test
+    fun change3_C16_startedWithoutTheServerTheOneAccountBehindWhosWatchingIsOpenWithoutItsCode() = runBlocking {
+        val c = server.phone(app, "alex")
+        c.accountStore.keepLockAndCap("alex", lockSet = true, capped = false)
+        c.accountStore.keepBehindWhosWatching()
+
+        keepOpenedWithoutTheServer(c)
+
+        assertTrue(c.accountStore.snapshotBlocking().openWithoutItsCode)
+    }
+
+    @Test
     fun change3_C16_startedWithoutTheServerAnAccountTheServerNeverAnsweredForIsOpenWithoutItsCode() = runBlocking {
         // Nothing known of Alex's code: it may have one.
         val c = server.phone(app, "alex", "mia")

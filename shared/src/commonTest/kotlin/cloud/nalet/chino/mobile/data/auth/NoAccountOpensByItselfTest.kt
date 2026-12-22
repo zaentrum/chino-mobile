@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -85,6 +86,20 @@ class NoAccountOpensByItselfTest {
         // Never asked: unknown, not "no code".
         store.addOrUpdate(account("ben"))
         assertNull(store.snapshotBlocking().accounts.single { it.id == "ben" }.lockSet)
+    }
+
+    @Test
+    fun change3_C16_behindWhosWatchingTheActiveAccountStaysThatUntilAnAccountOpens() = runTest {
+        val store = phone(open = "alex")
+        assertFalse(store.snapshotBlocking().behindWhosWatching)
+
+        store.keepBehindWhosWatching()
+        // Still the active one, and so after the next start.
+        assertEquals("alex", store.snapshotBlocking().activeAccount?.id)
+        assertTrue(MemoryStore(store.blob.value).snapshotBlocking().behindWhosWatching)
+
+        store.setActive("alex")
+        assertFalse(store.snapshotBlocking().behindWhosWatching)
     }
 
     @Test

@@ -50,6 +50,18 @@ class StartScreenTest {
     }
 
     @Test
+    fun theOneAccountBehindWhosWatchingOpensWhosWatching() {
+        fun behind(reach: Reach, theOpenOneStays: Boolean) =
+            startScreen(true, 1, true, reach, true, theOpenOneStays, behindWhosWatching = true)
+        for (reach in listOf(Reach.Reachable, Reach.Unknown)) {
+            assertEquals(StartScreen.AccountPicker, behind(reach, theOpenOneStays = true))
+        }
+        // Without the server, as with several accounts.
+        assertEquals(StartScreen.Downloads, behind(Reach.Unreachable, theOpenOneStays = true))
+        assertEquals(StartScreen.AccountPickerThenDownloads, behind(Reach.Unreachable, theOpenOneStays = false))
+    }
+
+    @Test
     fun withoutAServerTheAddServerScreenWhateverTheReach() {
         assertEquals(StartScreen.AddServer, start(configured = false, accounts = 0, active = false, reach = Reach.Unreachable))
     }

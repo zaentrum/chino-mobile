@@ -137,6 +137,9 @@ fun App(
                 reach = reach,
                 downloadsSupported = container.downloadsSupported,
                 offlineOpensTheOpenAccount = WITHOUT_THE_SERVER_THE_OPEN_ACCOUNT_STAYS,
+                // The one account left behind who's watching, unless it is
+                // known to have no code.
+                behindWhosWatching = accts.behindWhosWatching && accts.activeAccount?.lockSet != false,
             )
             // Open on its downloads without the server, the account open last
             // is open without its code where it has one (3.C16): the
