@@ -214,11 +214,13 @@ class PlaySession internal constructor(
     /** The session's pass while it is open. */
     fun pass(): String? = (_state.value as? SessionState.Open)?.pass
 
-    /** [url] signed with the session's pass, where it is signed at all and a
-     *  session is open; else as it is. */
-    fun link(url: String): String {
-        val pass = pass() ?: return url
-        return if (streamTokenOf(url) == null) url else withStreamToken(url, pass)
+    /** [url] signed as it is asked for now: with the session's pass, and
+     *  where there is none with [accountToken], the account's stream token -
+     *  it never goes out with the pass of a session that is gone. One that is
+     *  not signed stays as it is. */
+    fun link(url: String, accountToken: String): String {
+        val with = pass() ?: accountToken.takeIf { it.isNotEmpty() } ?: return url
+        return if (streamTokenOf(url) == null) url else withStreamToken(url, with)
     }
 
     /** Once it is known whether the player may start: waits through an

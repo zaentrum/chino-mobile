@@ -83,7 +83,7 @@ class PlaySessionTest {
         assertEquals(listOf(OpenPlaySession("play", "film", null, phone, "chino-mobile-android")), port.opened)
         assertEquals(SessionState.Open("s1", "pass-1", 0), s.state.value)
         assertEquals("pass-1", s.pass())
-        assertEquals("https://m.example.com/x.m3u8?q=auto&stream=pass-1", s.link("https://m.example.com/x.m3u8?q=auto&stream=old"))
+        assertEquals("https://m.example.com/x.m3u8?q=auto&stream=pass-1", s.link("https://m.example.com/x.m3u8?q=auto&stream=old", "account"))
     }
 
     @Test
@@ -190,7 +190,8 @@ class PlaySessionTest {
 
         assertEquals(SessionState.None, s.state.value)
         assertNull(s.pass())
-        assertEquals("https://m.example.com/x.m3u8?stream=old", s.link("https://m.example.com/x.m3u8?stream=old"))
+        // Signed with the account's token, as the links were.
+        assertEquals("https://m.example.com/x.m3u8?stream=old", s.link("https://m.example.com/x.m3u8?stream=old", "old"))
         assertEquals(0, port.beats.size)
         s.close()
         runCurrent()

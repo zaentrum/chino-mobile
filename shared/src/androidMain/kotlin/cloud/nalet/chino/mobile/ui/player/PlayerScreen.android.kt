@@ -522,8 +522,8 @@ actual class PlayerScreen actual constructor(
                 // is replaced first, so a film started late in a token's 6 h
                 // does not lose its segments halfway. An extra's came with it.
                 // The session's pass is written over it as each link is asked
-                // for (sessionSources), so a session that ends leaves links
-                // that still play.
+                // for (sessionSources); where the session has none, this
+                // token is, so no link goes out with a pass that is gone.
                 val token = extra?.streamToken?.takeIf { opening?.pass() == null }
                     ?: container.streamTokenManager.forSession(item?.durationMs ?: info?.durationMs, startMs)
                 val sidecarSubs = subs
@@ -1354,6 +1354,8 @@ private fun PlaybackSurface(
     // The session the loads ask: the screen's one now, whichever player was
     // built under it.
     val playing by rememberUpdatedState(session)
+    // What signs them where that session has no pass.
+    val accountToken by rememberUpdatedState(state.streamToken)
     // How often the player was loaded again since it last played, for a link
     // refused as its session's end (afterRefusal).
     var sessionReloads by remember { mutableStateOf(0) }
@@ -1363,7 +1365,7 @@ private fun PlaybackSurface(
         val httpFactory = sessionSources(
             androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(streamClient)
                 .setUserAgent("chino-mobile/0.2 (Android)"),
-        ) { url -> playing?.link(url) ?: url }
+        ) { url -> playing?.link(url, accountToken) ?: url }
         // Sidecar subs from /v1/items/{id}/subtitles attached as
         // side-loaded text tracks (TV pattern). ExoPlayer merges them
         // with any embedded text tracks from the HLS manifest, so
