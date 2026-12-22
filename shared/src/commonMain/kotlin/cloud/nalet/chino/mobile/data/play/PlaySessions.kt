@@ -3,6 +3,8 @@ package cloud.nalet.chino.mobile.data.play
 import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.api.ChinoApi
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 
 /** This screen, as its sessions name it: [name] the one its owner gave it,
  *  else its model; [kind] "phone" or "tablet". */
@@ -24,6 +26,13 @@ class PlaySessions internal constructor(
     private val now: () -> Long = { currentTimeMillis() },
 ) {
     private val openings = PlayOpenings()
+
+    /** The sessions made and not ended: whose pass a link may carry. */
+    private val made = MutableStateFlow<List<PlaySession>>(emptyList())
+
+    /** The open session [pass] is of; null where it is none's, as the stream
+     *  token is. */
+    fun holding(pass: String): PlaySession? = made.value.firstOrNull { it.pass() == pass }
 
     /** A player's, of a title or one of its extras. */
     fun play(itemId: String, extraId: String? = null): PlaySession = session("play", itemId, extraId, castTo = null)
@@ -53,7 +62,7 @@ class PlaySessions internal constructor(
             now = now,
             itemId = itemId,
             extraId = extraId,
-        )
+        ).also { session -> made.update { held -> held.filter { it.state.value != SessionState.Closed } + session } }
 }
 
 /** One account's requests: with the sign-in of whoever is signed in while

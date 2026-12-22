@@ -43,23 +43,39 @@ internal class PlayerSession(
     private val _session = MutableStateFlow(handed)
     val session: StateFlow<PlaySession?> = _session.asStateFlow()
 
-    /** The session [itemId] plays in: the one held while it can still play,
-     *  told of the title; else a new one. */
+    /** The app is not in front. */
+    private var away = false
+
+    /** The session [itemId] plays in: the one held while it can still play -
+     *  one lost and asked for again as well - told of the title; else a new
+     *  one. */
     fun of(itemId: String, extraId: String?): PlaySession {
         val held = _session.value
-        when (held?.state?.value) {
-            SessionState.Opening, is SessionState.Open, is SessionState.Busy -> {
-                held.show(itemId, extraId)
-                return held
-            }
-            else -> held?.close()
+        if (held != null && held.lasts()) {
+            held.show(itemId, extraId)
+            return held
         }
-        return open(itemId, extraId).also { _session.value = it }
+        held?.close()
+        return open(itemId, extraId).also {
+            if (away) it.away(true)
+            _session.value = it
+        }
+    }
+
+    private fun PlaySession.lasts(): Boolean = seeking || when (state.value) {
+        SessionState.Opening, is SessionState.Open, is SessionState.Busy -> true
+        else -> false
     }
 
     /** The player is left, goes to a TV or plays from the phone: ends the
      *  session. The job is done once the server was told; null with none. */
     fun end(): Job? = _session.getAndUpdate { null }?.close()?.also { ending = it }
+
+    /** The app left the front, or is back ([PlaySession.away]). */
+    fun away(isAway: Boolean) {
+        away = isAway
+        _session.value?.away(isAway)
+    }
 
     private var ending: Job? = null
 
@@ -70,7 +86,7 @@ internal class PlayerSession(
     }
 
     /** For the next player screen, which plays on in it; this one no longer
-     *  ends it. Null where there is no open session to hand on. */
+     *  ends it. Null where there is no session to hand on. */
     fun handOn(): PlaySession? =
-        _session.value?.takeIf { it.state.value is SessionState.Open }?.also { _session.value = null }
+        _session.value?.takeIf { it.seeking || it.state.value is SessionState.Open }?.also { _session.value = null }
 }

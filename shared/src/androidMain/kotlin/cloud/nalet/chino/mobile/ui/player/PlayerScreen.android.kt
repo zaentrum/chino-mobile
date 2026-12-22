@@ -297,10 +297,13 @@ actual class PlayerScreen actual constructor(
         // Casting: a load of the title on the TV under way, and where it
         // starts there (CastStarting). Null while the title plays here.
         var castStart: CastHandoff? by remember { mutableStateOf(null) }
+        // Its stream stopped by someone while it started on the TV: it does
+        // not play on here.
+        var castStopped: SessionState.Stopped? by remember { mutableStateOf(null) }
         // The play session of what this player streams (data/play): opened
-        // before anything of the title is streamed, kept across its episodes
-        // and while the app is in the background, ended as the player is
-        // left. A download opens none, and a title on the TV is the TV's.
+        // before anything of the title is streamed, kept across its episodes,
+        // ended as the player is left. A download opens none, and a title on
+        // the TV is the TV's.
         val play = remember {
             PlayerSession(
                 open = { id, extra -> container.playSessions.play(id, extra) },
@@ -310,16 +313,10 @@ actual class PlayerScreen actual constructor(
         DisposableEffect(play) { onDispose { play.end() } }
         val session by play.session.collectAsState()
         val sessionState = session?.let { held -> held.state.collectAsState().value }
-        // Back in front after a while: it asks at once whether it is still
-        // alive.
-        var wentAway by remember { mutableStateOf(false) }
-        LifecycleEventEffect(Lifecycle.Event.ON_STOP) { wentAway = true }
-        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-            if (wentAway) {
-                wentAway = false
-                session?.checkSoon()
-            }
-        }
+        // In the background a paused player says nothing; back in front, it
+        // asks at once whether its session still stands.
+        LifecycleEventEffect(Lifecycle.Event.ON_STOP) { play.away(true) }
+        LifecycleEventEffect(Lifecycle.Event.ON_START) { play.away(false) }
         // A warning of the TV about another title is not this player's; one
         // about this title, shown here, goes with the player.
         DisposableEffect(itemId) {
@@ -345,6 +342,7 @@ actual class PlayerScreen actual constructor(
             downloadNote = null
             notAvailable = null
             castStart = null
+            castStopped = null
             try {
                 val base = container.config.apiBaseUrl.trimEnd('/')
                 // The caps as playback starts: the output the sound goes to
@@ -608,6 +606,8 @@ actual class PlayerScreen actual constructor(
                 // answered. Until they land the scrubber shows the time alone.
                 if (wantsTrickplay) {
                     val cues = runCatching { parseTrickplayVtt(container.chinoApi.trickplayVtt(itemId, opening?.pass() ?: token)) }
+                        // Refused as its session's end: the session is asked.
+                        .onFailure { if ((it as? cloud.nalet.chino.mobile.data.api.ApiStatusException)?.status == 410) opening?.checkSoon() }
                         .getOrDefault(emptyList())
                     if (cues.isNotEmpty()) ready = ready?.copy(trickplayCues = cues)
                 }
@@ -652,6 +652,7 @@ actual class PlayerScreen actual constructor(
             // Stopped by an admin, or from another device: said, and nothing
             // starts it again.
             sessionState is SessionState.Stopped -> StreamStoppedScreen(stopped = sessionState, onBack = close)
+            castStopped != null -> StreamStoppedScreen(stopped = castStopped!!, onBack = close)
             sessionState == SessionState.Missing -> TitleGoneScreen(onBack = close)
             note != null -> DownloadNotPlaying(message = note, onBack = close)
             missing != null -> ExtraNotAvailable(title = missing.title, link = missing.link, onBack = close)
@@ -683,6 +684,11 @@ actual class PlayerScreen actual constructor(
                 onBack = close,
                 onHome = { nav.replaceAll(MainShellScreen()) },
                 onPlaying = closeByItself,
+                onStopped = {
+                    ChinoCast.dismissFailure()
+                    castStopped = it
+                    castStart = null
+                },
                 // Back here, paused where it was: it never plays by itself.
                 // A title on the phone whose cast failed before the TV was
                 // asked plays from its download - and, where the server
@@ -1347,6 +1353,7 @@ private fun PlaybackSurface(
     // How often the player was loaded again since it last played, for a link
     // refused as its session's end (afterRefusal).
     var sessionReloads by remember { mutableStateOf(0) }
+    val rebuilds = remember { RebuildSpacing(::currentTimeMillis) }
     val player = remember(activeMasterUrl) {
         // Each request signed with the session's pass as it goes out.
         val httpFactory = sessionSources(
@@ -1665,6 +1672,7 @@ private fun PlaybackSurface(
                         when (afterRefusal(ended.check(), sessionReloads)) {
                             AfterRefusal.Reload -> {
                                 sessionReloads += 1
+                                delay(rebuilds.next())
                                 player.prepare()
                             }
                             AfterRefusal.GiveUp -> onPlaybackError(
@@ -2551,6 +2559,8 @@ private fun CastStarting(
     onBack: () -> Unit,
     onHome: () -> Unit,
     onPlaying: () -> Unit,
+    /** Someone stopped its stream meanwhile. */
+    onStopped: (SessionState.Stopped) -> Unit,
     /** Back on the phone: where, whether from its download (the cast
      *  failed before the TV was asked), and whether the server didn't
      *  answer. */
@@ -2591,14 +2601,17 @@ private fun CastStarting(
             asPlayedHere
         }
         beforeLoad()
-        when (val r = ChinoCast.load(input)) {
-            CastLoadResult.Playing -> onPlaying()
-            is CastLoadResult.Failed -> onHereAgain(
+        val r = ChinoCast.load(input)
+        val stopped = ChinoCast.stoppedStream
+        when {
+            r == CastLoadResult.Playing -> onPlaying()
+            stopped != null -> onStopped(stopped)
+            r is CastLoadResult.Failed -> onHereAgain(
                 localAgainAfterCast(handoff),
                 !r.endsCasting && state.extraId == null,
                 r.failure.serverUnreachable,
             )
-            CastLoadResult.Ended -> onHereAgain(localAgainAfterCast(handoff), false, false)
+            else -> onHereAgain(localAgainAfterCast(handoff), false, false)
         }
     }
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {

@@ -356,6 +356,28 @@ class CastLoaderTest {
     }
 
     @Test
+    fun aTvThatStoppedWhileTheSessionCouldNotBeCheckedIsNoFailure() = runTest {
+        tv.content = "https://media.example.com/api/v1/items/m1/play/master.m3u8?stream=t0&caps=avc:1080,aac"
+        server = { MasterFetch.Answered(503, """{"error":"session_unchecked"}""") }
+        minted = 1
+
+        assertNull(loader.recover(tv, CastStoppedAt("m1", 1_234_000, playing = true, activeTrackIds = emptyList()), CastErrorReport(detailedCode = 905)))
+
+        assertEquals(2, fetched.size)
+        assertEquals(1, tv.reloads.size)
+    }
+
+    @Test
+    fun aNewPassLoadsTheTvAgainWhereItIsThoughItsLinksHaveLongToLive() = runTest {
+        tv.status = ours(RemotePlayerState.Playing, 600_000, linksExpireAtMs = clock + LIFE_MS)
+
+        assertEquals(CastRenewal.Renewed, loader.renewLinks(tv, newPass = true))
+
+        assertEquals(600_000L, tv.reloads.single().atMs)
+        assertEquals("t1", tv.reloads.single().token.token)
+    }
+
+    @Test
     fun aLinkRefusedAsItsSessionEndedGetsANewPass() = runTest {
         tv.content = "https://media.example.com/api/v1/items/m1/play/master.m3u8?stream=t0&caps=avc:1080,aac"
         server = { url -> if ("stream=t0" in url) MasterFetch.Answered(410, "") else MasterFetch.Answered(200, MASTER) }

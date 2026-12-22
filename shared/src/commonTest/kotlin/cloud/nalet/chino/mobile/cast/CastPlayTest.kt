@@ -1,6 +1,7 @@
 package cloud.nalet.chino.mobile.cast
 
 import cloud.nalet.chino.mobile.data.api.ApiStatusException
+import cloud.nalet.chino.mobile.data.play.SessionState
 import cloud.nalet.chino.mobile.data.play.OpenPlaySession
 import cloud.nalet.chino.mobile.data.play.OpenedPlaySession
 import cloud.nalet.chino.mobile.data.play.PlayBeat
@@ -10,6 +11,7 @@ import cloud.nalet.chino.mobile.data.play.PlaySession
 import cloud.nalet.chino.mobile.data.play.PlaySessionPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -105,6 +107,22 @@ class CastPlayTest {
     }
 
     @Test
+    fun aStoppedStreamIsStillKnownAsStoppedOnceTheCastEnded() = runTest {
+        val cast = cast()
+        cast.pass(viewer(), "TV")
+        assertNull(cast.stopped)
+        beatRefused = stoppedByAnAdmin()
+        assertFailsWith<CastGivenUp> { cast.pass(byItself(fresh = true), "TV") }
+
+        cast.end()
+        runCurrent()
+        assertEquals(SessionState.Stopped("admin"), cast.stopped)
+
+        cast.forgetStopped()
+        assertNull(cast.stopped)
+    }
+
+    @Test
     fun aRefusedLinkWithASessionThatStandsGetsANewPass() = runTest {
         val cast = cast()
         cast.pass(viewer(), "TV")
@@ -140,6 +158,43 @@ class CastPlayTest {
         runCurrent()
 
         assertTrue(viewers.await().exceptionOrNull() is CastGivenUp)
+    }
+
+    @Test
+    fun aSessionOpenedAnewByItselfGivesTheTvANewPass() = runTest {
+        val cast = cast()
+        val passes = mutableListOf<String>()
+        backgroundScope.launch { cast.newPasses.collect { passes += it } }
+        cast.pass(viewer(), "TV")
+        runCurrent()
+        assertEquals(emptyList(), passes)
+
+        beatRefused = ApiStatusException(410, "/api/v1/play/sessions", "session_ended", body = """{"error":"session_ended","by":"timeout"}""")
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(listOf("pass-2"), passes)
+
+        // Another title of the viewer's is its own load, with its own pass.
+        beatRefused = null
+        cast.pass(viewer("m2", fresh = true), "TV")
+        runCurrent()
+        assertEquals(listOf("pass-2"), passes)
+    }
+
+    @Test
+    fun aSessionBeingAskedForAgainIsNotReplacedByALoad() = runTest {
+        val cast = cast()
+        cast.pass(viewer(), "TV")
+        beatRefused = ApiStatusException(404, "/api/v1/play/sessions")
+        advanceTimeBy(30_000)
+        runCurrent()
+        calls.clear()
+
+        assertNull(cast.pass(byItself(), "TV"))
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertEquals(listOf("open m1 on TV"), calls)
     }
 
     @Test

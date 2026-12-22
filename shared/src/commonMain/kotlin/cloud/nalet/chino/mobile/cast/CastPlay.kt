@@ -4,12 +4,20 @@ import cloud.nalet.chino.mobile.data.auth.StreamTokenManager
 import cloud.nalet.chino.mobile.data.play.PlayReport
 import cloud.nalet.chino.mobile.data.play.PlaySession
 import cloud.nalet.chino.mobile.data.play.SessionState
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
 
 /*
  * The play session of what the phone casts. The TV plays the stream by
@@ -39,6 +47,26 @@ internal class CastPlay(
     /** The cast's session; null while nothing of this phone's is cast. */
     val session: StateFlow<PlaySession?> = _session.asStateFlow()
 
+    /** Each pass the cast's session has after its first: it was opened anew by
+     *  itself, and the TV's links still carry the one before. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val newPasses: Flow<String> = _session.flatMapLatest { held ->
+        held?.state?.filterIsInstance<SessionState.Open>()?.map { it.pass }?.distinctUntilChanged()?.drop(1)
+            ?: emptyFlow()
+    }
+
+    private var endedStopped: SessionState.Stopped? = null
+
+    /** How the cast's stream was stopped, where someone stopped it, also once
+     *  the cast has ended: nothing plays it on by itself, on the phone either. */
+    val stopped: SessionState.Stopped?
+        get() = _session.value?.state?.value as? SessionState.Stopped ?: endedStopped
+
+    /** A load is asked for: what was stopped before is past. */
+    fun forgetStopped() {
+        endedStopped = null
+    }
+
     /**
      * The pass for the links of a load on [screen]; null where there is no
      * session to sign with - the account's stream token does, as before.
@@ -53,7 +81,9 @@ internal class CastPlay(
             if (ask.fresh) held?.check()
             if (held?.state?.value is SessionState.Stopped) throw CastGivenUp()
         }
-        val session = held?.takeIf { !ask.fresh && playsOn(it.state.value) }
+        // One that is asked for again stays: another in its place would give
+        // that up.
+        val session = held?.takeIf { it.seeking || (!ask.fresh && playsOn(it.state.value)) }
             ?.also { it.show(ask.itemId, ask.extraId) }
             ?: run {
                 held?.close()
@@ -93,5 +123,8 @@ internal class CastPlay(
 
     /** Nothing of this phone's is cast any more. The job is done once the
      *  server was told; null with no session. */
-    fun end(): Job? = _session.getAndUpdate { null }?.close()
+    fun end(): Job? = _session.getAndUpdate { null }?.let { held ->
+        (held.state.value as? SessionState.Stopped)?.let { endedStopped = it }
+        held.close()
+    }
 }

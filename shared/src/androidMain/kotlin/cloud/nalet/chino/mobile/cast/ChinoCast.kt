@@ -178,6 +178,9 @@ internal object ChinoCast {
     /** What the screens read of it: at the limit of streams they ask. */
     val playSession: StateFlow<PlaySession?> get() = play.session
 
+    /** How the last cast's stream was stopped, where someone stopped it. */
+    val stoppedStream: SessionState.Stopped? get() = play.stopped
+
     /** Nothing is cast after all: the viewer cancelled at the limit. */
     fun endPlaySession() {
         play.end()
@@ -256,6 +259,8 @@ internal object ChinoCast {
      *  and casting stops; nothing starts it again. */
     private fun watchTheStream() {
         if (playWatch != null) return
+        // Opened anew by itself: the TV's links carry the pass of before.
+        scope.launch { play.newPasses.collect { renew(newPass = true) } }
         playWatch = scope.launch {
             play.session.collectLatest { held ->
                 val stopped = held?.state?.first { it is SessionState.Stopped } as? SessionState.Stopped
@@ -451,6 +456,7 @@ internal object ChinoCast {
      * service first: the TV may take long, and the phone be locked meanwhile.
      */
     suspend fun load(input: CastMediaInput): CastLoadResult = scope.async {
+        play.forgetStopped()
         if (connectedSession() == null) return@async CastLoadResult.Ended
         _failure.value = null
         failing = false
@@ -544,9 +550,9 @@ internal object ChinoCast {
 
     /** Its links signed anew where they run out ([CastLoader.renewLinks]);
      *  a reload that fails ends as a recovery that does. */
-    private fun renew() {
+    private fun renew(newPass: Boolean = false) {
         scope.launch {
-            val renewal = busyWith { runCatching { loader.renewLinks(Tv) }.getOrNull() }
+            val renewal = busyWith { runCatching { loader.renewLinks(Tv, newPass = newPass) }.getOrNull() }
             if (renewal is CastRenewal.Failed) fail(renewal.failure)
         }
     }
@@ -750,7 +756,9 @@ internal object ChinoCast {
     private suspend fun fetchMaster(url: String): MasterFetch = try {
         val response = masterHttp.get(url)
         val status = response.status.value
-        MasterFetch.Answered(status, if (status in 200..299) response.bodyAsText() else "")
+        // The body of a refusal too: it says whether the server only couldn't
+        // check the session.
+        MasterFetch.Answered(status, response.bodyAsText())
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

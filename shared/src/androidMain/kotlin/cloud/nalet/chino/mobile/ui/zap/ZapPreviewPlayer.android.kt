@@ -121,6 +121,8 @@ actual fun ZapPreviewPlayer(
     DisposableEffect(player) {
         var audioSet = false
         var askingAgain: Job? = null
+        // Loaded again for an ended session since it last showed a picture.
+        var reloads = 0
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) onEnded()
@@ -141,6 +143,21 @@ actual fun ZapPreviewPlayer(
                     }
                     return
                 }
+                // Refused as its session's end: the session is asked, and the
+                // card loads again where it was.
+                if (answer?.responseCode == 410) {
+                    askingAgain = scope.launch {
+                        val wait = ZapLinks.reloadAfterEnded(reloads)
+                        if (wait == null) {
+                            onError(410)
+                            return@launch
+                        }
+                        reloads += 1
+                        delay(wait)
+                        player.prepare()
+                    }
+                    return
+                }
                 onError(answer?.responseCode)
             }
             // First decoded+presented video frame — the card fades out the
@@ -148,6 +165,7 @@ actual fun ZapPreviewPlayer(
             // hasFirstFrame). Fires once per source; a fresh masterUrl rebuilds
             // the player and re-arms it.
             override fun onRenderedFirstFrame() {
+                reloads = 0
                 onFirstFrame()
             }
         }

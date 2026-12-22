@@ -12,9 +12,27 @@ import cloud.nalet.chino.mobile.data.play.SessionState
  *  again after this. */
 internal const val UNCHECKED_RETRY_MS = 1_000L
 
+/** Between two loads for a link refused while its session stands. */
+internal const val SESSION_REBUILD_GAP_MS = 5_000L
+
+/** A link refused while the server says its session stands: the first load is
+ *  made at once, each one after at least [SESSION_REBUILD_GAP_MS] after the
+ *  one before. */
+internal class RebuildSpacing(private val now: () -> Long) {
+    private var last: Long? = null
+
+    /** How long the load asked for now waits. */
+    fun next(): Long {
+        val at = now()
+        val wait = last?.let { (it + SESSION_REBUILD_GAP_MS - at).coerceAtLeast(0L) } ?: 0L
+        last = at + wait
+        return wait
+    }
+}
+
 internal sealed interface Recovery {
     /** Loaded again, with the links signed as they are now. */
-    data object Reload : Recovery
+    data class Reload(val afterMs: Long = 0) : Recovery
 
     /** A stream token minted anew, then loaded again. */
     data object SignAnew : Recovery
@@ -34,15 +52,19 @@ internal class PlayerRecovery(private val now: () -> Long) {
     private var reloads = 0
     private var signedAnewAt: Long? = null
 
+    private val spacing = RebuildSpacing(now)
+
     /**
      * [status]: what the server answered the player, null where it isn't
      * known. [session]: where the session stands, asked just now; null with
      * none. [passChanged]: its pass is not the one the player was loaded
-     * with.
+     * with. [unchecked]: the server only couldn't check the session.
      */
-    fun of(status: Int?, session: SessionState?, passChanged: Boolean): Recovery {
+    fun of(status: Int?, session: SessionState?, passChanged: Boolean, unchecked: Boolean = false): Recovery {
         if (session != null && session !is SessionState.Open && session != SessionState.None) return Recovery.Wait
         if (passChanged) return reload()
+        // Nothing failed: loaded again for as long as it takes, not counted.
+        if (unchecked) return Recovery.Reload(spacing.next())
         return when (status) {
             401 -> when (val refusal = mediaRefusalOf(status, signedAnewAt?.let { now() - it })) {
                 is MediaRefusal.Stop -> Recovery.Stop(refusal.failure)
@@ -51,13 +73,15 @@ internal class PlayerRecovery(private val now: () -> Long) {
                     Recovery.SignAnew
                 }
             }
-            // 503: the server couldn't check the session just now.
-            410, 503 -> reload()
+            // Refused as ended though the session stands.
+            410 -> reload(spaced = true)
+            503 -> reload()
             else -> Recovery.Fail
         }
     }
 
-    private fun reload(): Recovery = if (reloads++ < SESSION_RELOADS) Recovery.Reload else Recovery.Fail
+    private fun reload(spaced: Boolean = false): Recovery =
+        if (reloads++ < SESSION_RELOADS) Recovery.Reload(if (spaced) spacing.next() else 0L) else Recovery.Fail
 
     /** It plays: the next refusal counts from the start. */
     fun played() {

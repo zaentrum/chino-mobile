@@ -305,6 +305,12 @@ class ZapScreenModel(
         resignIfTokenTurned()
     }
 
+    /** The app left the front, or is back: a waiting card's session says
+     *  nothing meanwhile. */
+    fun away(isAway: Boolean) {
+        play.away(isAway)
+    }
+
     /** Behind the home screen or another app: the card waits, and the
      *  session says so. */
     fun onPause() {

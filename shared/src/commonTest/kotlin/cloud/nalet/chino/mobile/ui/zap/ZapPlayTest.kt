@@ -12,6 +12,7 @@ import cloud.nalet.chino.mobile.data.play.SessionState
 import cloud.nalet.chino.mobile.ui.player.MediaRefusal
 import cloud.nalet.chino.mobile.ui.player.PlaybackFailure
 import cloud.nalet.chino.mobile.ui.player.PlayerSession
+import cloud.nalet.chino.mobile.ui.player.SESSION_RELOADS
 import cloud.nalet.chino.mobile.ui.player.SIGN_ANEW_WINDOW_MS
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -103,6 +104,18 @@ class ZapPlayTest {
         runCurrent()
 
         assertEquals("end s1", calls.last())
+    }
+
+    @Test
+    fun aCardRefusedAsItsSessionEndedIsLoadedAgainAtMostSoOften() = runTest {
+        val zap = zap()
+        zap.open("m1")
+
+        assertEquals(0L, zap.reloadAfterEnded(reloads = 0))
+        advanceTimeBy(1_000)
+        assertEquals(4_000L, zap.reloadAfterEnded(reloads = 1))
+        assertNull(zap.reloadAfterEnded(reloads = SESSION_RELOADS))
+        assertEquals("beat m1 playing null", calls.last())
     }
 
     @Test

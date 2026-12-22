@@ -13,6 +13,7 @@ import cloud.nalet.chino.mobile.data.auth.streamTokenOf
 import cloud.nalet.chino.mobile.data.auth.withStreamToken
 import cloud.nalet.chino.mobile.data.play.PlayReport
 import cloud.nalet.chino.mobile.data.play.PlaySession
+import cloud.nalet.chino.mobile.data.play.SessionState
 import cloud.nalet.chino.mobile.feedback.bugFingerprint
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
@@ -325,10 +326,19 @@ internal class IosPlaybackController(
         // A server that couldn't answer is asked again after a moment.
         if (broken.status == 503) delay(UNCHECKED_RETRY_MS)
         val held = session()
-        val standing = held?.check()
+        // A refusal of the stream token says nothing of the session: no
+        // waiting for a beat.
+        val standing = if (broken.status == 401) held?.state?.value else held?.check()
+        // AVPlayer keeps the answer's body to itself: the master is asked
+        // for, to hear whether the server couldn't check the session.
+        val unchecked = broken.status == 503 && standing is SessionState.Open && sessionUnchecked()
         if (broken.load != loadKey || failure != null) return
-        when (val next = recovery.of(broken.status, standing, passChanged = held?.pass().let { it != null && it != linkToken })) {
-            Recovery.Reload -> loadAgain()
+        val passChanged = held?.pass().let { it != null && it != linkToken }
+        when (val next = recovery.of(broken.status, standing, passChanged = passChanged, unchecked = unchecked)) {
+            is Recovery.Reload -> {
+                delay(next.afterMs)
+                if (broken.load == loadKey && failure == null) loadAgain()
+            }
             Recovery.SignAnew -> {
                 val tokens = container.streamTokenManager
                 tokens.invalidate()
@@ -352,6 +362,11 @@ internal class IosPlaybackController(
             // that failed is loaded again once a stream was stopped.
             Recovery.Wait -> Unit
         }
+    }
+
+    private suspend fun sessionUnchecked(): Boolean {
+        val answer = runCatching { container.http.get(signed(state.masterUrl(quality))) }.exceptionOrNull()
+        return (answer as? ApiStatusException)?.serverMessage == "session_unchecked"
     }
 
     /** The same title, from where it stood, playing or paused as it was. */
@@ -501,7 +516,8 @@ internal class IosPlaybackController(
         val load = loadKey
         val file = runCatching { container.http.get(signed(choice.url)).bodyAsText() }
         // The cue file's link is turned down as the item's are.
-        if ((file.exceptionOrNull() as? ApiStatusException)?.status == 401) turnedDown(load, 401)
+        val refused = (file.exceptionOrNull() as? ApiStatusException)?.status
+        if (refused == 401 || refused == 410) turnedDown(load, refused)
         cues = file.mapCatching(::parseSubtitleCues).getOrDefault(emptyList())
     }
 

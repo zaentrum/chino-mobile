@@ -302,16 +302,24 @@ internal class CastLoader(
      * links signed with a token minted for it. A reload that fails takes a
      * recovery's way ([recover]).
      */
-    suspend fun renewLinks(tv: CastTv, wantPlaying: Boolean? = null): CastRenewal = mutex.withLock {
+    suspend fun renewLinks(tv: CastTv, wantPlaying: Boolean? = null, newPass: Boolean = false): CastRenewal = mutex.withLock {
         val owner = writer()?.owner ?: return@withLock CastRenewal.NotNeeded
-        renewLinksLocked(tv, owner, wantPlaying, byViewer = false)
+        renewLinksLocked(tv, owner, wantPlaying, byViewer = false, newPass = newPass)
     }
 
-    private suspend fun renewLinksLocked(tv: CastTv, owner: String, wantPlaying: Boolean?, byViewer: Boolean): CastRenewal {
+    /** [newPass]: the cast's session was opened anew, and the TV's links open
+     *  nothing any more, however long they were to live. */
+    private suspend fun renewLinksLocked(
+        tv: CastTv,
+        owner: String,
+        wantPlaying: Boolean?,
+        byViewer: Boolean,
+        newPass: Boolean = false,
+    ): CastRenewal {
         val s = tv.status() ?: return CastRenewal.NotNeeded
         val tag = s.tag?.takeIf { it.owner == owner } ?: return CastRenewal.NotNeeded
         val on = s.state == RemotePlayerState.Playing || s.state == RemotePlayerState.Paused || s.state == RemotePlayerState.Buffering
-        if (!on || !linksRunOut(tag.linksExpireAtMs, now(), s.positionMs, s.durationMs)) return CastRenewal.NotNeeded
+        if (!on || !(newPass || linksRunOut(tag.linksExpireAtMs, now(), s.positionMs, s.durationMs))) return CastRenewal.NotNeeded
         val again = try {
             tokenOrFail(CastAsk(tag.itemId, tag.extraId, fresh = false, byViewer = byViewer))
         } catch (e: NoToken) {
@@ -320,7 +328,7 @@ internal class CastLoader(
         } catch (e: CastGivenUp) {
             return CastRenewal.NotNeeded
         }
-        if (again.expiresAtMs - tag.linksExpireAtMs < CAST_RENEWAL_MIN_GAIN_MS) return CastRenewal.NotNeeded
+        if (!newPass && again.expiresAtMs - tag.linksExpireAtMs < CAST_RENEWAL_MIN_GAIN_MS) return CastRenewal.NotNeeded
         val playing = wantPlaying ?: tv.playIntent() ?: (s.state == RemotePlayerState.Playing)
         val at = CastStoppedAt(tag.itemId, s.positionMs, playing, tv.activeTrackIds(), tag.extraId)
         val load = newLoad()
@@ -359,9 +367,15 @@ internal class CastLoader(
         again: suspend (CastToken) -> CastAnswer,
     ): CastAnswer {
         if (!castMayRetry(report)) return CastAnswer.Failed(report)
-        val probe = url?.let { fetchMaster(it) }
+        var probe = url?.let { fetchMaster(it) }
+        // The server couldn't check the session just now: no reason against
+        // the TV, and asked once more.
+        if (sessionUnchecked(probe)) {
+            delay(UNCHECKED_RETRY_MS)
+            probe = url?.let { fetchMaster(it) }
+        }
         when (probe) {
-            is MasterFetch.Answered -> if (probe.status >= 400 && !linkRefused(probe.status)) {
+            is MasterFetch.Answered -> if (probe.status >= 400 && !linkRefused(probe.status) && !sessionUnchecked(probe)) {
                 return CastAnswer.Failed(report.copy(probe = CastProbe.Answered(probe.status)))
             }
             MasterFetch.NoAnswer -> return CastAnswer.Failed(report.copy(probe = CastProbe.NoAnswer))
@@ -377,6 +391,9 @@ internal class CastLoader(
         }
         return CastAnswer.Failed(second.report.copy(probe = seen))
     }
+
+    private fun sessionUnchecked(fetched: MasterFetch?): Boolean =
+        fetched is MasterFetch.Answered && fetched.status == 503 && "session_unchecked" in fetched.body
 
     /** The server turned the link down: its token ran out (401), or the play
      *  session it is the pass of has ended (410). */

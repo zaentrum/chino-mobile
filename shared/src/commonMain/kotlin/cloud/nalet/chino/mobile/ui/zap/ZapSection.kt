@@ -127,6 +127,8 @@ fun ZapSection(
     // past its 6 h: re-signed (ZapScreenModel.onResume).
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.onResume() }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { model.onPause() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { model.away(true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { model.away(false) }
 
     // The visit's play session: at the limit of streams the screen asks, and
     // a stopped one is said in the cards' place.

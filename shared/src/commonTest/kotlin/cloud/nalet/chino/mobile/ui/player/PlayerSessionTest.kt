@@ -1,6 +1,8 @@
 package cloud.nalet.chino.mobile.ui.player
 
+import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.play.OpenPlaySession
+import cloud.nalet.chino.mobile.data.play.PlayReport
 import cloud.nalet.chino.mobile.data.play.OpenedPlaySession
 import cloud.nalet.chino.mobile.data.play.PlayBeat
 import cloud.nalet.chino.mobile.data.play.PlayDevice
@@ -12,6 +14,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -26,6 +29,7 @@ class PlayerSessionTest {
     private val calls = mutableListOf<String>()
     private var endAnswer: CompletableDeferred<Unit>? = null
     private var openFails = false
+    private var sessionUnknown = false
 
     private val port = object : PlaySessionPort {
         private var opened = 0
@@ -38,6 +42,7 @@ class PlayerSessionTest {
 
         override suspend fun beat(id: String, body: PlayBeat) {
             calls += "beat $id ${body.itemId}"
+            if (sessionUnknown) throw ApiStatusException(404, "/api/v1/play/sessions")
         }
 
         override suspend fun end(id: String) {
@@ -129,6 +134,43 @@ class PlayerSessionTest {
         assertEquals(AfterRefusal.GiveUp, afterRefusal(open, reloads = SESSION_RELOADS))
         assertEquals(AfterRefusal.Leave, afterRefusal(SessionState.Stopped("admin"), reloads = 0))
         assertEquals(AfterRefusal.Leave, afterRefusal(SessionState.Busy(1, emptyList()), reloads = 0))
+    }
+
+    @Test
+    fun aSessionBeingAskedForAgainIsKeptForTheNextTitleAndHandedOn() = runTest {
+        val first = player()
+        val session = first.of("one", null)
+        runCurrent()
+        sessionUnknown = true
+        session.check()
+        runCurrent()
+        sessionUnknown = false
+        calls.clear()
+
+        val handed = first.handOn()
+        first.end()
+        assertSame(session, player(handed).of("two", null))
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertEquals(listOf("open two"), calls)
+    }
+
+    @Test
+    fun thePlayerInTheBackgroundSaysSoToItsSession() = runTest {
+        val player = player()
+        player.of("one", null).report(PlayReport(paused = true))
+        runCurrent()
+        calls.clear()
+
+        player.away(true)
+        advanceTimeBy(120_000)
+        runCurrent()
+        assertEquals(emptyList(), calls)
+
+        player.away(false)
+        runCurrent()
+        assertEquals(listOf("beat s1 one"), calls)
     }
 
     @Test

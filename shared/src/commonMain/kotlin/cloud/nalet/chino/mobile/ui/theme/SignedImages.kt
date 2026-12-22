@@ -9,6 +9,9 @@ import cloud.nalet.chino.mobile.data.auth.withoutStreamToken
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.intercept.Interceptor
+import coil3.network.HttpException
+import coil3.request.ErrorResult
+import coil3.request.ImageRequest
 import coil3.request.ImageResult
 import kotlin.concurrent.Volatile
 
@@ -30,22 +33,39 @@ internal object ImageSigning {
  * grid when it loads, and the grid lives as long as the shell - and a token
  * lives 6 h: a link older than that answered 401. The disk cache keeps them
  * without the token, so after the token turns over an image is the one
- * already on disk, not a new download. Links of other hosts, and links
- * without a token, go out as they are.
+ * already on disk, not a new download. A link signed with a play session's
+ * pass keeps it. Links of other hosts, and links without a token, go out as
+ * they are.
  */
 internal class StreamTokenImageInterceptor(private val container: () -> AppContainer?) : Interceptor {
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
-        val request = chain.request
-        val url = request.data as? String ?: return chain.proceed()
         val c = container() ?: return chain.proceed()
-        if (streamTokenOf(url) == null || !url.startsWith(c.config.apiBaseUrl.trimEnd('/'))) return chain.proceed()
-        val token = runCatching { c.streamTokenManager.valid() }.getOrNull() ?: return chain.proceed()
-        val signed = request.newBuilder()
-            .data(withStreamToken(url, token))
-            .diskCacheKey(withoutStreamToken(url))
-            .build()
-        return chain.withRequest(signed).proceed()
+        // The play session whose pass the link carries (a scrub preview's).
+        val session = (chain.request.data as? String)?.let(::streamTokenOf)?.let(c.playSessions::holding)
+        val signed = chain.request.signedForNow(c.config.apiBaseUrl, sessionsPass = session != null) {
+            runCatching { c.streamTokenManager.valid() }.getOrNull()
+        } ?: return chain.proceed()
+        val result = chain.withRequest(signed).proceed()
+        // Refused as its session's end: the session is asked.
+        if (((result as? ErrorResult)?.throwable as? HttpException)?.response?.code == 410) session?.checkSoon()
+        return result
     }
+}
+
+/**
+ * The request as it goes out where it is an image of the server at [apiBase],
+ * signed: kept without its token, and asked for with the one [token] gives -
+ * or, signed with a [sessionsPass], with that pass, as it is. Null where it
+ * goes out untouched.
+ */
+internal suspend fun ImageRequest.signedForNow(apiBase: String, sessionsPass: Boolean, token: suspend () -> String?): ImageRequest? {
+    val url = data as? String ?: return null
+    if (streamTokenOf(url) == null || !url.startsWith(apiBase.trimEnd('/'))) return null
+    val link = if (sessionsPass) url else withStreamToken(url, token() ?: return null)
+    return newBuilder()
+        .data(link)
+        .diskCacheKey(withoutStreamToken(url))
+        .build()
 }
 
 /** The app's images through [StreamTokenImageInterceptor], signed by

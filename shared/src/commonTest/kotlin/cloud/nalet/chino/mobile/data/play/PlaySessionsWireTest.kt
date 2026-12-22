@@ -18,6 +18,7 @@ import kotlinx.serialization.json.Json
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 /** The requests of a play session as chino-api takes them, over the app's
  *  client: the paths, the bodies, whose sign-in, and the refusals read back. */
@@ -69,6 +70,15 @@ class PlaySessionsWireTest {
             ),
             sent.json(),
         )
+    }
+
+    @Test
+    fun theSessionAPassIsOfIsFoundForTheImagesThatCarryIt() = runTest {
+        val session = sessions.play("film")
+        session.state.first { it is SessionState.Open }
+
+        assertEquals(session, sessions.holding("pass"))
+        assertNull(sessions.holding("the-stream-token"))
     }
 
     @Test

@@ -24,18 +24,39 @@ class PlayerRecoveryTest {
 
     @Test
     fun aNewPassLoadsAgainAndNotForEver() {
-        repeat(SESSION_RELOADS) { assertEquals(Recovery.Reload, recovery.of(410, open, passChanged = true)) }
+        repeat(SESSION_RELOADS) { assertEquals(Recovery.Reload(), recovery.of(410, open, passChanged = true)) }
         assertEquals(Recovery.Fail, recovery.of(410, open, passChanged = true))
 
         recovery.played()
 
-        assertEquals(Recovery.Reload, recovery.of(null, open, passChanged = true))
-        assertEquals(Recovery.Reload, recovery.of(410, open, passChanged = false))
+        assertEquals(Recovery.Reload(), recovery.of(null, open, passChanged = true))
+        assertEquals(Recovery.Reload(), recovery.of(410, open, passChanged = false))
+    }
+
+    @Test
+    fun aLinkRefusedWhileTheSessionStandsIsLoadedOnceAndThenOnly5SecondsLater() {
+        assertEquals(Recovery.Reload(), recovery.of(410, open, passChanged = false))
+        now += 1_200
+        recovery.played()
+
+        assertEquals(Recovery.Reload(afterMs = 3_800), recovery.of(410, open, passChanged = false))
+        // A new session's pass is another matter: at once.
+        assertEquals(Recovery.Reload(), recovery.of(410, open, passChanged = true))
     }
 
     @Test
     fun aServerThatCouldNotCheckTheSessionIsAskedAgain() {
-        assertEquals(Recovery.Reload, recovery.of(503, open, passChanged = false))
+        assertEquals(Recovery.Reload(), recovery.of(503, open, passChanged = false))
+    }
+
+    @Test
+    fun aSessionTheServerCannotCheckIsNeverAFailure() {
+        assertEquals(Recovery.Reload(), recovery.of(503, open, passChanged = false, unchecked = true))
+        repeat(2 * SESSION_RELOADS) {
+            now += 1_000
+            assertEquals(Recovery.Reload(afterMs = 4_000), recovery.of(503, open, passChanged = false, unchecked = true))
+            now += 4_000
+        }
     }
 
     @Test
@@ -44,5 +65,18 @@ class PlayerRecoveryTest {
         assertEquals(Recovery.Wait, recovery.of(null, SessionState.Busy(1, emptyList()), passChanged = false))
         assertEquals(Recovery.Fail, recovery.of(null, open, passChanged = false))
         assertEquals(Recovery.Fail, recovery.of(404, open, passChanged = false))
+    }
+
+    @Test
+    fun theLoadsThatFollowOneAnotherAreSpaced() {
+        val spacing = RebuildSpacing { now }
+
+        assertEquals(0, spacing.next())
+        assertEquals(SESSION_REBUILD_GAP_MS, spacing.next())
+        // The second is made 5 s from now: the third 5 s after that.
+        now += 7_000
+        assertEquals(3_000, spacing.next())
+        now += 60_000
+        assertEquals(0, spacing.next())
     }
 }

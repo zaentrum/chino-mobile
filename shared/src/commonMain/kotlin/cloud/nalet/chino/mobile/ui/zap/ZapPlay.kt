@@ -6,8 +6,11 @@ import cloud.nalet.chino.mobile.data.auth.withStreamToken
 import cloud.nalet.chino.mobile.data.play.PlayReport
 import cloud.nalet.chino.mobile.data.play.PlaySession
 import cloud.nalet.chino.mobile.data.play.SessionState
+import cloud.nalet.chino.mobile.ui.player.AfterRefusal
 import cloud.nalet.chino.mobile.ui.player.MediaRefusal
 import cloud.nalet.chino.mobile.ui.player.PlayerSession
+import cloud.nalet.chino.mobile.ui.player.RebuildSpacing
+import cloud.nalet.chino.mobile.ui.player.afterRefusal
 import cloud.nalet.chino.mobile.ui.player.mediaRefusalOf
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.flow.StateFlow
@@ -60,10 +63,25 @@ internal class ZapPlay(
         session.value?.report(PlayReport(paused = paused, positionSec = positionSec))
     }
 
+    /** The app left the front, or is back. */
+    fun away(isAway: Boolean) {
+        visit.away(isAway)
+    }
+
     /** Asks whether the session still stands: a link was refused as ended,
      *  or the app is back in front. */
     fun checkSoon() {
         session.value?.checkSoon()
+    }
+
+    private val spacing = RebuildSpacing(now)
+
+    /** A card's player stopped on a link refused as its session's end, loaded
+     *  again [reloads] times since it last played: how long until it is
+     *  loaded again; null to leave it. */
+    suspend fun reloadAfterEnded(reloads: Int): Long? {
+        val held = session.value ?: return null
+        return if (afterRefusal(held.check(), reloads) == AfterRefusal.Reload) spacing.next() else null
     }
 
     /** What a card's player that was answered [status] does about the
@@ -106,4 +124,6 @@ internal object ZapLinks {
     fun sessionEnded() {
         visit?.checkSoon()
     }
+
+    suspend fun reloadAfterEnded(reloads: Int): Long? = visit?.reloadAfterEnded(reloads)
 }

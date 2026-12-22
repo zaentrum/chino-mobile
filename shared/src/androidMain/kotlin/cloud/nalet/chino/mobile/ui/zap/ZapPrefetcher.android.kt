@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.media3.common.util.UriUtil
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
@@ -19,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
 import java.net.URL
 
 /** One card the prefetcher should warm: its master.m3u8 (already carrying the
@@ -183,8 +185,9 @@ class ZapPrefetcher(context: Context) {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 writer.cancel()
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 // A single bad segment shouldn't fail the whole card warm.
+                if ((e as? HttpDataSource.InvalidResponseCodeException)?.responseCode == 410) ZapLinks.sessionEnded()
             }
         }
     }
@@ -193,7 +196,9 @@ class ZapPrefetcher(context: Context) {
         coroutineScopeEnsureActive()
         runCatching {
             val uri = Uri.parse(url)
-            URL(ZapLinks.link(url)).openStream().use { input ->
+            val connection = URL(ZapLinks.link(url)).openConnection() as HttpURLConnection
+            if (connection.responseCode == 410) ZapLinks.sessionEnded()
+            connection.inputStream.use { input ->
                 HlsPlaylistParser().parse(uri, input)
             }
         }.getOrNull()

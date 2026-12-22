@@ -38,6 +38,7 @@ import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.AppSettings
+import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.api.PlayInfo
 import cloud.nalet.chino.mobile.data.api.Segment
 import cloud.nalet.chino.mobile.data.api.TrackInfo
@@ -109,7 +110,10 @@ actual class PlayerScreen actual constructor(
         DisposableEffect(play) { onDispose { play.end() } }
         val session by play.session.collectAsState()
         val sessionState = session?.state?.collectAsState()?.value
-        // Back in front: asked at once whether it still stands.
+        // In the background a paused player says nothing; back in front, it
+        // asks at once whether its session still stands.
+        LifecycleEventEffect(Lifecycle.Event.ON_STOP) { play.away(true) }
+        LifecycleEventEffect(Lifecycle.Event.ON_START) { play.away(false) }
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { session?.checkSoon() }
         // An extra that is not there: gone from the detail, or its master
         // answers 404 (at the load, or once playing).
@@ -168,7 +172,7 @@ actual class PlayerScreen actual constructor(
                 // (21 s for Big Buck Bunny's), and the player waited for them
                 // to start at all. Until they land the scrubber shows the
                 // time alone.
-                val cues = loadTrickplay(container, loaded, opening.pass() ?: loaded.streamToken)
+                val cues = loadTrickplay(container, loaded, opening)
                 if (cues.isNotEmpty()) state = state?.copy(trickplayCues = cues)
             } catch (e: CancellationException) {
                 throw e
@@ -382,10 +386,11 @@ private suspend fun loadPlayState(
 
 /** The scrub previews of [state]'s title: packaged titles only (web's
  *  gate), nothing for an extra or when they cannot be read; asked for with
- *  [token]. */
-private suspend fun loadTrickplay(container: AppContainer, state: IosPlayState, token: String): List<TrickplayCue> {
+ *  [session]'s pass, else the stream token. */
+private suspend fun loadTrickplay(container: AppContainer, state: IosPlayState, session: PlaySession): List<TrickplayCue> {
     if (!state.mode.trickplay || !state.info?.mode.equals("packaged", ignoreCase = true)) return emptyList()
-    return runCatching { parseTrickplayVtt(container.chinoApi.trickplayVtt(state.itemId, token)) }
+    return runCatching { parseTrickplayVtt(container.chinoApi.trickplayVtt(state.itemId, session.pass() ?: state.streamToken)) }
+        .onFailure { if ((it as? ApiStatusException)?.status == 410) session.checkSoon() }
         .getOrDefault(emptyList())
 }
 
