@@ -153,7 +153,8 @@ class PressAsksAtOnceDrawnTest {
             when (shown) {
                 0 -> CodeField(label = "code", value = "1234", onValueChange = {}, onDone = { done++ })
                 1 -> NewListInlineField(value = "Evenings", onValueChange = {}, errorText = null, onSubmit = { done++ })
-                else -> NameListDialog(title = "new list", confirmLabel = "create", initial = "Evenings", errorText = null, onConfirm = { done++ }, onDismiss = {})
+                2 -> NameListDialog(title = "new list", confirmLabel = "create", initial = "Evenings", errorText = null, onConfirm = { done++ }, onDismiss = {})
+                else -> Unit
             }
         }
         for (field in 0..2) {
@@ -165,6 +166,12 @@ class PressAsksAtOnceDrawnTest {
             assertEquals(field + 1, done, "field $field")
             assertTrue(sendsNow(), "field $field")
         }
+        // The last field taken out while the main thread still runs: what it
+        // writes as it goes is handed on. Left to the end of the test, that
+        // message is dropped, and in a later test of the same run no write
+        // reaches a screen on its own.
+        shown = 3
+        compose.waitForIdle()
     }
 
     @Test
