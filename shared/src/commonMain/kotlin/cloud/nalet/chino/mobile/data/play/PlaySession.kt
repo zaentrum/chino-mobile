@@ -331,6 +331,14 @@ class PlaySession internal constructor(
         }
     }
 
+    /** Let go of without ending it: nothing more is said of it, and it runs
+     *  out by itself. */
+    fun drop() {
+        closed = true
+        beating.cancel()
+        _state.value = SessionState.Closed
+    }
+
     /** A beat or a closing: given up where no answer comes. */
     private suspend fun inTime(ask: suspend () -> Unit) {
         checkNotNull(withTimeoutOrNull(PLAY_OPEN_LIMIT_MS) { ask() }) { "no answer" }

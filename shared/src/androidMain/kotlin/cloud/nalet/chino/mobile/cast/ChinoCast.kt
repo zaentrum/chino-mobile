@@ -377,17 +377,17 @@ internal object ChinoCast {
     private val sessions = object : SessionManagerListener<CastSession> {
         override fun onSessionStarting(session: CastSession) = _state.update { it.copy(connecting = true) }
         override fun onSessionStarted(session: CastSession, sessionId: String) = attachSession(session)
-        override fun onSessionStartFailed(session: CastSession, error: Int) = detachSession()
+        override fun onSessionStartFailed(session: CastSession, error: Int) = detachSession(error)
 
         // Stop casting, or the session lost: the TV's last position is the
         // one the phone keeps - written while the media is still there.
         override fun onSessionEnding(session: CastSession) = bridge.sessionEnding()
-        override fun onSessionEnded(session: CastSession, error: Int) = detachSession()
+        override fun onSessionEnded(session: CastSession, error: Int) = detachSession(error)
         override fun onSessionResuming(session: CastSession, sessionId: String) = _state.update { it.copy(connecting = true) }
 
         // After the app was restarted, or the connection came back.
         override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) = attachSession(session)
-        override fun onSessionResumeFailed(session: CastSession, error: Int) = detachSession()
+        override fun onSessionResumeFailed(session: CastSession, error: Int) = detachSession(error)
 
         // The connection is lost for now: the SDK's positions are its guess.
         override fun onSessionSuspended(session: CastSession, reason: Int) = bridge.suspended()
@@ -411,7 +411,7 @@ internal object ChinoCast {
         if (inFront()) ensureService()
     }
 
-    private fun detachSession() {
+    private fun detachSession(error: Int) {
         // A session that ended without a word of it ending (its resume
         // failed): what the TV last confirmed is kept all the same.
         bridge.sessionEnding()
@@ -421,7 +421,7 @@ internal object ChinoCast {
         lastSeen = null
         intent = null
         oursOnTv = false
-        play.end()
+        play.disconnected(error)
         _state.update { it.copy(connected = false, connecting = false, device = null, hasMedia = false) }
         pending?.result?.complete(CastAnswer.Ended)
         keepAliveChanged()
@@ -666,7 +666,7 @@ internal object ChinoCast {
         if (failing) return
         failing = true
         _failure.value = failure
-        sharedContext()?.sessionManager?.endCurrentSession(true)
+        stopCasting()
     }
 
     /** The viewer put the warning away. */
@@ -677,6 +677,9 @@ internal object ChinoCast {
     /** Stop casting: the session ends, and the receiver on the TV with it;
      *  the TV's last position is kept (onSessionEnding). */
     fun stopCasting() {
+        // The app's own end: the stream's session ends with it, whatever the
+        // framework says of the connection after.
+        play.end()
         sharedContext()?.sessionManager?.endCurrentSession(true)
     }
 

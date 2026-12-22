@@ -250,6 +250,33 @@ class CastPlayTest {
         assertNull(cast.session.value)
     }
 
+    @Test
+    fun losingTheTvByAnErrorDoesNotEndItsStreamWhichRunsOutByItself() = runTest {
+        val cast = cast()
+        cast.pass(viewer(), "TV")
+        calls.clear()
+
+        // A network error: the framework's status 7.
+        cast.disconnected(error = 7)
+        advanceTimeBy(120_000)
+        runCurrent()
+
+        assertEquals(emptyList(), calls)
+        assertNull(cast.session.value)
+    }
+
+    @Test
+    fun theViewersEndOfTheConnectionEndsTheStream() = runTest {
+        val cast = cast()
+        cast.pass(viewer(), "TV")
+        calls.clear()
+
+        cast.disconnected(error = 0)
+        runCurrent()
+
+        assertEquals(listOf("end s1"), calls)
+    }
+
     private companion object {
         const val LIFE_MS = 6L * 60 * 60 * 1000 - 5L * 60 * 1000
     }

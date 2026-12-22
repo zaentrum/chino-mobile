@@ -136,8 +136,20 @@ internal class CastPlay(
 
     /** Nothing of this phone's is cast any more. The job is done once the
      *  server was told; null with no session. */
-    fun end(): Job? = _session.getAndUpdate { null }?.let { held ->
+    fun end(): Job? = letGo()?.close()
+
+    /**
+     * The connection to the TV is over, [error] the framework's status of it,
+     * 0 where the viewer or the app ended it. An error is no one's end of the
+     * stream: the TV may play on and the connection may come back, so the
+     * session is not ended. It is said no more of, and runs out by itself.
+     */
+    fun disconnected(error: Int) {
+        if (error == 0) end() else letGo()?.drop()
+    }
+
+    /** The session, no longer the cast's, with how it was stopped kept. */
+    private fun letGo(): PlaySession? = _session.getAndUpdate { null }?.also { held ->
         (held.state.value as? SessionState.Stopped)?.let { endedStopped = it }
-        held.close()
     }
 }
