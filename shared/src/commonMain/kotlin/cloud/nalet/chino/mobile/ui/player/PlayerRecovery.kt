@@ -30,6 +30,11 @@ internal class RebuildSpacing(private val now: () -> Long) {
     }
 }
 
+/** Where a player built again starts: where it was, if it got there, else
+ *  where it was going. An item just built says 0 until its seek lands. */
+internal fun placeKept(startSeekDone: Boolean, positionMs: Long, goingToMs: Long): Long =
+    if (startSeekDone && positionMs > 500) positionMs else goingToMs
+
 internal sealed interface Recovery {
     /** Loaded again, with the links signed as they are now. */
     data class Reload(val afterMs: Long = 0) : Recovery

@@ -368,6 +368,17 @@ class CastLoaderTest {
     }
 
     @Test
+    fun aTvStillOnItsWayToItsStartIsLoadedThereAndNotAtTheHead() = runTest {
+        assertEquals(CastLoadResult.Playing, loader.load(tv, input()))
+        tv.status = tv.status!!.copy(state = RemotePlayerState.Buffering, positionMs = 0)
+
+        assertEquals(CastRenewal.Renewed, loader.renewLinks(tv, newPass = true))
+
+        assertEquals(1_830_000L, tv.reloads.single().atMs)
+        assertEquals(1_830_000L, floors.last())
+    }
+
+    @Test
     fun aNewPassLoadsTheTvAgainWhereItIsThoughItsLinksHaveLongToLive() = runTest {
         tv.status = ours(RemotePlayerState.Playing, 600_000, linksExpireAtMs = clock + LIFE_MS)
 

@@ -9,6 +9,7 @@ import cloud.nalet.chino.mobile.data.play.PlayDevice
 import cloud.nalet.chino.mobile.data.play.PlayOpenings
 import cloud.nalet.chino.mobile.data.play.PlaySession
 import cloud.nalet.chino.mobile.data.play.PlaySessionPort
+import cloud.nalet.chino.mobile.data.play.SessionsKeptInMemory
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -52,11 +53,13 @@ class CastPlayTest {
 
     private val openings = PlayOpenings()
 
+    private val server = SessionsKeptInMemory()
+
     private fun TestScope.cast() = CastPlay(
-        open = { itemId, extraId, screen ->
+        open = { itemId, extraId, screen, takesOver ->
             PlaySession(
                 port, "play", { PlayDevice("d/cast", screen, "tv") }, "c", backgroundScope, openings,
-                { testScheduler.currentTime }, itemId, extraId,
+                { testScheduler.currentTime }, itemId, extraId, server, takesOver,
             )
         },
         now = { testScheduler.currentTime },
@@ -142,9 +145,32 @@ class CastPlayTest {
         cast.session.value!!.stopOther("other")
         assertEquals("pass-1", viewers.await()?.token)
 
+        // The TV plays already: the limit changes nothing, and it is tried on.
         openRefused = ApiStatusException(409, "/api/v1/play/sessions", "too_many_streams")
         advanceTimeBy(CAST_RENEWAL_MIN_GAIN_MS)
-        assertFailsWith<IllegalStateException> { cast.pass(byItself(), "TV") }
+        calls.clear()
+        assertNull(cast.pass(byItself(), "TV"))
+        assertTrue(cast.session.value!!.seeking)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(2, calls.count { it == "open m1 on TV" })
+    }
+
+    @Test
+    fun aSessionThatOpensLateGivesTheTvItsPass() = runTest {
+        server.learn(true)
+        openRefused = ApiStatusException(502, "/api/v1/play/sessions")
+        val cast = cast()
+        val passes = mutableListOf<String>()
+        backgroundScope.launch { cast.newPasses.collect { passes += it } }
+        assertNull(cast.pass(viewer(), "TV"))
+        runCurrent()
+
+        openRefused = null
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertEquals(listOf("pass-1"), passes)
     }
 
     @Test

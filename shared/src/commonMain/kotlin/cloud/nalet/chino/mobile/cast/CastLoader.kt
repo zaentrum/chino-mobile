@@ -153,6 +153,14 @@ internal class CastLoader(
     /** The viewer's latest load; an older one still waiting gives up. */
     private var latest = 0L
 
+    /** The last load told to the TV, and where it was to start. */
+    private var toldToStart: Pair<String, Long>? = null
+
+    private fun told(load: String, itemId: String, startMs: Long, floorMs: Long?) {
+        toldToStart = load to startMs
+        loading(load, itemId, startMs, floorMs)
+    }
+
     /** The server gave the phone no token for the TV's links. */
     private class NoToken(val probe: CastProbe) : Exception()
 
@@ -235,7 +243,7 @@ internal class CastLoader(
         // Asked for something else while the master was read.
         if (mine != latest) return CastLoadResult.Ended
         val first = castMediaFor(input, tok, master, newLoad())
-        loading(first.load, first.itemId, first.startMs, null)
+        told(first.load, first.itemId, first.startMs, null)
         var loaded = first
         var answer = tv.load(first, owner)
         if (answer is CastAnswer.Failed) {
@@ -244,7 +252,7 @@ internal class CastLoader(
                 afterFailure(report, first.contentUrl, ask, urlFor = { receiverMasterUrl(input, it.token) }) { again ->
                     val media = castMediaFor(input, again, master, newLoad())
                     loaded = media
-                    loading(media.load, media.itemId, media.startMs, null)
+                    told(media.load, media.itemId, media.startMs, null)
                     tv.load(media, owner)
                 }
             } catch (e: NoToken) {
@@ -288,7 +296,7 @@ internal class CastLoader(
         val ask = CastAsk(at.itemId, at.extraId, fresh = false, byViewer = false)
         return afterFailure(report, url, ask, urlFor = { t -> url?.let { withStreamToken(it, t.token) } }) { again ->
             val load = newLoad()
-            loading(load, at.itemId, at.atMs, at.atMs)
+            told(load, at.itemId, at.atMs, at.atMs)
             tv.reload(CastReload(again, load, at.atMs, at.playing, at.activeTrackIds))
         }
     }
@@ -330,9 +338,12 @@ internal class CastLoader(
         }
         if (!newPass && again.expiresAtMs - tag.linksExpireAtMs < CAST_RENEWAL_MIN_GAIN_MS) return CastRenewal.NotNeeded
         val playing = wantPlaying ?: tv.playIntent() ?: (s.state == RemotePlayerState.Playing)
-        val at = CastStoppedAt(tag.itemId, s.positionMs, playing, tv.activeTrackIds(), tag.extraId)
+        // A TV still on its way to where it was told to start says 0: it is
+        // there.
+        val where = toldToStart?.takeIf { s.positionMs <= 0 && s.state == RemotePlayerState.Buffering && it.first == tag.load }
+        val at = CastStoppedAt(tag.itemId, where?.second ?: s.positionMs, playing, tv.activeTrackIds(), tag.extraId)
         val load = newLoad()
-        loading(load, tag.itemId, at.atMs, at.atMs)
+        told(load, tag.itemId, at.atMs, at.atMs)
         return when (val answer = tv.reload(CastReload(again, load, at.atMs, playing, at.activeTrackIds))) {
             CastAnswer.Playing -> CastRenewal.Renewed
             CastAnswer.Ended -> CastRenewal.NotNeeded

@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -47,6 +48,8 @@ class PlaySessionTest {
     private val openings = PlayOpenings()
     private val phone = PlayDevice("0123456789abcdef0123456789abcdef", "Pocket", "phone")
 
+    private val server = SessionsKeptInMemory()
+
     private fun TestScope.session(): PlaySession = PlaySession(
         port = port,
         kind = "play",
@@ -56,6 +59,7 @@ class PlaySessionTest {
         openings = openings,
         now = { testScheduler.currentTime },
         itemId = "film",
+        server = server,
     ).also { runCurrent() }
 
     private fun TestScope.after(ms: Long) {
@@ -376,6 +380,62 @@ class PlaySessionTest {
 
         assertEquals(listOf("a", "a"), port.ended)
         assertEquals("pass", s.pass())
+    }
+
+    @Test
+    fun theLimitIsNotAskedAboutWhileItPlays() = runTest {
+        val s = session()
+        port.onBeat = { throw refused(404) }
+        after(30_000)
+        port.onOpen = { throw refused(409, "too_many_streams", twoStreams) }
+
+        after(5_000)
+        assertEquals(SessionState.None, s.state.value)
+        assertTrue(s.seeking)
+
+        port.onOpen = { OpenedPlaySession("back", "pass-back") }
+        after(10_000)
+        assertEquals("pass-back", s.pass())
+        assertEquals(3, port.opened.size)
+    }
+
+    @Test
+    fun aPausedPlayerThatPlaysAgainAtTheLimitPlaysOn() = runTest {
+        val s = session()
+        s.report(PlayReport(paused = true))
+        port.onBeat = { throw sessionEnded("timeout") }
+        after(30_000)
+        port.onOpen = { throw refused(409, "too_many_streams", twoStreams) }
+
+        s.report(PlayReport(paused = false))
+        runCurrent()
+
+        assertEquals(SessionState.None, s.state.value)
+        assertTrue(s.seeking)
+    }
+
+    @Test
+    fun aServerKnownToKeepSessionsIsAskedAgainWhereTheFirstOpeningGetsNoAnswer() = runTest {
+        server.learn(true)
+        port.onOpen = { throw refused(502) }
+        val s = session()
+        assertEquals(SessionState.None, s.state.value)
+        assertTrue(s.seeking)
+
+        port.onOpen = { OpenedPlaySession("late", "pass-late") }
+        after(5_000)
+
+        assertEquals("pass-late", s.pass())
+    }
+
+    @Test
+    fun aServerIsKnownByWhatItAnswers() = runTest {
+        session()
+        assertTrue(server.isKnown())
+
+        port.onOpen = { throw refused(404) }
+        session()
+        assertFalse(server.isKnown())
     }
 
     @Test

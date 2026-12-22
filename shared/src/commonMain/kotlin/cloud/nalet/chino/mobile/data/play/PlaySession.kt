@@ -89,6 +89,26 @@ internal class PlayOpenings {
     fun latest(device: String): Int = counts.value[device] ?: 0
 }
 
+/** Whether the server is known to keep sessions: it has answered this app as
+ *  one that does. */
+internal interface SessionsKept {
+    suspend fun isKnown(): Boolean
+
+    suspend fun learn(kept: Boolean)
+}
+
+/** Kept for as long as the app runs. */
+internal class SessionsKeptInMemory : SessionsKept {
+    @Volatile
+    private var kept = false
+
+    override suspend fun isKnown(): Boolean = kept
+
+    override suspend fun learn(kept: Boolean) {
+        this.kept = kept
+    }
+}
+
 /**
  * One play session: what a player opens before it asks for a stream, keeps
  * alive while it is there - playing, or paused in front - and ends as it is
@@ -105,6 +125,10 @@ class PlaySession internal constructor(
     private val now: () -> Long = { currentTimeMillis() },
     itemId: String,
     extraId: String? = null,
+    private val server: SessionsKept = SessionsKeptInMemory(),
+    /** It stands in for one of a title that plays already, so its first
+     *  opening is no opening of the title: the limit is not asked about. */
+    private val takesOver: Boolean = false,
 ) {
     private val _state = MutableStateFlow<SessionState>(SessionState.Opening)
     val state: StateFlow<SessionState> = _state.asStateFlow()
@@ -171,6 +195,9 @@ class PlaySession internal constructor(
         away = isAway
         if (isAway) leftSinceAsked = true else scope.launch { heard() }
     }
+
+    /** Whether it is the title it plays now. */
+    fun isOf(itemId: String, extraId: String?): Boolean = title.value == Title(itemId, extraId)
 
     /** The session's pass while it is open. */
     fun pass(): String? = (_state.value as? SessionState.Open)?.pass
@@ -303,13 +330,21 @@ class PlaySession internal constructor(
             seeking = false
             // Left meanwhile: close() ends it, under the same lock.
             _state.value = SessionState.Open(opened.id, opened.stream, now())
+            learnt(true)
         }.onFailure { e ->
             val refusal = e as? ApiStatusException
             when {
                 refusal?.status == 409 && refusal.serverMessage == "too_many_streams" -> {
-                    val busy = playAnswer<TooManyStreams>(refusal.body) ?: TooManyStreams()
-                    seeking = false
-                    _state.value = SessionState.Busy(busy.maxStreams, busy.sessions)
+                    learnt(true)
+                    // The limit is asked about where a title is opened, never
+                    // while it plays: that one plays on and is tried again.
+                    if (again || takesOver) {
+                        lose()
+                    } else {
+                        val busy = playAnswer<TooManyStreams>(refusal.body) ?: TooManyStreams()
+                        seeking = false
+                        _state.value = SessionState.Busy(busy.maxStreams, busy.sessions)
+                    }
                 }
                 refusal?.status == 404 && refusal.serverMessage == "title_not_found" -> {
                     seeking = false
@@ -317,16 +352,25 @@ class PlaySession internal constructor(
                 }
                 refusal == null || refusal.status >= 500 -> noAnswer(again)
                 // A server without sessions, or one that opens none for this.
-                else -> if (again) lose() else _state.value = SessionState.None
+                else -> {
+                    if (refusal.status == 404 || refusal.status == 405) learnt(false)
+                    if (again) lose() else _state.value = SessionState.None
+                }
             }
         }
     }
 
+    private suspend fun learnt(kept: Boolean) {
+        runCatching { server.learn(kept) }
+    }
+
     /** No answer to an opening: a first one plays without a session - asked
-     *  for again where the app left meanwhile - and so does one in place of a
-     *  lost session, which is asked for again. */
-    private fun noAnswer(again: Boolean) {
-        if (again || leftSinceAsked) lose() else _state.value = SessionState.None
+     *  for again where the server is known to keep sessions, or the app left
+     *  meanwhile - and so does one in place of a lost session, which is asked
+     *  for again. */
+    private suspend fun noAnswer(again: Boolean) {
+        val known = runCatching { server.isKnown() }.getOrDefault(false)
+        if (again || known || leftSinceAsked) lose() else _state.value = SessionState.None
     }
 
     /** No session for now: the stream token plays on, and one is asked for

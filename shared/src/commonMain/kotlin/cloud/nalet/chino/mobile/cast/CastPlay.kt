@@ -10,10 +10,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.getAndUpdate
@@ -39,7 +40,7 @@ internal class CastGivenUp : Exception()
 private const val PASS_LIFE_MS = StreamTokenManager.TOKEN_LIFE_MS - StreamTokenManager.SLACK_MS
 
 internal class CastPlay(
-    private val open: (itemId: String, extraId: String?, screen: String) -> PlaySession,
+    private val open: (itemId: String, extraId: String?, screen: String, takesOver: Boolean) -> PlaySession,
     private val now: () -> Long,
 ) {
     private val _session = MutableStateFlow<PlaySession?>(null)
@@ -47,11 +48,17 @@ internal class CastPlay(
     /** The cast's session; null while nothing of this phone's is cast. */
     val session: StateFlow<PlaySession?> = _session.asStateFlow()
 
-    /** Each pass the cast's session has after its first: it was opened anew by
-     *  itself, and the TV's links still carry the one before. */
+    /** What the TV's links are signed with: a session's pass, or "" for the
+     *  account's stream token; null while a load still asks. */
+    private val handed = MutableStateFlow<String?>(null)
+
+    /** Each pass of the cast's session that the TV's links don't carry: it
+     *  opened by itself, late or anew. */
     @OptIn(ExperimentalCoroutinesApi::class)
     val newPasses: Flow<String> = _session.flatMapLatest { held ->
-        held?.state?.filterIsInstance<SessionState.Open>()?.map { it.pass }?.distinctUntilChanged()?.drop(1)
+        held?.state?.filterIsInstance<SessionState.Open>()?.map { it.pass }
+            ?.combine(handed) { pass, carried -> pass.takeIf { carried != null && it != carried } }
+            ?.filterNotNull()?.distinctUntilChanged()
             ?: emptyFlow()
     }
 
@@ -81,18 +88,24 @@ internal class CastPlay(
             if (ask.fresh) held?.check()
             if (held?.state?.value is SessionState.Stopped) throw CastGivenUp()
         }
-        // One that is asked for again stays: another in its place would give
-        // that up.
-        val session = held?.takeIf { it.seeking || (!ask.fresh && playsOn(it.state.value)) }
+        // One that is asked for again stays for its title: another in its
+        // place would give that up.
+        val session = held?.takeIf {
+            (it.seeking && (!ask.byViewer || it.isOf(ask.itemId, ask.extraId))) ||
+                (!it.seeking && !ask.fresh && playsOn(it.state.value))
+        }
             ?.also { it.show(ask.itemId, ask.extraId) }
             ?: run {
                 held?.close()
-                open(ask.itemId, ask.extraId, screen).also { _session.value = it }
+                handed.value = null
+                // A load the phone does by itself is of a title the TV plays
+                // already: the limit is not asked about.
+                open(ask.itemId, ask.extraId, screen, !ask.byViewer).also { _session.value = it }
             }
         val state = if (ask.byViewer) session.settled() else session.state.first { it != SessionState.Opening }
         return when (state) {
-            is SessionState.Open -> CastToken(state.pass, state.openedAtMs + PASS_LIFE_MS)
-            SessionState.None, SessionState.Missing -> null
+            is SessionState.Open -> CastToken(state.pass, state.openedAtMs + PASS_LIFE_MS).also { handed.value = state.pass }
+            SessionState.None, SessionState.Missing -> null.also { handed.value = "" }
             is SessionState.Busy -> error("as many devices play as the account may")
             else -> throw CastGivenUp()
         }

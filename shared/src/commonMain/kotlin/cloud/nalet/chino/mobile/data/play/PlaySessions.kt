@@ -24,6 +24,7 @@ class PlaySessions internal constructor(
     private val screen: () -> PlayScreenName,
     private val client: String,
     private val now: () -> Long = { currentTimeMillis() },
+    private val server: SessionsKept = SessionsKeptInMemory(),
 ) {
     private val openings = PlayOpenings()
 
@@ -41,10 +42,12 @@ class PlaySessions internal constructor(
     fun zap(itemId: String): PlaySession = session("zap", itemId, null, castTo = null)
 
     /** A cast's: the screen [castTo] plays the stream by itself, a screen of
-     *  its own beside this one. */
-    fun cast(itemId: String, extraId: String?, castTo: String): PlaySession = session("play", itemId, extraId, castTo)
+     *  its own beside this one. [takesOver]: in place of one of a title it
+     *  plays already. */
+    fun cast(itemId: String, extraId: String?, castTo: String, takesOver: Boolean = false): PlaySession =
+        session("play", itemId, extraId, castTo, takesOver)
 
-    private fun session(kind: String, itemId: String, extraId: String?, castTo: String?): PlaySession =
+    private fun session(kind: String, itemId: String, extraId: String?, castTo: String?, takesOver: Boolean = false): PlaySession =
         PlaySession(
             port = AccountSessions(api, accountNow(), accountNow, bearerOf),
             kind = kind,
@@ -62,6 +65,8 @@ class PlaySessions internal constructor(
             now = now,
             itemId = itemId,
             extraId = extraId,
+            server = server,
+            takesOver = takesOver,
         ).also { session -> made.update { held -> held.filter { it.state.value != SessionState.Closed } + session } }
 }
 

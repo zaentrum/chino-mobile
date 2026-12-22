@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 
@@ -137,9 +138,9 @@ class PlayerSessionTest {
     }
 
     @Test
-    fun aSessionBeingAskedForAgainIsKeptForTheNextTitleAndHandedOn() = runTest {
-        val first = player()
-        val session = first.of("one", null)
+    fun aLostSessionIsKeptForItsOwnTitleAloneAndAnotherTitleIsOpened() = runTest {
+        val player = player()
+        val session = player.of("one", null)
         runCurrent()
         sessionUnknown = true
         session.check()
@@ -147,12 +148,13 @@ class PlayerSessionTest {
         sessionUnknown = false
         calls.clear()
 
-        val handed = first.handOn()
-        first.end()
-        assertSame(session, player(handed).of("two", null))
-        advanceTimeBy(5_000)
+        // Tried again after it stopped: the same title, the same session.
+        assertSame(session, player.of("one", null))
+        assertNull(player.handOn())
+        val next = player.of("two", null)
         runCurrent()
 
+        assertNotSame(session, next)
         assertEquals(listOf("open two"), calls)
     }
 

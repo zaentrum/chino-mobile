@@ -371,7 +371,7 @@ internal class IosPlaybackController(
 
     /** The same title, from where it stood, playing or paused as it was. */
     private fun loadAgain() {
-        if (snapshot.startSeekDone && snapshot.positionMs > 500) resumeAtMs = snapshot.positionMs
+        resumeAtMs = placeKept(snapshot.startSeekDone, snapshot.positionMs, resumeAtMs)
         playIntent = engine.wantsPlay
         loadKey += 1
     }
@@ -541,7 +541,7 @@ internal class IosPlaybackController(
     fun giveUp(f: PlayerFailure) {
         if (failure != null) return
         saveProgress()
-        if (snapshot.startSeekDone && snapshot.positionMs > 500) resumeAtMs = snapshot.positionMs
+        resumeAtMs = placeKept(snapshot.startSeekDone, snapshot.positionMs, resumeAtMs)
         engine.stop()
         failure = f
         if (f.notFound) return

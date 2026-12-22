@@ -46,12 +46,13 @@ internal class PlayerSession(
     /** The app is not in front. */
     private var away = false
 
-    /** The session [itemId] plays in: the one held while it can still play -
-     *  one lost and asked for again as well - told of the title; else a new
-     *  one. */
+    /** The session [itemId] plays in: the one held while it can still play,
+     *  told of the title; else a new one. One lost and asked for again is kept
+     *  for its own title alone: another title is opened, and the limit asked
+     *  about. */
     fun of(itemId: String, extraId: String?): PlaySession {
         val held = _session.value
-        if (held != null && held.lasts()) {
+        if (held != null && held.lasts(itemId, extraId)) {
             held.show(itemId, extraId)
             return held
         }
@@ -62,10 +63,15 @@ internal class PlayerSession(
         }
     }
 
-    private fun PlaySession.lasts(): Boolean = seeking || when (state.value) {
-        SessionState.Opening, is SessionState.Open, is SessionState.Busy -> true
-        else -> false
-    }
+    private fun PlaySession.lasts(itemId: String, extraId: String?): Boolean =
+        if (seeking) {
+            isOf(itemId, extraId)
+        } else {
+            when (state.value) {
+                SessionState.Opening, is SessionState.Open, is SessionState.Busy -> true
+                else -> false
+            }
+        }
 
     /** The player is left, goes to a TV or plays from the phone: ends the
      *  session. The job is done once the server was told; null with none. */
@@ -86,7 +92,7 @@ internal class PlayerSession(
     }
 
     /** For the next player screen, which plays on in it; this one no longer
-     *  ends it. Null where there is no session to hand on. */
+     *  ends it. Null where there is no open session to hand on. */
     fun handOn(): PlaySession? =
-        _session.value?.takeIf { it.seeking || it.state.value is SessionState.Open }?.also { _session.value = null }
+        _session.value?.takeIf { it.state.value is SessionState.Open }?.also { _session.value = null }
 }

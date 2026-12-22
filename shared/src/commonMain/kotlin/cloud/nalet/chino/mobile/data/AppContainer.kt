@@ -43,6 +43,7 @@ import cloud.nalet.chino.mobile.data.downloads.ServerReach
 import cloud.nalet.chino.mobile.data.notices.NoticesRepository
 import cloud.nalet.chino.mobile.data.play.PlayScreenName
 import cloud.nalet.chino.mobile.data.play.PlaySessions
+import cloud.nalet.chino.mobile.data.play.SessionsKept
 import cloud.nalet.chino.mobile.data.telemetry.Telemetry
 import cloud.nalet.chino.mobile.feedback.BugReporter
 import cloud.nalet.chino.mobile.feedback.backgroundFailures
@@ -302,7 +303,20 @@ class AppContainer(
             installationId = { accountStore.installationId() },
             screen = screenName,
             client = deviceStaticContext["client"] ?: "chino-mobile",
+            server = sessionsKept,
         )
+    }
+
+    /** Kept on the phone: a server that has kept a session is asked again
+     *  where an opening gets no answer. */
+    private val sessionsKept: SessionsKept by lazy {
+        object : SessionsKept {
+            override suspend fun isKnown(): Boolean = settings.flow.first().sessionsServer == config.apiBaseUrl
+
+            override suspend fun learn(kept: Boolean) {
+                if (kept != isKnown()) settings.setSessionsServer(if (kept) config.apiBaseUrl else null)
+            }
+        }
     }
 
     val settings: SettingsStore by lazy { settingsStoreFactory.create() }

@@ -3,6 +3,7 @@ package cloud.nalet.chino.mobile.ui.player
 import cloud.nalet.chino.mobile.data.play.SessionState
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 /** What a player that keeps its link does when its media stops. */
 class PlayerRecoveryTest {
@@ -78,5 +79,22 @@ class PlayerRecoveryTest {
         assertEquals(3_000, spacing.next())
         now += 60_000
         assertEquals(0, spacing.next())
+    }
+
+    @Test
+    fun aPlayerBuiltAgainKeepsItsPlaceAndNothingSaves0() {
+        // It was at 300 s: built again from there.
+        val goingTo = placeKept(startSeekDone = true, positionMs = 300_000, goingToMs = 0)
+        assertEquals(300_000, goingTo)
+        // Built again before its seek landed: the new item says 0.
+        assertEquals(300_000, placeKept(startSeekDone = false, positionMs = 0, goingToMs = goingTo))
+
+        val saved = ProgressGuard(writable = true)
+        saved.expectSeek(goingTo / 1000.0)
+        saved.played(0.0)
+        saved.played(0.4)
+        assertNull(saved.position())
+        saved.played(300.2)
+        assertEquals(300, saved.position())
     }
 }

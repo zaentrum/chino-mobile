@@ -168,8 +168,8 @@ internal object ChinoCast {
     )
     /** The cast's play session: the TV's, opened by the phone. */
     private val play = CastPlay(
-        open = { itemId, extraId, screen ->
-            (container ?: error("casting is not attached")).playSessions.cast(itemId, extraId, screen)
+        open = { itemId, extraId, screen, takesOver ->
+            (container ?: error("casting is not attached")).playSessions.cast(itemId, extraId, screen, takesOver)
         },
         now = ::currentTimeMillis,
     )

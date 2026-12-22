@@ -26,6 +26,7 @@ private class IosSettingsStore(private val defaults: NSUserDefaults) : SettingsS
     override suspend fun setCountdownSec(v: Int) = update { it.copy(countdownSec = v.coerceIn(1, 15)) }
     override suspend fun setPreferredAudioLang(v: String) = update { it.copy(preferredAudioLang = v) }
     override suspend fun setPreferredSubLang(v: String) = update { it.copy(preferredSubLang = v) }
+    override suspend fun setSessionsServer(v: String?) = update { it.copy(sessionsServer = v) }
 
     private fun update(block: (AppSettings) -> AppSettings) {
         val next = block(state.value)
@@ -50,6 +51,7 @@ private class IosSettingsStore(private val defaults: NSUserDefaults) : SettingsS
             countdownSec = int(KEY_COUNTDOWN_SEC, 5),
             preferredAudioLang = str(KEY_AUDIO_LANG, "eng"),
             preferredSubLang = str(KEY_SUB_LANG, "off"),
+            sessionsServer = defaults.stringForKey(KEY_SESSIONS_SERVER),
         )
     }
 
@@ -60,6 +62,7 @@ private class IosSettingsStore(private val defaults: NSUserDefaults) : SettingsS
         defaults.setInteger(s.countdownSec.toLong(), KEY_COUNTDOWN_SEC)
         defaults.setObject(s.preferredAudioLang, KEY_AUDIO_LANG)
         defaults.setObject(s.preferredSubLang, KEY_SUB_LANG)
+        defaults.setObject(s.sessionsServer, KEY_SESSIONS_SERVER)
     }
 
     private companion object {
@@ -69,5 +72,6 @@ private class IosSettingsStore(private val defaults: NSUserDefaults) : SettingsS
         const val KEY_COUNTDOWN_SEC = "binge_countdown_sec"
         const val KEY_AUDIO_LANG = "audio_preferred_lang"
         const val KEY_SUB_LANG = "subtitles_preferred_lang"
+        const val KEY_SESSIONS_SERVER = "play_sessions_server"
     }
 }
