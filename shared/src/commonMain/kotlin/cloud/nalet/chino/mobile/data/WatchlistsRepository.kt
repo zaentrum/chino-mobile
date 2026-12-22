@@ -57,8 +57,13 @@ class WatchlistsRepository(
     suspend fun warmLists(force: Boolean = false): Throwable? {
         mutex.withLock {
             if (listsLoaded && !force) return null
+            val account = accountNow()
             return try {
-                _lists.value = api.listWatchlists().lists
+                val lists = api.listWatchlists().lists
+                // An answer for an account no longer signed in is not kept:
+                // the next load asks for the one that is.
+                if (accountNow() != account) return NotSignedInNow()
+                _lists.value = lists
                 listsLoaded = true
                 null
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -103,7 +108,9 @@ class WatchlistsRepository(
     suspend fun warmMemberships(ids: List<String>) {
         val missing = ids.filter { it !in _memberships.value }
         if (missing.isEmpty()) return
+        val account = accountNow()
         runCatching { api.getMemberships(missing).memberships }.onSuccess { fetched ->
+            if (accountNow() != account) return@onSuccess
             _memberships.update { current ->
                 val next = current.toMutableMap()
                 missing.forEach { id ->

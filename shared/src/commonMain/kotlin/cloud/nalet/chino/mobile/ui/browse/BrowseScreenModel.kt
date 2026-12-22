@@ -121,6 +121,8 @@ class BrowseScreenModel(
         val offset = s.paged.nextOffset
         _state.update { it.copy(loading = true) }
         loadJob = screenModelScope.launch {
+            // Whose page it is: the account's signed in as it is asked.
+            val owner = owner()
             val page = attempt { fetchPage(filter, offset) }
             _state.update { current ->
                 // Only a page of the filter on screen may land (reload()
@@ -136,7 +138,7 @@ class BrowseScreenModel(
                 )
             }
             val now = _state.value
-            page.onSuccess { if (now.filter == filter) KnownBrowse.putList(owner(), type, filter, now.paged) }
+            page.onSuccess { if (now.filter == filter) KnownBrowse.putList(owner, type, filter, now.paged) }
             // A page without an answer: the server asked, so the banner and
             // the bell follow where it is gone.
             page.onFailure { e -> if (e.loadFailure(singleThing = false) == LoadFailure.NoAnswer) container.serverReach.check() }
@@ -210,8 +212,8 @@ class BrowseScreenModel(
             else it.copy(filter = q, paged = Paged(), loading = true, loadMoreFailed = false, error = null, offline = false)
         }
         loadJob = screenModelScope.launch {
-            val pages = attempt { loadFirstPages(rows, pageSize, Item::id) { offset -> fetchPage(q, offset) } }
             val owner = owner()
+            val pages = attempt { loadFirstPages(rows, pageSize, Item::id) { offset -> fetchPage(q, offset) } }
             pages.onSuccess { KnownBrowse.putList(owner, type, q, it.paged) }
             val load = browseFirstLoad(
                 pages,

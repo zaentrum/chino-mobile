@@ -41,17 +41,22 @@ class UserFlagsRepository(
     private var likesLoaded = false
 
     /** Idempotent — call from screens that need the flags. Returns when
-     *  cache is warm. */
+     *  cache is warm. An answer for an account no longer signed in is not
+     *  kept: the next [warm] asks for the one that is. */
     suspend fun warm() {
         mutex.withLock {
             if (!watchlistLoaded) {
+                val account = accountNow()
                 runCatching { api.getWatchlist().items }.onSuccess {
+                    if (accountNow() != account) return@onSuccess
                     _watchlist.value = it.toSet()
                     watchlistLoaded = true
                 }
             }
             if (!likesLoaded) {
+                val account = accountNow()
                 runCatching { api.getLikes().items }.onSuccess {
+                    if (accountNow() != account) return@onSuccess
                     _likes.value = it.toSet()
                     likesLoaded = true
                 }

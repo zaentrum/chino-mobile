@@ -109,10 +109,11 @@ class HomeSectionModel(private val container: AppContainer) : ScreenModel {
             }
             // Refetch the CW feed so Next Up substitutions land and the
             // optimistic drop is reconciled with server truth.
+            val key = knownKey()
             val refreshed = runCatching { container.chinoApi.continueWatching().items }
                 .getOrNull() ?: return@launch
-            // What the phone knows of it from now on, too.
-            val key = knownKey()
+            // What the phone knows of it from now on, too: of the account
+            // asked for.
             KnownHome.put(key, (KnownHome.get(key) ?: KnownRows()).copy(feed = refreshed))
             val latest = _state.value
             if (latest is HomeUiState.Ready) {
