@@ -16,6 +16,7 @@ import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.CurrentScreen
 import cafe.adriel.voyager.navigator.Navigator
 import cloud.nalet.chino.mobile.AppConfig
+import cloud.nalet.chino.mobile.AppGraphs
 import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.PlatformServerConfigStoreFactory
@@ -75,6 +76,9 @@ class NoticesAndSettingsDrawnTest {
     val compose = drawnComposeRule()
 
     private val app = RuntimeEnvironment.getApplication() as Application
+
+    @get:Rule
+    val graphs = AppGraphs()
 
     @Volatile private var list = LIST
     /** The list of a second account, Ben. */
@@ -137,6 +141,7 @@ class NoticesAndSettingsDrawnTest {
             serverConfigStoreFactory = PlatformServerConfigStoreFactory(app),
             deviceStaticContext = emptyMap(),
         )
+        graphs.ends(c)
         runBlocking {
             c.accountStore.snapshotBlocking().accounts.forEach { c.accountStore.remove(it.id) }
             c.accountStore.addOrUpdate(

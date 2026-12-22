@@ -18,6 +18,7 @@ import androidx.lifecycle.Lifecycle
 import cafe.adriel.voyager.navigator.CurrentScreen
 import cafe.adriel.voyager.navigator.Navigator
 import cloud.nalet.chino.mobile.AppConfig
+import cloud.nalet.chino.mobile.AppGraphs
 import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.PlatformServerConfigStoreFactory
@@ -63,6 +64,9 @@ class AddonProgressReadsDrawnTest {
     val compose = drawnActivityRule<ComponentActivity>()
 
     private val app = RuntimeEnvironment.getApplication() as Application
+
+    @get:Rule
+    val graphs = AppGraphs()
 
     /** What the kept list answers now. */
     @Volatile private var body = list(row("Pioneer One", share = 62))
@@ -118,6 +122,7 @@ class AddonProgressReadsDrawnTest {
             serverConfigStoreFactory = PlatformServerConfigStoreFactory(app),
             deviceStaticContext = emptyMap(),
         )
+        graphs.ends(c)
         runBlocking {
             c.accountStore.snapshotBlocking().accounts.forEach { c.accountStore.remove(it.id) }
             c.accountStore.addOrUpdate(

@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import cloud.nalet.chino.mobile.AppConfig
+import cloud.nalet.chino.mobile.AppGraphs
 import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.PlatformServerConfigStoreFactory
@@ -60,6 +61,9 @@ class AddonReadsDrawnTest {
     val compose = drawnComposeRule(onTestThread = false)
 
     private val app = RuntimeEnvironment.getApplication() as Application
+
+    @get:Rule
+    val graphs = AppGraphs()
     private val seen: MutableList<RecordedRequest> = Collections.synchronizedList(mutableListOf())
 
     private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
@@ -104,7 +108,7 @@ class AddonReadsDrawnTest {
         settingsStoreFactory = PlatformSettingsStoreFactory(app),
         serverConfigStoreFactory = PlatformServerConfigStoreFactory(app),
         deviceStaticContext = emptyMap(),
-    )
+    ).also { graphs.ends(it) }
 
     /** The app as it starts on this phone, Anna signed in with the list of
      *  what the addons add answered; her token ran out an hour ago. */
