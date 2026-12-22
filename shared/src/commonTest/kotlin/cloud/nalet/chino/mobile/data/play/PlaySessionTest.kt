@@ -231,7 +231,20 @@ class PlaySessionTest {
         assertTrue(s.seeking)
     }
 
-    private val twoStreams ="""{"error":"too_many_streams","maxStreams":2,"sessions":[
+    @Test
+    fun aLostSessionsPassIsNotLeftInTheLinks() = runTest {
+        val s = session()
+        // A segment line of a playlist the player read under that pass.
+        val line = "https://m.example.com/v1/items/film/play/v0/seg-1.m4s?stream=pass-1"
+        port.onBeat = { throw refused(404) }
+
+        after(30_000)
+
+        assertEquals(line.replace("pass-1", "account"), s.link(line, "account"))
+        assertEquals("https://m.example.com/a.jpg", s.link("https://m.example.com/a.jpg", "account"))
+    }
+
+    private val twoStreams = """{"error":"too_many_streams","maxStreams":2,"sessions":[
         {"id":"a","device":{"name":"Living Room","kind":"tv"},"title":"One","state":"playing","startedAt":"2026-12-22T17:42:00Z"},
         {"id":"b","device":{"name":"Desk","kind":"computer"},"title":"Two","state":"paused","startedAt":"2026-12-22T17:50:00Z"}
     ],"detail":"too many"}"""
