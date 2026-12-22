@@ -67,6 +67,9 @@ class PlayerPlaySessionDrawnTest {
     /** Every request: its method, path and query, in the order it came. */
     private val asked = CopyOnWriteArrayList<String>()
 
+    /** What each beat said. */
+    private val beats = CopyOnWriteArrayList<String>()
+
     /** What opening a session answers, one after the other; then the last. */
     private val openings = java.util.concurrent.LinkedBlockingDeque<MockResponse>()
 
@@ -86,7 +89,7 @@ class PlayerPlaySessionDrawnTest {
                     path == "/api/config" -> json("""{"product":"chino","features":{}}""")
                     path == "/api/v1/me/stream-token" -> json("""{"stream_token":"t"}""")
                     path == "/api/v1/play/sessions" -> openings.poll() ?: lastOpening
-                    path.endsWith("/beat") -> beat()
+                    path.endsWith("/beat") -> beat().also { beats += request.body.readUtf8() }
                     path.startsWith("/api/v1/play/sessions/") -> MockResponse().setResponseCode(204)
                     path == "/api/v1/items/film" -> json("""{"id":"film","title":"Harbour Lights","type":"movie","year":2012}""")
                     path.startsWith("/api/v1/items/film/play/master.m3u8") -> master()
@@ -100,7 +103,8 @@ class PlayerPlaySessionDrawnTest {
     private fun json(body: String, status: Int = 200) =
         MockResponse().setResponseCode(status).setHeader("Content-Type", "application/json").setBody(body)
 
-    private fun opened(id: String, pass: String) = json("""{"id":"$id","stream":"$pass","beatSeconds":30}""", 201)
+    private fun opened(id: String, pass: String, beatSeconds: Int = 30) =
+        json("""{"id":"$id","stream":"$pass","beatSeconds":$beatSeconds}""", 201)
 
     private fun elsewhere() = json(
         """{"error":"too_many_streams","maxStreams":1,"sessions":[{"id":"other",""" +
@@ -279,6 +283,19 @@ class PlayerPlaySessionDrawnTest {
 
         assertEquals(1, masters().distinct().size, masters().joinToString("\n"))
         assertTrue(!shows("try again") && !shows("couldn't play this title"))
+    }
+
+    @Test
+    fun theErrorPanelSaysPausedNotPlaying() {
+        lastOpening = opened("s1", "pass-1", beatSeconds = 5)
+        master = { MockResponse().setResponseCode(500) }
+        openPlayer()
+        waitFor("said it failed") { shows("try again") }
+
+        val before = beats.size
+        waitFor("beat again") { beats.size > before + 1 }
+
+        assertTrue("\"state\":\"paused\"" in beats.last(), beats.joinToString("\n"))
     }
 
     @Test

@@ -621,6 +621,20 @@ class PlaySessionTest {
     }
 
     @Test
+    fun aPlayerThatStandsOnAnErrorSaysPausedAndSaysNothingInTheBackground() = runTest {
+        val s = session()
+        s.report(PlayReport(paused = false, positionSec = 75, height = 720))
+
+        s.rest()
+        after(30_000)
+        assertEquals("s1" to PlayBeat("paused", "film", null, 75, 720), port.beats.last())
+
+        s.away(true)
+        after(120_000)
+        assertEquals(1, port.beats.size)
+    }
+
+    @Test
     fun aPlayerThatLeftWhileItOpenedAsksAgainOnReturn() = runTest {
         val answer = CompletableDeferred<OpenedPlaySession>()
         port.onOpen = { if (port.opened.size == 1) answer.await() else OpenedPlaySession("s2", "pass-2") }

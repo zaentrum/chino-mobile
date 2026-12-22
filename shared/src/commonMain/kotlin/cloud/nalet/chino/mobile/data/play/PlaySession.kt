@@ -238,6 +238,12 @@ class PlaySession internal constructor(
         }
     }
 
+    /** Its player stands on a screen that says why nothing plays: the next
+     *  beat says paused, and in the background none is sent. */
+    fun rest() {
+        report(reported.copy(paused = true))
+    }
+
     /** The player went on to another title: named at once, in the same
      *  session. */
     fun show(itemId: String, extraId: String? = null) {

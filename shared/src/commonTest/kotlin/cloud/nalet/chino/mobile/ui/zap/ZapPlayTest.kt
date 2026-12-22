@@ -107,6 +107,18 @@ class ZapPlayTest {
     }
 
     @Test
+    fun aCardPausedBeforeTheSessionWasThereIsSaidAsPaused() = runTest {
+        val zap = zap()
+        // The app paused while the feed was still loading.
+        zap.report(12, paused = true)
+
+        zap.open("m1")
+        advanceTimeBy(31_000)
+
+        assertEquals("beat m1 paused 12", calls.last())
+    }
+
+    @Test
     fun aCardRefusedAsItsSessionEndedIsLoadedAgainAtMostSoOften() = runTest {
         val zap = zap()
         zap.open("m1")

@@ -34,9 +34,15 @@ internal class ZapPlay(
     @Volatile
     private var signedAnewAt: Long? = null
 
+    /** What the cards last said of themselves: a session opened after it is
+     *  told. */
+    @Volatile
+    private var said: PlayReport? = null
+
     /** Opens the visit's session, with the card [itemId], and waits until it
      *  is known whether the cards may play. */
-    suspend fun open(itemId: String): SessionState = visit.of(itemId, null).settled()
+    suspend fun open(itemId: String): SessionState =
+        visit.of(itemId, null).also { opened -> said?.let(opened::report) }.settled()
 
     /** [url] signed as the cards stream now: with the session's pass, else
      *  with the stream token. One that is not signed stays as it is. */
@@ -60,7 +66,9 @@ internal class ZapPlay(
     }
 
     fun report(positionSec: Int, paused: Boolean) {
-        session.value?.report(PlayReport(paused = paused, positionSec = positionSec))
+        val report = PlayReport(paused = paused, positionSec = positionSec)
+        said = report
+        session.value?.report(report)
     }
 
     /** The app left the front, or is back. */

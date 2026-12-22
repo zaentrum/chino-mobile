@@ -648,6 +648,10 @@ actual class PlayerScreen actual constructor(
         val missing = notAvailable
         val note = downloadNote
         val casting = castStart
+        // A screen that says why nothing plays: the session says paused, and
+        // runs out by itself where the viewer leaves it standing.
+        val standing = stop != null || missing != null || note != null
+        LaunchedEffect(standing, session) { if (standing) session?.rest() }
         when {
             // Stopped by an admin, or from another device: said, and nothing
             // starts it again.
