@@ -4,6 +4,7 @@ import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -288,7 +289,7 @@ class PlaySessionTest {
     }
 
     @Test
-    fun aSessionThatKeepsEndingAtOnceIsGivenUp() = runTest {
+    fun aSessionThatKeepsEndingAtOnceIsPlayedWithoutAndAskedForAfterLonger() = runTest {
         val s = session()
         port.onBeat = { throw sessionEnded("timeout") }
 
@@ -296,10 +297,19 @@ class PlaySessionTest {
         s.check()
         after(1_000)
         s.check()
-        after(300_000)
 
         assertEquals(SessionState.None, s.state.value)
+        assertTrue(s.seeking)
         assertEquals(2, port.opened.size)
+        after(5_000)
+        assertEquals("pass-3", s.pass())
+        // The third ends at once as well: longer before the fourth.
+        s.check()
+        assertNull(s.pass())
+        after(9_999)
+        assertEquals(3, port.opened.size)
+        after(1)
+        assertEquals("pass-4", s.pass())
     }
 
     @Test
@@ -392,16 +402,140 @@ class PlaySessionTest {
     }
 
     @Test
-    fun aReopeningWithoutAnAnswerIsTriedAgain() = runTest {
+    fun aReopeningWithoutAnAnswerPlaysWithoutAndIsTriedAgainAfterLongerAndLonger() = runTest {
         val s = session()
         after(90_000)
         port.onBeat = { if (port.beats.last().first == "s1") throw sessionEnded("timeout") }
-        port.onOpen = { if (port.opened.size == 2) throw RuntimeException("no answer") else OpenedPlaySession("s${port.opened.size}", "pass-${port.opened.size}") }
+        port.onOpen = { if (port.opened.size in 2..7) throw RuntimeException("no answer") else OpenedPlaySession("s${port.opened.size}", "pass-${port.opened.size}") }
 
         s.check()
-        assertEquals("pass-1", s.pass())
+        // The dead pass is let go: the account's stream token plays on.
+        assertNull(s.pass())
+        assertTrue(s.seeking)
+        for ((pause, asked) in listOf(5_000L to 3, 10_000L to 4, 20_000L to 5, 40_000L to 6, 60_000L to 7, 60_000L to 8)) {
+            after(pause - 1)
+            assertEquals(asked - 1, port.opened.size)
+            after(1)
+            assertEquals(asked, port.opened.size)
+        }
+
+        assertEquals("pass-8", s.pass())
+        assertTrue(!s.seeking)
+    }
+
+    @Test
+    fun aSessionTheServerNoLongerKnowsIsAskedForAgain() = runTest {
+        val s = session()
+        port.onBeat = { if (port.beats.size == 1) throw refused(404, "not found") }
+
+        after(30_000)
+        assertNull(s.pass())
         after(5_000)
 
-        assertEquals("pass-3", s.pass())
+        assertEquals("pass-2", s.pass())
+    }
+
+    @Test
+    fun aBeatThatNeverAnswersIsGivenUpAndSentAgain() = runTest {
+        session()
+        port.onBeat = { if (port.beats.size == 1) awaitCancellation() }
+
+        after(30_000)
+        assertEquals(1, port.beats.size)
+        after(5_000)
+        after(5_000)
+
+        assertEquals(2, port.beats.size)
+    }
+
+    @Test
+    fun whoAsksWhetherItStandsWaitsAFewSecondsAtMost() = runTest {
+        val s = session()
+        port.onBeat = { awaitCancellation() }
+
+        val asked = async { s.check() }
+        after(5_000)
+
+        assertTrue(asked.isCompleted)
+        asked.cancel()
+    }
+
+    @Test
+    fun aClosingWithoutAnAnswerIsGivenUp() = runTest {
+        val s = session()
+        port.onEnd = { awaitCancellation() }
+
+        val closing = s.close()
+        after(5_000)
+
+        assertTrue(closing.isCompleted)
+    }
+
+    @Test
+    fun aBeatThatKeepsFailingGoesBackToItsIntervalAfterAFewTries() = runTest {
+        for (status in listOf(401, 500)) {
+            port.beats.clear()
+            val s = session()
+            port.onBeat = { throw refused(status, "no") }
+
+            after(30_000)
+            after(5_000)
+            after(5_000)
+            after(5_000)
+            assertEquals(4, port.beats.size)
+            after(29_999)
+            assertEquals(4, port.beats.size)
+            after(1)
+            assertEquals(5, port.beats.size)
+            s.close()
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun inTheBackgroundItIsHeardFromOnlyWhileItPlaysAndAtOnceOnReturn() = runTest {
+        val s = session()
+        s.report(PlayReport(paused = false))
+
+        s.away(true)
+        after(30_000)
+        assertEquals(1, port.beats.size)
+
+        s.report(PlayReport(paused = true))
+        after(120_000)
+        assertEquals(1, port.beats.size)
+
+        s.away(false)
+        runCurrent()
+        assertEquals(2, port.beats.size)
+    }
+
+    @Test
+    fun playingAgainInTheBackgroundIsSaidAtOnce() = runTest {
+        val s = session()
+        s.report(PlayReport(paused = true))
+        s.away(true)
+        after(60_000)
+
+        s.report(PlayReport(paused = false, positionSec = 9))
+        runCurrent()
+
+        assertEquals(listOf("s1" to PlayBeat("playing", "film", null, 9, null)), port.beats)
+    }
+
+    @Test
+    fun aPlayerThatLeftWhileItOpenedAsksAgainOnReturn() = runTest {
+        val answer = CompletableDeferred<OpenedPlaySession>()
+        port.onOpen = { if (port.opened.size == 1) answer.await() else OpenedPlaySession("s2", "pass-2") }
+        val s = session()
+        s.report(PlayReport(paused = true))
+
+        s.away(true)
+        after(120_000)
+        assertEquals(1, port.opened.size)
+        s.away(false)
+        runCurrent()
+
+        assertEquals("pass-2", s.pass())
     }
 }
