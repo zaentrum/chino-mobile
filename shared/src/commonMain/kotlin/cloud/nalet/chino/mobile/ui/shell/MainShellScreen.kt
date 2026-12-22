@@ -367,7 +367,7 @@ private fun SectionContent(
         // each time it shows.
         // Its foot keeps clear of the system's navigation bar, as it did
         // over the frame; over the tabs, they already do.
-        Section.Zap -> Box(if (overTheTabs) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier) { ZapSection() }
+        Section.Zap -> Box(if (overTheTabs) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier) { ZapSection(onLeave = { onNavigateToSection("home") }) }
         Section.Movies -> tabStates.SaveableStateProvider(Section.Movies.name) {
             cloud.nalet.chino.mobile.ui.browse.BrowseSection(
                 container = container,

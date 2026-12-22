@@ -26,6 +26,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.core.screen.ScreenKey
 import cafe.adriel.voyager.core.screen.uniqueScreenKey
@@ -36,10 +38,13 @@ import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.AppSettings
+import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.api.PlayInfo
 import cloud.nalet.chino.mobile.data.api.Segment
 import cloud.nalet.chino.mobile.data.api.TrackInfo
 import cloud.nalet.chino.mobile.data.api.artworkUrl
+import cloud.nalet.chino.mobile.data.play.PlaySession
+import cloud.nalet.chino.mobile.data.play.SessionState
 import cloud.nalet.chino.mobile.ui.feedback.BugReportDialog
 import cloud.nalet.chino.mobile.ui.shell.MainShellScreen
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -70,6 +75,10 @@ import platform.UIKit.UIDevice
  * screen closes at the end; a master that is not there says "Trailer not
  * available" with the title's link.
  */
+/** The session of the player that went on to the next episode, for the
+ *  screen that takes its place. */
+private val handedSession = HandedSession()
+
 actual class PlayerScreen actual constructor(
     private val itemId: String,
     private val fromStart: Boolean,
@@ -90,6 +99,22 @@ actual class PlayerScreen actual constructor(
         var state by remember { mutableStateOf<IosPlayState?>(null) }
         var loadError by remember { mutableStateOf<String?>(null) }
         var reportDraft by remember { mutableStateOf<String?>(null) }
+        // The play session: opened before anything of the title is streamed,
+        // kept across the episodes, ended as the player is left.
+        val play = remember {
+            PlayerSession(
+                open = { id, extra, hidden -> container.playSessions.play(id, extra, hidden) },
+                handed = handedSession.take(itemId),
+            )
+        }
+        DisposableEffect(play) { onDispose { play.end() } }
+        val session by play.session.collectAsState()
+        val sessionState = session?.state?.collectAsState()?.value
+        // In the background a paused player says nothing; back in front, it
+        // asks at once whether its session still stands.
+        LifecycleEventEffect(Lifecycle.Event.ON_STOP) { play.away(true) }
+        LifecycleEventEffect(Lifecycle.Event.ON_START) { play.away(false) }
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { session?.checkSoon() }
         // An extra that is not there: gone from the detail, or its master
         // answers 404 (at the load, or once playing).
         var notAvailable by remember { mutableStateOf<ExtraPlayback.NotAvailable?>(null) }
@@ -113,6 +138,13 @@ actual class PlayerScreen actual constructor(
             loadError = null
             notAvailable = null
             try {
+                val opening = play.of(itemId, extraId)
+                // Stopped while it waited, or not this account's title:
+                // nothing of it is asked for.
+                when (opening.settled()) {
+                    is SessionState.Stopped, SessionState.Missing, SessionState.Closed -> return@LaunchedEffect
+                    else -> Unit
+                }
                 // An extra: the title's detail and the extra's master, and
                 // nothing else of the server's (PlayerMode.Extra), signed with
                 // a token that outlives the extra.
@@ -120,7 +152,7 @@ actual class PlayerScreen actual constructor(
                     val load = loadExtraPlayback(
                         api = container.chinoApi,
                         apiBase = container.config.apiBaseUrl,
-                        streamToken = container.streamTokenManager::validFor,
+                        streamToken = extraSigner({ opening.pass() }, container.streamTokenManager::validFor),
                         caps = CodecCaps.queryParam,
                         itemId = itemId,
                         extraId = id,
@@ -129,29 +161,37 @@ actual class PlayerScreen actual constructor(
                         is ExtraPlayback.Ready -> load
                         is ExtraPlayback.NotAvailable -> {
                             notAvailable = load
+                            // Its screen plays nothing, said also from the
+                            // background, where it isn't drawn.
+                            play.session.value?.rest()
                             return@LaunchedEffect
                         }
                     }
                 }
-                val loaded = loadPlayState(container, itemId, fromStart, resumeSec, extraId, extra)
+                val loaded = loadPlayState(container, itemId, fromStart, resumeSec, extraId, extra, opening.pass())
                 state = loaded
                 // The scrub previews once the player is up, not before it: a
                 // title's thumbnails.vtt can take chino-stream many seconds
                 // (21 s for Big Buck Bunny's), and the player waited for them
                 // to start at all. Until they land the scrubber shows the
                 // time alone.
-                val cues = loadTrickplay(container, loaded)
+                val cues = loadTrickplay(container, loaded, opening)
                 if (cues.isNotEmpty()) state = state?.copy(trickplayCues = cues)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 loadError = e.message ?: e::class.simpleName.orEmpty()
+                play.session.value?.rest()
             }
         }
 
         val ready = state
         val missing = notAvailable
         when {
+            // Stopped by an admin, or from another device: said, and nothing
+            // starts it again.
+            sessionState is SessionState.Stopped -> StreamStoppedScreen(stopped = sessionState, onBack = close)
+            sessionState == SessionState.Missing -> TitleGoneScreen(onBack = close)
             missing != null -> ExtraNotAvailable(title = missing.title, link = missing.link, onBack = close)
             loadError != null -> PlaybackFailurePanel(
                 title = "Playback failed",
@@ -167,12 +207,23 @@ actual class PlayerScreen actual constructor(
                 onBack = close,
                 onHome = { nav.replaceAll(MainShellScreen()) },
                 // Replace, so back from the next episode does not walk the chain.
-                onSwitchItem = { id -> nav.replace(PlayerScreen(itemId = id, fromStart = true)) },
+                onSwitchItem = { id ->
+                    handedSession.hand(id, play.handOn())
+                    nav.replace(PlayerScreen(itemId = id, fromStart = true))
+                },
                 onExtraMissing = {
                     notAvailable = ExtraPlayback.NotAvailable(title = ready.extra?.item?.title, link = ready.extra?.link)
                 },
                 onEnded = closeByItself,
+                session = { play.session.value },
+                waiting = sessionState is SessionState.Busy,
             )
+        }
+        // At the limit of streams: where the account plays, over the
+        // loading or the player paused.
+        val held = session
+        if (sessionState is SessionState.Busy && held != null) {
+            PlayingElsewhereDialog(busy = sessionState, stop = held::stopOther, onCancel = close)
         }
         reportDraft?.let { tech ->
             BugReportDialog(
@@ -240,6 +291,8 @@ private suspend fun loadPlayState(
     resumeSec: Int,
     extraId: String?,
     extra: ExtraPlayback.Ready?,
+    /** The session's pass, null without one. */
+    sessionsPass: String?,
 ): IosPlayState = coroutineScope {
     val mode = PlayerMode.of(extraId)
     val api = container.chinoApi
@@ -286,9 +339,10 @@ private suspend fun loadPlayState(
     // The session's links - its master, subtitles, scrub previews, artwork -
     // are built once, with a token that outlives what is left to play and
     // half an hour (forSession): one with less life left is replaced first.
-    // An extra's came with it.
-    val token = extra?.streamToken
-        ?: container.streamTokenManager.forSession(it?.durationMs ?: playInfo?.durationMs, startSec * 1000L)
+    // An extra's came with it, where it isn't a session's pass.
+    val token = linksToken(extra?.streamToken, sessionsPass) {
+        container.streamTokenManager.forSession(it?.durationMs ?: playInfo?.durationMs, startSec * 1000L)
+    }
     val subtitles = buildSubtitleChoices(itemId, sidecars.await(), playInfo?.subtitleTracks.orEmpty(), apiBase, token)
     val preferredAudio = preferredAudioTrack(playInfo?.audioTracks.orEmpty(), settings.preferredAudioLang)
     // The subtitle on at the start: the rule's for the audio that plays
@@ -338,10 +392,12 @@ private suspend fun loadPlayState(
 }
 
 /** The scrub previews of [state]'s title: packaged titles only (web's
- *  gate), nothing for an extra or when they cannot be read. */
-private suspend fun loadTrickplay(container: AppContainer, state: IosPlayState): List<TrickplayCue> {
+ *  gate), nothing for an extra or when they cannot be read; asked for with
+ *  [session]'s pass, else the stream token. */
+private suspend fun loadTrickplay(container: AppContainer, state: IosPlayState, session: PlaySession): List<TrickplayCue> {
     if (!state.mode.trickplay || !state.info?.mode.equals("packaged", ignoreCase = true)) return emptyList()
-    return runCatching { parseTrickplayVtt(container.chinoApi.trickplayVtt(state.itemId, state.streamToken)) }
+    return runCatching { parseTrickplayVtt(container.chinoApi.trickplayVtt(state.itemId, session.pass() ?: state.streamToken)) }
+        .onFailure { if ((it as? ApiStatusException)?.status == 410) session.checkSoon() }
         .getOrDefault(emptyList())
 }
 
@@ -358,10 +414,14 @@ private fun IosPlaybackSurface(
     onExtraMissing: () -> Unit,
     /** Playback reached the end of what closes there ([PlayerMode.closesAtEnd]). */
     onEnded: () -> Unit,
+    /** The play session it streams in; null without one. */
+    session: () -> PlaySession?,
+    /** The limit of streams is being asked about: it waits. */
+    waiting: Boolean,
 ) {
     val container = LocalAppContainer.current
     val settings by container.settings.flow.collectAsState(initial = AppSettings())
-    val c = remember { IosPlaybackController(state, container, openedFor, onSwitchItem) }
+    val c = remember { IosPlaybackController(state, container, openedFor, onSwitchItem, session) }
 
     DisposableEffect(c) {
         c.start()
@@ -375,13 +435,14 @@ private fun IosPlaybackSurface(
     // AirPlay sends this same player's picture to the TV, so it is no other
     // title, and nothing is told of it.
     LaunchedEffect(ended) { if (ended) container.titleOver.ended() }
-    // The first item, a quality switch, Try again.
-    LaunchedEffect(c.loadKey) { c.load() }
-    // The player's clock: 5 looks a second, on the main thread.
-    LaunchedEffect(c) {
-        while (isActive) {
-            c.tick()
-            delay(200)
+    var resume by remember { mutableStateOf(false) }
+    LaunchedEffect(waiting) {
+        if (waiting) {
+            resume = c.engine.wantsPlay
+            c.pause()
+        } else if (resume) {
+            resume = false
+            c.play()
         }
     }
     // Every ~10 s while playing (and on pause, background and exit).
@@ -406,7 +467,8 @@ private fun IosPlaybackSurface(
             c.checkStartup()
         }
     }
-    LaunchedEffect(c.activeSubtitleId) { c.loadCues() }
+    // Asked for again with new links, where the ones it had were turned down.
+    LaunchedEffect(c.activeSubtitleId, c.linkToken) { c.loadCues() }
     LaunchedEffect(c) { c.loadArtwork() }
 
     // UI-only state.
@@ -560,7 +622,7 @@ private fun IosPlaybackSurface(
                     segments = state.segments,
                     trickplayCues = state.trickplayCues,
                     trickplayBaseUrl = "${state.apiBase.trimEnd('/')}/v1/items/${state.itemId}/play/trickplay",
-                    streamToken = state.streamToken,
+                    streamToken = c.linkToken,
                     audio = c.audioChoices,
                     subtitles = c.subtitleChoices,
                     activeSubtitleId = c.activeSubtitleId,

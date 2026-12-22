@@ -1,0 +1,573 @@
+package cloud.nalet.chino.mobile.data.play
+
+import cloud.nalet.chino.mobile.currentTimeMillis
+import cloud.nalet.chino.mobile.data.api.ApiStatusException
+import cloud.nalet.chino.mobile.data.auth.streamTokenOf
+import cloud.nalet.chino.mobile.data.auth.withStreamToken
+import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** How often a session says it is alive, where the server doesn't say. */
+internal const val PLAY_BEAT_SECONDS = 30
+
+/** The longest a player waits for an opening before it plays without; a beat
+ *  and a closing are given up after as long. */
+internal const val PLAY_OPEN_LIMIT_MS = 5_000L
+
+/** A beat without an answer is sent again after this, and a lost session
+ *  asked for again, then after twice as long each time. */
+internal const val PLAY_RETRY_MS = 5_000L
+
+/** The longest a lost session waits to be asked for again. */
+internal const val PLAY_LOST_RETRY_MAX_MS = 60_000L
+
+/** A beat that keeps failing is sent again soon this often, then at its
+ *  interval. */
+internal const val PLAY_QUICK_RETRIES = 3
+
+/** A session that timed out this soon after it opened did not last: two in a
+ *  row, and the player plays without one for a while. */
+internal const val PLAY_SHORT_LIVED_MS = 10_000L
+
+/** What the player says of itself in a beat. */
+data class PlayReport(val paused: Boolean = false, val positionSec: Int? = null, val height: Int? = null)
+
+/** Where a play session stands. */
+sealed interface SessionState {
+    data object Opening : SessionState
+
+    /** Open: [pass] is the `?stream=` of everything played. */
+    data class Open(val id: String, val pass: String, val openedAtMs: Long) : SessionState
+
+    /** No session: a server from before sessions, one that could not say, or
+     *  a session lost and asked for again ([PlaySession.seeking]). The player
+     *  plays with the account's stream token. */
+    data object None : SessionState
+
+    /** The account may not see the title. */
+    data object Missing : SessionState
+
+    /** As many streams play as the account may. */
+    data class Busy(val maxStreams: Int, val sessions: List<OtherPlaySession>) : SessionState
+
+    /** Stopped, [by] "admin" (whose [name], where the server says it) or
+     *  "self"; nothing restarts it. */
+    data class Stopped(val by: String, val name: String? = null) : SessionState
+
+    data object Closed : SessionState
+}
+
+/** The requests of one account's sessions. */
+interface PlaySessionPort {
+    suspend fun open(body: OpenPlaySession): OpenedPlaySession
+    suspend fun beat(id: String, body: PlayBeat)
+    suspend fun end(id: String)
+}
+
+/** The openings of this process, counted per device, so that a session the
+ *  server says another one replaced is told apart from one this app replaced
+ *  itself. */
+internal class PlayOpenings {
+    private val counts = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    fun next(device: String): Int = counts.updateAndGet { it + (device to (it[device] ?: 0) + 1) }.getValue(device)
+
+    fun latest(device: String): Int = counts.value[device] ?: 0
+}
+
+/** Whether the server is known to keep sessions: it has answered this app as
+ *  one that does. */
+internal interface SessionsKept {
+    suspend fun isKnown(): Boolean
+
+    suspend fun learn(kept: Boolean)
+}
+
+/** Kept for as long as the app runs. */
+internal class SessionsKeptInMemory : SessionsKept {
+    @Volatile
+    private var kept = false
+
+    override suspend fun isKnown(): Boolean = kept
+
+    override suspend fun learn(kept: Boolean) {
+        this.kept = kept
+    }
+}
+
+/**
+ * One play session: what a player opens before it asks for a stream, keeps
+ * alive while it is there - playing, or paused in front - and ends as it is
+ * left (the specification's "A play session"). Its requests run in [scope],
+ * the app's: a screen that goes away waits for none of them and cuts none off.
+ */
+class PlaySession internal constructor(
+    private val port: PlaySessionPort,
+    private val kind: String,
+    private val device: suspend () -> PlayDevice,
+    private val client: String,
+    private val scope: CoroutineScope,
+    private val openings: PlayOpenings,
+    private val now: () -> Long = { currentTimeMillis() },
+    itemId: String,
+    extraId: String? = null,
+    private val server: SessionsKept = SessionsKeptInMemory(),
+    /** It stands in for one of a title that plays already, so its first
+     *  opening is no opening of the title: the limit is not asked about. */
+    private val takesOver: Boolean = false,
+    /** The app is not in front as it is made. */
+    hidden: Boolean = false,
+    /** It was opened before the app was started again, as this: taken up and
+     *  beaten, not opened. */
+    private val was: SessionState.Open? = null,
+) {
+    private val _state = MutableStateFlow<SessionState>(was ?: SessionState.Opening)
+    val state: StateFlow<SessionState> = _state.asStateFlow()
+
+    /** One opening or beat at a time. */
+    private val lock = Mutex()
+    private val rescheduled = Channel<Unit>(Channel.CONFLATED)
+
+    private data class Title(val itemId: String, val extraId: String?)
+
+    private val title = MutableStateFlow(Title(itemId, extraId))
+
+    @Volatile
+    private var reported = PlayReport()
+
+    /** Its player has said what it does, at least once. */
+    @Volatile
+    private var heardOf = false
+
+    /** Only a player that said so counts as playing: one still loading, or
+     *  put away during its opening, plays nothing. */
+    private val plays: Boolean get() = heardOf && !reported.paused
+
+    @Volatile
+    private var closed = false
+
+    /** Ran out while the player rested: it takes its place back once it
+     *  plays, or cannot go on without ([check]). */
+    @Volatile
+    private var parked = false
+
+    private var passRenewed = false
+
+    /** Asked to check while parked: asked once its place is taken back. */
+    @Volatile
+    private var askOnceBack = false
+
+    /** The session was lost: the account's stream token plays on while another
+     *  is asked for. */
+    @Volatile
+    var seeking = false
+        private set
+
+    /** The app is not in front. */
+    @Volatile
+    private var away = hidden
+
+    /** A first opening held back while the app was hidden. */
+    @Volatile
+    private var owed = false
+
+    /** It left since the last opening was asked. */
+    @Volatile
+    private var leftSinceAsked = false
+
+    /** A newer opening of this device took the place of the last one asked. */
+    @Volatile
+    private var overtaken = false
+
+    private var beatMs = PLAY_BEAT_SECONDS * 1000L
+    private var waitMs = beatMs
+    private var lostMs = PLAY_RETRY_MS
+    private var failedBeats = 0
+    private var shortLived = 0
+    private var deviceId = ""
+    private var opening = 0
+
+    private val beating: Job = scope.launch {
+        lock.withLock { if (was == null) openNow() else takeUp() }
+        if (was != null) beat()
+        while (true) {
+            if (withTimeoutOrNull(waitMs) { rescheduled.receive() } != null) continue
+            // A player in the background that plays nothing is not heard from.
+            if (!away || plays) heard()
+        }
+    }
+
+    /** Under [lock]: the session that was there counts as this process's
+     *  latest of its device, so that another's opening in its place is told. */
+    private suspend fun takeUp() {
+        deviceId = device().id
+        opening = openings.latest(deviceId)
+    }
+
+    /** The server said, by another way than a beat, that it was stopped. */
+    fun stoppedBy(stopped: SessionState.Stopped) {
+        if (!closed) _state.value = stopped
+    }
+
+    /** The next sign of life, the next try for a lost session, or the opening
+     *  held back. */
+    private suspend fun heard() {
+        when {
+            owed -> openOwed()
+            // Overtaken: asked again only while it plays and is in front,
+            // or two that both rest would take the place from each other.
+            seeking -> if (!overtaken || (!away && plays)) reopen()
+            else -> beat()
+        }
+    }
+
+    /** The app left the front, or is back. While it is away a player that
+     *  plays nothing says nothing, and none opens a session; back, it is
+     *  heard from at once. */
+    fun away(isAway: Boolean) {
+        if (away == isAway) return
+        away = isAway
+        if (isAway) leftSinceAsked = true else scope.launch { heard() }
+    }
+
+    /** Whether it is the title it plays now. */
+    fun isOf(itemId: String, extraId: String?): Boolean = title.value == Title(itemId, extraId)
+
+    /** The session's pass while it is open. */
+    fun pass(): String? = (_state.value as? SessionState.Open)?.pass
+
+    /** [url] signed as it is asked for now: with the session's pass, and
+     *  where there is none with [accountToken], the account's stream token -
+     *  it never goes out with the pass of a session that is gone. One that is
+     *  not signed stays as it is. */
+    fun link(url: String, accountToken: String): String {
+        val with = pass() ?: accountToken.takeIf { it.isNotEmpty() } ?: return url
+        return if (streamTokenOf(url) == null) url else withStreamToken(url, with)
+    }
+
+    /** Once it is known whether the player may start: waits through an
+     *  opening, and through the limit until a stream is stopped. */
+    suspend fun settled(): SessionState = state.first { it != SessionState.Opening && it !is SessionState.Busy }
+
+    /** What the player plays now; the next beat says it. */
+    fun report(report: PlayReport) {
+        val rested = !plays
+        reported = report
+        heardOf = true
+        if (report.paused) return
+        if (parked) {
+            scope.launch { takeBack() }
+        } else if (rested && away) {
+            // Playing again in the background: nothing else says so.
+            scope.launch { heard() }
+        }
+    }
+
+    /** Its player stands on a screen that says why nothing plays: the next
+     *  beat says paused, and in the background none is sent. */
+    fun rest() {
+        report(reported.copy(paused = true))
+    }
+
+    /** The player went on to another title: named at once, in the same
+     *  session. */
+    fun show(itemId: String, extraId: String? = null) {
+        val next = Title(itemId, extraId)
+        if (title.value == next) return
+        title.value = next
+        reported = PlayReport(paused = reported.paused)
+        scope.launch { beat() }
+    }
+
+    /** A link signed with its pass was turned down (401): another session in
+     *  its place, once. Turned down again, the player says so; no more is
+     *  opened for it. */
+    suspend fun renewPass() {
+        // Run in the session's own scope and only waited for: the old session
+        // ends as the new one opens, so its answer must not be lost.
+        scope.async {
+            lock.withLock {
+                if (closed || !mayOpen(again = true) || passRenewed || _state.value !is SessionState.Open) return@withLock
+                passRenewed = true
+                openNow(again = true)
+            }
+            rescheduled.trySend(Unit)
+        }.await()
+    }
+
+    /** Asks now, waiting for no answer: from a thread that loads media, or
+     *  as the app comes back to the front. */
+    fun checkSoon() {
+        if (parked) askOnceBack = true
+        scope.launch { beat() }
+    }
+
+    /** Asks now whether it is still alive - a link was refused as ended -
+     *  and says where it stands then, or after a few seconds as it stood. */
+    suspend fun check(): SessionState {
+        val asked = scope.async { if (parked) takeBack() else beat(needed = true) }
+        withTimeoutOrNull(PLAY_OPEN_LIMIT_MS) { asked.await() }
+        return state.value
+    }
+
+    /** A session in the place of the one that ran out while the player
+     *  rested. */
+    private suspend fun takeBack() {
+        lock.withLock {
+            if (!parked || closed) return
+            parked = false
+            openNow(again = true)
+        }
+        rescheduled.trySend(Unit)
+        if (askOnceBack) {
+            askOnceBack = false
+            beat()
+        }
+    }
+
+    /** The opening held back, asked for now that the app is in front. */
+    private suspend fun openOwed() {
+        lock.withLock {
+            if (!owed || closed) return
+            openNow()
+        }
+        rescheduled.trySend(Unit)
+    }
+
+    /** The next try for a lost session. */
+    private suspend fun reopen() {
+        lock.withLock {
+            if (!seeking || closed) return
+            openNow(again = true)
+        }
+        rescheduled.trySend(Unit)
+    }
+
+    /** **stop** on one of the streams in the way: ends it and opens again.
+     *  Throws where it couldn't be stopped. */
+    suspend fun stopOther(id: String) {
+        scope.async {
+            runCatching {
+                try {
+                    askAgain { inTime { port.end(id) } }
+                } catch (e: ApiStatusException) {
+                    // Gone meanwhile: stopped all the same.
+                    if (e.status != 404) throw e
+                }
+                lock.withLock { if (!closed && _state.value is SessionState.Busy) openNow() }
+                rescheduled.trySend(Unit)
+                Unit
+            }
+        }.await().getOrThrow()
+    }
+
+    /** The player is left: the session ends. The job is done once the server
+     *  was told. */
+    fun close(): Job {
+        closed = true
+        return scope.launch {
+            lock.withLock {
+                beating.cancel()
+                val open = _state.value as? SessionState.Open
+                _state.value = SessionState.Closed
+                open?.let { runCatching { inTime { port.end(it.id) } } }
+            }
+        }
+    }
+
+    /** Let go of without ending it: nothing more is said of it, and it runs
+     *  out by itself. */
+    fun drop() {
+        closed = true
+        beating.cancel()
+        _state.value = SessionState.Closed
+    }
+
+    /** A beat or a closing: given up where no answer comes. */
+    private suspend fun inTime(ask: suspend () -> Unit) {
+        checkNotNull(withTimeoutOrNull(PLAY_OPEN_LIMIT_MS) { ask() }) { "no answer" }
+    }
+
+    /** Nothing new is opened while the app is hidden. A title that goes on
+     *  playing there - sound, picture in picture, AirPlay - keeps or replaces
+     *  its session. */
+    private fun mayOpen(again: Boolean): Boolean = !away || (again && plays)
+
+    /** Under [lock]. [again]: in place of one that was lost. Where nothing may
+     *  be asked ([mayOpen]), a first opening waits for the front, and one in
+     *  place of a lost session leaves the player on the stream token until
+     *  then. */
+    private suspend fun openNow(again: Boolean = false) {
+        if (closed) return
+        if (!mayOpen(again)) {
+            if (again) seeking = true else owed = true
+            _state.value = if (again) SessionState.None else SessionState.Opening
+            return
+        }
+        owed = false
+        val screen = device()
+        val wanted = title.value
+        deviceId = screen.id
+        opening = openings.next(screen.id)
+        leftSinceAsked = away
+        val body = OpenPlaySession(kind, wanted.itemId, wanted.extraId, screen, client)
+        val attempt = scope.async { runCatching { askAgain(mayAsk = { mayOpen(again) && !closed }) { port.open(body) } } }
+        val outcome = withTimeoutOrNull(PLAY_OPEN_LIMIT_MS) { attempt.await() }
+        if (outcome == null) {
+            // Too slow to wait for: ended once it is there.
+            scope.launch { attempt.await().onSuccess { late -> runCatching { inTime { port.end(late.id) } } } }
+            noAnswer(again)
+            return
+        }
+        outcome.onSuccess { opened ->
+            beatMs = opened.beatSeconds.coerceIn(5, 60) * 1000L
+            waitMs = beatMs
+            failedBeats = 0
+            seeking = false
+            overtaken = false
+            // Left meanwhile: close() ends it, under the same lock.
+            _state.value = SessionState.Open(opened.id, opened.stream, now())
+            learnt(true)
+        }.onFailure { e ->
+            val refusal = e as? ApiStatusException
+            overtaken = refusal?.status == 410 && playAnswer<SessionEnded>(refusal.body)?.by == "self"
+            when {
+                // Shows nothing and ends nothing: asked again after a pause.
+                overtaken -> lose()
+                refusal?.status == 409 && refusal.serverMessage == "too_many_streams" -> {
+                    learnt(true)
+                    // The limit is asked about where a title is opened, never
+                    // while it plays: that one plays on and is tried again.
+                    if (again || takesOver) {
+                        lose()
+                    } else {
+                        val busy = playAnswer<TooManyStreams>(refusal.body) ?: TooManyStreams()
+                        seeking = false
+                        _state.value = SessionState.Busy(busy.maxStreams, busy.sessions)
+                    }
+                }
+                refusal?.status == 404 && refusal.serverMessage == "title_not_found" -> {
+                    // A title that plays already is not ended by it.
+                    if (again || takesOver) {
+                        lose()
+                    } else {
+                        seeking = false
+                        _state.value = SessionState.Missing
+                    }
+                }
+                refusal == null || refusal.status >= 500 -> noAnswer(again)
+                // A server without sessions, or one that opens none for this.
+                else -> {
+                    if (refusal.status == 404 || refusal.status == 405) learnt(false)
+                    if (again) lose() else _state.value = SessionState.None
+                }
+            }
+        }
+    }
+
+    private suspend fun learnt(kept: Boolean) {
+        runCatching { server.learn(kept) }
+    }
+
+    /** No answer to an opening: a first one plays without a session - asked
+     *  for again where the server is known to keep sessions, or the app left
+     *  meanwhile - and so does one in place of a lost session, which is asked
+     *  for again. */
+    private suspend fun noAnswer(again: Boolean) {
+        val known = runCatching { server.isKnown() }.getOrDefault(false)
+        if (again || known || leftSinceAsked) lose() else _state.value = SessionState.None
+    }
+
+    /** No session for now: the stream token plays on, and one is asked for
+     *  again, each time after longer. */
+    private fun lose() {
+        seeking = true
+        waitMs = lostMs
+        lostMs = (lostMs * 2).coerceAtMost(PLAY_LOST_RETRY_MAX_MS)
+        _state.value = SessionState.None
+    }
+
+    /** [needed]: a request of the player's was refused, and it asks. */
+    private suspend fun beat(needed: Boolean = false) {
+        lock.withLock {
+            val open = _state.value as? SessionState.Open ?: return
+            if (closed || parked) return
+            val playing = title.value
+            val report = reported
+            val body = PlayBeat(
+                state = if (report.paused) "paused" else "playing",
+                itemId = playing.itemId,
+                extraId = playing.extraId,
+                positionSec = report.positionSec,
+                height = report.height,
+            )
+            val refusal = runCatching { inTime { port.beat(open.id, body) } }.exceptionOrNull()
+            // Left while the beat was out: its answer is of a session that is
+            // no longer anyone's, and opens nothing.
+            if (closed) return@withLock
+            val status = (refusal as? ApiStatusException)?.status
+            when {
+                refusal == null -> {
+                    waitMs = beatMs
+                    failedBeats = 0
+                    lostMs = PLAY_RETRY_MS
+                }
+                status == 410 -> ended(open, refusal as ApiStatusException, resting = report.paused && !needed)
+                status == 404 -> lose()
+                else -> {
+                    failedBeats += 1
+                    waitMs = if (failedBeats > PLAY_QUICK_RETRIES) beatMs else retryAfterMs(refusal) ?: PLAY_RETRY_MS
+                }
+            }
+        }
+        rescheduled.trySend(Unit)
+    }
+
+    private fun retryAfterMs(refusal: Throwable): Long? =
+        (refusal as? ApiStatusException)?.retryAfter?.toLongOrNull()?.takeIf { it in 1..10 }?.let { it * 1000L }
+
+    /** [ask], and once more after its Retry-After where the server couldn't
+     *  check (503 session_unchecked), if it [mayAsk] still. */
+    private suspend fun <T> askAgain(mayAsk: () -> Boolean = { true }, ask: suspend () -> T): T = try {
+        ask()
+    } catch (e: ApiStatusException) {
+        val wait = retryAfterMs(e)?.takeIf { e.status == 503 } ?: throw e
+        delay(wait)
+        if (!mayAsk()) throw e
+        ask()
+    }
+
+    /** Under [lock]: [open] has ended, and [refusal] says who ended it. */
+    private suspend fun ended(open: SessionState.Open, refusal: ApiStatusException, resting: Boolean) {
+        val why = playAnswer<SessionEnded>(refusal.body)
+        when (why?.by) {
+            "admin" -> _state.value = SessionState.Stopped("admin", why.name?.takeIf { it.isNotBlank() })
+            // Replaced by this app's own next one: nothing to say.
+            "self" -> _state.value =
+                if (openings.latest(deviceId) != opening) SessionState.Closed else SessionState.Stopped("self")
+            // Its signs of life didn't reach the server: opened again - for
+            // a player that rests, only once it plays.
+            else -> if (resting) {
+                parked = true
+            } else {
+                shortLived = if (now() - open.openedAtMs < PLAY_SHORT_LIVED_MS) shortLived + 1 else 0
+                waitMs = beatMs
+                if (shortLived >= 2) lose() else openNow(again = true)
+            }
+        }
+    }
+}

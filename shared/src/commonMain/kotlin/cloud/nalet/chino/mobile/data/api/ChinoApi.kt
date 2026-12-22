@@ -6,6 +6,9 @@ import cloud.nalet.chino.mobile.data.model.ItemsPage
 import cloud.nalet.chino.mobile.data.model.Me
 import cloud.nalet.chino.mobile.data.model.ViewingMonths
 import cloud.nalet.chino.mobile.data.model.ViewingsPage
+import cloud.nalet.chino.mobile.data.play.OpenPlaySession
+import cloud.nalet.chino.mobile.data.play.OpenedPlaySession
+import cloud.nalet.chino.mobile.data.play.PlayBeat
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.timeout
@@ -277,6 +280,34 @@ class ChinoApi(private val http: HttpClient) {
      *  doesn't, so the master URL stays stable across renews. */
     suspend fun mintStreamToken(): StreamTokenResponse =
         http.post("v1/me/stream-token").body()
+
+    // ---- Play sessions ------------------------------------------------------
+    // What a player opens before it asks for a stream (the specification's "A
+    // play session"). [bearer]: the opener's own, where another account is
+    // signed in by now.
+
+    /** POST /v1/play/sessions. A server without sessions answers 404. */
+    suspend fun openPlaySession(body: OpenPlaySession, bearer: String? = null): OpenedPlaySession =
+        http.post("v1/play/sessions") {
+            contentType(ContentType.Application.Json)
+            setBody(body)
+            bearer?.let { asAccount(it) }
+        }.body()
+
+    /** POST /v1/play/sessions/{id}/beat; 410 once the session has ended. */
+    suspend fun beatPlaySession(id: String, body: PlayBeat, bearer: String? = null) {
+        http.post("v1/play/sessions/$id/beat") {
+            contentType(ContentType.Application.Json)
+            setBody(body)
+            bearer?.let { asAccount(it) }
+        }
+    }
+
+    /** DELETE /v1/play/sessions/{id}: an own one, or another of the same
+     *  person. */
+    suspend fun endPlaySession(id: String, bearer: String? = null) {
+        http.delete("v1/play/sessions/$id") { bearer?.let { asAccount(it) } }
+    }
 
     /** Returns `{ position_sec }`, 0 if never watched. */
     suspend fun getProgress(id: String): ProgressResponse =

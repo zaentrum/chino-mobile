@@ -3,6 +3,7 @@ package cloud.nalet.chino.mobile.feedback
 import cloud.nalet.chino.mobile.data.api.ChinoApi
 import cloud.nalet.chino.mobile.data.api.FeedbackReport
 import cloud.nalet.chino.mobile.data.api.FeedbackResponse
+import cloud.nalet.chino.mobile.data.play.withoutPasses
 import cloud.nalet.chino.mobile.sha256Hex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -93,12 +94,19 @@ class BugReporter(
                         description = description,
                         fingerprint = fp,
                         context = staticContext + context,
-                    ),
+                    ).withoutPasses(),
                     screenshot = screenshot?.takeIf { it.size <= MAX_SCREENSHOT_BYTES },
                 )
             }
         }
     }
+
+    /** No report carries what signs a link. */
+    private fun FeedbackReport.withoutPasses(): FeedbackReport = copy(
+        title = title?.let(::withoutPasses),
+        description = withoutPasses(description),
+        context = context.mapValues { withoutPasses(it.value) },
+    )
 
     /**
      * A call that got no answer, which no job of [scope] caught - a scope
@@ -135,7 +143,7 @@ class BugReporter(
             kind = "manual",
             description = description,
             context = staticContext + context,
-        ),
+        ).withoutPasses(),
         screenshot = screenshot?.takeIf { it.size <= MAX_SCREENSHOT_BYTES },
     )
 
@@ -171,7 +179,7 @@ class BugReporter(
                         description = pending.description,
                         fingerprint = pending.fingerprint?.takeIf { it.isNotBlank() },
                         context = pending.context,
-                    ),
+                    ).withoutPasses(),
                 )
             }.isSuccess
             if (sent) {

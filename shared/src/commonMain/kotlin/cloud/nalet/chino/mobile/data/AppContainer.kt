@@ -41,6 +41,9 @@ import cloud.nalet.chino.mobile.data.downloads.ProgressQueue
 import cloud.nalet.chino.mobile.data.downloads.ProgressSync
 import cloud.nalet.chino.mobile.data.downloads.ServerReach
 import cloud.nalet.chino.mobile.data.notices.NoticesRepository
+import cloud.nalet.chino.mobile.data.play.PlayScreenName
+import cloud.nalet.chino.mobile.data.play.PlaySessions
+import cloud.nalet.chino.mobile.data.play.SessionsKept
 import cloud.nalet.chino.mobile.data.telemetry.Telemetry
 import cloud.nalet.chino.mobile.feedback.BugReporter
 import cloud.nalet.chino.mobile.feedback.backgroundFailures
@@ -100,6 +103,11 @@ class AppContainer(
     /** Downloads and playing without the server, where the platform has
      *  them (Android); null: none ([DownloadsPlatform]). */
     private val downloadsPlatform: DownloadsPlatform? = null,
+    /** What this screen is called in a play session: the name its owner
+     *  gave it, else its model, and whether it is a tablet. */
+    private val screenName: () -> PlayScreenName = {
+        PlayScreenName(deviceStaticContext["device_model"] ?: "phone", "phone")
+    },
 ) {
     /** Application-lifetime scope for fire-and-forget POSTs (progress,
      *  watched, telemetry) that must outlive a screen-model's onCleared —
@@ -283,6 +291,33 @@ class AppContainer(
     val chinoApi: ChinoApi by lazy { ChinoApi(http) }
 
     val streamTokenManager: StreamTokenManager by lazy { StreamTokenManager(chinoApi) }
+
+    /** What the players open before they ask for a stream (a play session),
+     *  run in [appScope] so that none is cut off by a screen that goes. */
+    val playSessions: PlaySessions by lazy {
+        PlaySessions(
+            api = chinoApi,
+            scope = appScope,
+            accountNow = ::accountNow,
+            bearerOf = { tokenManager.validAccessTokenOf(it) },
+            installationId = { accountStore.installationId() },
+            screen = screenName,
+            client = deviceStaticContext["client"] ?: "chino-mobile",
+            server = sessionsKept,
+        )
+    }
+
+    /** Kept on the phone: a server that has kept a session is asked again
+     *  where an opening gets no answer. */
+    private val sessionsKept: SessionsKept by lazy {
+        object : SessionsKept {
+            override suspend fun isKnown(): Boolean = settings.flow.first().sessionsServer == config.apiBaseUrl
+
+            override suspend fun learn(kept: Boolean) {
+                if (kept != isKnown()) settings.setSessionsServer(if (kept) config.apiBaseUrl else null)
+            }
+        }
+    }
 
     val settings: SettingsStore by lazy { settingsStoreFactory.create() }
 

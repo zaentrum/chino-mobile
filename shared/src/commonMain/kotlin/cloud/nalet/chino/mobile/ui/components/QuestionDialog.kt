@@ -106,6 +106,8 @@ fun QuestionDialog(
     actionEnabled: Boolean = true,
     /** The dialog for a screen reader, where it is more than its [title]. */
     paneName: String = title,
+    /** For the [dismissLabel] button: where the focus is asked for. */
+    dismissModifier: Modifier = Modifier,
     body: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(
@@ -144,7 +146,7 @@ fun QuestionDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                QuietButton(label = dismissLabel, onClick = onDismiss, enabled = !busy)
+                QuietButton(label = dismissLabel, onClick = onDismiss, modifier = dismissModifier, enabled = !busy)
                 if (action != null) {
                     if (danger) {
                         DangerButton(label = action, onClick = onAction, busy = busy, enabled = actionEnabled)
@@ -248,7 +250,8 @@ fun PrimaryButton(
 
 /** The design system's default button, for an action beside others of its
  *  weight: the surface's fill, a thin border, its label in monospace,
- *  lowercase; a darker fill while pressed. */
+ *  lowercase; a darker fill while pressed. [busy]: its action runs - a
+ *  spinner before the label, further presses ignored. */
 @Composable
 fun DefaultButton(
     label: String,
@@ -256,6 +259,7 @@ fun DefaultButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     height: Dp = BUTTON_HEIGHT,
+    busy: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -265,11 +269,15 @@ fun DefaultButton(
             .alpha(if (enabled) 1f else DISABLED_ALPHA)
             .background(if (pressed && enabled) ChinoBg2 else ChinoSurface)
             .border(1.dp, ChinoBorder2, RectangleShape)
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled && !busy, role = Role.Button, onClick = onClick)
+            .semantics { if (busy) stateDescription = "busy" }
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text = label, color = ChinoFg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, style = ChinoMono)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (busy) CircularProgressIndicator(modifier = Modifier.size(14.dp), color = ChinoFg, strokeWidth = 2.dp)
+            Text(text = label, color = ChinoFg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, style = ChinoMono)
+        }
     }
 }
 

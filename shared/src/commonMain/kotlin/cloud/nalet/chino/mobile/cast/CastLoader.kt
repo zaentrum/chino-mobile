@@ -2,9 +2,13 @@ package cloud.nalet.chino.mobile.cast
 
 import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.auth.withStreamToken
+import cloud.nalet.chino.mobile.data.play.SessionEnded
+import cloud.nalet.chino.mobile.data.play.playAnswer
 import cloud.nalet.chino.mobile.ui.player.HlsMaster
+import cloud.nalet.chino.mobile.ui.player.UNCHECKED_RETRY_MS
 import cloud.nalet.chino.mobile.ui.player.parseHlsMaster
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -110,7 +114,14 @@ internal interface CastTv {
 
 /** Where a title the TV played stood as it failed: the last position the
  *  TV confirmed of it, and whether it was meant to play. */
-data class CastStoppedAt(val itemId: String, val atMs: Long, val playing: Boolean, val activeTrackIds: List<Long>)
+data class CastStoppedAt(
+    val itemId: String,
+    val atMs: Long,
+    val playing: Boolean,
+    val activeTrackIds: List<Long>,
+    /** The extra it was instead of the title; null: the title. */
+    val extraId: String? = null,
+)
 
 /** How much later a renewal must make the links end to be sent: less, and
  *  it would only reload the TV for nothing (a title longer than a token
@@ -120,9 +131,9 @@ const val CAST_RENEWAL_MIN_GAIN_MS: Long = 30L * 60 * 1000
 internal class CastLoader(
     /** Who casts: the account signed in, once it is known; null when none is. */
     private val writer: suspend () -> CastWriter?,
-    /** A token for the TV's links; [fresh]: minted anew, the current one
-     *  turned down. Throws where the server gives none. */
-    private val token: suspend (fresh: Boolean) -> CastToken,
+    /** A token for the TV's links ([CastAsk]). Throws where the server
+     *  gives none, [CastGivenUp] where nothing is to be loaded. */
+    private val token: suspend (CastAsk) -> CastToken,
     private val fetchMaster: suspend (url: String) -> MasterFetch,
     /** The wall clock, epoch ms: the links' life is told by it. */
     private val now: () -> Long,
@@ -137,6 +148,9 @@ internal class CastLoader(
     private val superseded: () -> Unit = {},
     /** What the phone is called in a failure's reason: "phone", "tablet". */
     private val thisDevice: () -> String = { "phone" },
+    /** The server said that an admin, [name] where it says who, stopped the
+     *  stream the TV's links are of. */
+    private val stopped: (name: String?) -> Unit = {},
 ) {
     /** One load at a time: the viewer's, a reload for the links, a retry. */
     private val mutex = Mutex()
@@ -144,12 +158,22 @@ internal class CastLoader(
     /** The viewer's latest load; an older one still waiting gives up. */
     private var latest = 0L
 
+    /** The last load told to the TV, and where it was to start. */
+    private var toldToStart: Pair<String, Long>? = null
+
+    private fun told(load: String, itemId: String, startMs: Long, floorMs: Long?) {
+        toldToStart = load to startMs
+        loading(load, itemId, startMs, floorMs)
+    }
+
     /** The server gave the phone no token for the TV's links. */
     private class NoToken(val probe: CastProbe) : Exception()
 
-    private suspend fun tokenOrFail(fresh: Boolean): CastToken = try {
-        token(fresh)
+    private suspend fun tokenOrFail(ask: CastAsk): CastToken = try {
+        token(ask)
     } catch (e: CancellationException) {
+        throw e
+    } catch (e: CastGivenUp) {
         throw e
     } catch (e: NoToken) {
         throw e
@@ -172,6 +196,8 @@ internal class CastLoader(
             if (mine != latest) return@withLock CastLoadResult.Ended
             try {
                 loadLocked(tv, input, mine)
+            } catch (e: CastGivenUp) {
+                CastLoadResult.Ended
             } catch (e: NoToken) {
                 // Before the TV was asked: it plays on as it did.
                 CastLoadResult.Failed(failure(tv, input.itemId, CastErrorReport(mint = e.probe)), endsCasting = false)
@@ -186,7 +212,7 @@ internal class CastLoader(
             val want = if (input.autoplay) true else null
             // Its links signed anew where they run out, in the play state
             // wanted; else Resume only plays it on.
-            return when (val renewal = renewLinksLocked(tv, owner, want)) {
+            return when (val renewal = renewLinksLocked(tv, owner, want, byViewer = true)) {
                 CastRenewal.Renewed -> CastLoadResult.Playing
                 is CastRenewal.Failed -> CastLoadResult.Failed(renewal.failure)
                 CastRenewal.NotNeeded -> {
@@ -195,12 +221,20 @@ internal class CastLoader(
                 }
             }
         }
-        var tok = tokenOrFail(false)
+        val ask = CastAsk(input.itemId, input.extraId, fresh = false, byViewer = true)
+        var tok = tokenOrFail(ask)
         var fetched = fetchMaster(receiverMasterUrl(input, tok.token))
-        if (fetched is MasterFetch.Answered && fetched.status == 401) {
-            tok = tokenOrFail(true)
+        giveUpWhereAnAdminStopped(fetched)
+        if (fetched is MasterFetch.Answered && linkRefused(fetched.status)) {
+            tok = tokenOrFail(ask.copy(fresh = true))
             fetched = fetchMaster(receiverMasterUrl(input, tok.token))
         }
+        // The server couldn't check the session just now: asked once more.
+        if (fetched is MasterFetch.Answered && fetched.status == 503) {
+            delay(UNCHECKED_RETRY_MS)
+            fetched = fetchMaster(receiverMasterUrl(input, tok.token))
+        }
+        giveUpWhereAnAdminStopped(fetched)
         if (fetched is MasterFetch.Answered && fetched.status >= 400) {
             // The server refuses it to the phone already: the TV is not asked.
             return CastLoadResult.Failed(failure(tv, input.itemId, CastErrorReport(probe = CastProbe.Answered(fetched.status))), endsCasting = false)
@@ -216,16 +250,16 @@ internal class CastLoader(
         // Asked for something else while the master was read.
         if (mine != latest) return CastLoadResult.Ended
         val first = castMediaFor(input, tok, master, newLoad())
-        loading(first.load, first.itemId, first.startMs, null)
+        told(first.load, first.itemId, first.startMs, null)
         var loaded = first
         var answer = tv.load(first, owner)
         if (answer is CastAnswer.Failed) {
             val report = answer.report
             answer = try {
-                afterFailure(report, first.contentUrl, urlFor = { receiverMasterUrl(input, it.token) }) { again ->
+                afterFailure(report, first.contentUrl, ask, urlFor = { receiverMasterUrl(input, it.token) }) { again ->
                     val media = castMediaFor(input, again, master, newLoad())
                     loaded = media
-                    loading(media.load, media.itemId, media.startMs, null)
+                    told(media.load, media.itemId, media.startMs, null)
                     tv.load(media, owner)
                 }
             } catch (e: NoToken) {
@@ -255,6 +289,8 @@ internal class CastLoader(
         try {
             val answer = takeOver(tv, at, report)
             (answer as? CastAnswer.Failed)?.let { failure(tv, at.itemId, it.report) }
+        } catch (e: CastGivenUp) {
+            null
         } catch (e: NoToken) {
             failure(tv, at.itemId, report.copy(mint = e.probe))
         }
@@ -264,9 +300,10 @@ internal class CastLoader(
      *  stood, writing nothing short of it. */
     private suspend fun takeOver(tv: CastTv, at: CastStoppedAt, report: CastErrorReport): CastAnswer {
         val url = tv.contentUrl()
-        return afterFailure(report, url, urlFor = { t -> url?.let { withStreamToken(it, t.token) } }) { again ->
+        val ask = CastAsk(at.itemId, at.extraId, fresh = false, byViewer = false)
+        return afterFailure(report, url, ask, urlFor = { t -> url?.let { withStreamToken(it, t.token) } }) { again ->
             val load = newLoad()
-            loading(load, at.itemId, at.atMs, at.atMs)
+            told(load, at.itemId, at.atMs, at.atMs)
             tv.reload(CastReload(again, load, at.atMs, at.playing, at.activeTrackIds))
         }
     }
@@ -280,27 +317,40 @@ internal class CastLoader(
      * links signed with a token minted for it. A reload that fails takes a
      * recovery's way ([recover]).
      */
-    suspend fun renewLinks(tv: CastTv, wantPlaying: Boolean? = null): CastRenewal = mutex.withLock {
+    suspend fun renewLinks(tv: CastTv, wantPlaying: Boolean? = null, newPass: Boolean = false): CastRenewal = mutex.withLock {
         val owner = writer()?.owner ?: return@withLock CastRenewal.NotNeeded
-        renewLinksLocked(tv, owner, wantPlaying)
+        renewLinksLocked(tv, owner, wantPlaying, byViewer = false, newPass = newPass)
     }
 
-    private suspend fun renewLinksLocked(tv: CastTv, owner: String, wantPlaying: Boolean?): CastRenewal {
+    /** [newPass]: the cast's session was opened anew, and the TV's links open
+     *  nothing any more, however long they were to live. */
+    private suspend fun renewLinksLocked(
+        tv: CastTv,
+        owner: String,
+        wantPlaying: Boolean?,
+        byViewer: Boolean,
+        newPass: Boolean = false,
+    ): CastRenewal {
         val s = tv.status() ?: return CastRenewal.NotNeeded
         val tag = s.tag?.takeIf { it.owner == owner } ?: return CastRenewal.NotNeeded
         val on = s.state == RemotePlayerState.Playing || s.state == RemotePlayerState.Paused || s.state == RemotePlayerState.Buffering
-        if (!on || !linksRunOut(tag.linksExpireAtMs, now(), s.positionMs, s.durationMs)) return CastRenewal.NotNeeded
+        if (!on || !(newPass || linksRunOut(tag.linksExpireAtMs, now(), s.positionMs, s.durationMs))) return CastRenewal.NotNeeded
         val again = try {
-            tokenOrFail(false)
+            tokenOrFail(CastAsk(tag.itemId, tag.extraId, fresh = false, byViewer = byViewer))
         } catch (e: NoToken) {
             // No token now: the links it has go on for what they last.
             return CastRenewal.NotNeeded
+        } catch (e: CastGivenUp) {
+            return CastRenewal.NotNeeded
         }
-        if (again.expiresAtMs - tag.linksExpireAtMs < CAST_RENEWAL_MIN_GAIN_MS) return CastRenewal.NotNeeded
+        if (!newPass && again.expiresAtMs - tag.linksExpireAtMs < CAST_RENEWAL_MIN_GAIN_MS) return CastRenewal.NotNeeded
         val playing = wantPlaying ?: tv.playIntent() ?: (s.state == RemotePlayerState.Playing)
-        val at = CastStoppedAt(tag.itemId, s.positionMs, playing, tv.activeTrackIds())
+        // A TV still on its way to where it was told to start says 0: it is
+        // there.
+        val where = toldToStart?.takeIf { s.positionMs <= 0 && s.state == RemotePlayerState.Buffering && it.first == tag.load }
+        val at = CastStoppedAt(tag.itemId, where?.second ?: s.positionMs, playing, tv.activeTrackIds(), tag.extraId)
         val load = newLoad()
-        loading(load, tag.itemId, at.atMs, at.atMs)
+        told(load, tag.itemId, at.atMs, at.atMs)
         return when (val answer = tv.reload(CastReload(again, load, at.atMs, playing, at.activeTrackIds))) {
             CastAnswer.Playing -> CastRenewal.Renewed
             CastAnswer.Ended -> CastRenewal.NotNeeded
@@ -312,6 +362,8 @@ internal class CastLoader(
                 }
             } catch (e: NoToken) {
                 CastRenewal.Failed(failure(tv, tag.itemId, answer.report.copy(mint = e.probe)))
+            } catch (e: CastGivenUp) {
+                CastRenewal.NotNeeded
             }
         }
     }
@@ -319,36 +371,73 @@ internal class CastLoader(
     /**
      * After the TV failed at the media at [url] with [report]: where it may
      * do on a second try ([castMayRetry]), the phone fetches the master
-     * itself. The server turning the TV's link down (401) - the TV tries once
-     * more, its links signed with a token minted anew; another refusal, or
-     * no answer, is the reason; an answer, the TV tries once more ([again]).
-     * Failing again, the phone fetches its master once more for the reason.
+     * itself. The server turning the TV's link down (401, or 410 for a
+     * session's pass) - the TV tries once more, its links signed anew;
+     * another refusal, or no answer, is the reason; an answer, the TV tries
+     * once more ([again]). Failing again, the phone fetches its master once
+     * more for the reason.
      */
     private suspend fun afterFailure(
         report: CastErrorReport,
         url: String?,
+        ask: CastAsk,
         urlFor: (CastToken) -> String?,
         again: suspend (CastToken) -> CastAnswer,
     ): CastAnswer {
         if (!castMayRetry(report)) return CastAnswer.Failed(report)
-        val probe = url?.let { fetchMaster(it) }
+        var probe = url?.let { fetchMaster(it) }
+        // The server couldn't check the session just now: no reason against
+        // the TV, and asked once more.
+        if (sessionUnchecked(probe)) {
+            delay(UNCHECKED_RETRY_MS)
+            probe = url?.let { fetchMaster(it) }
+        }
+        giveUpWhereAnAdminStopped(probe)
         when (probe) {
-            is MasterFetch.Answered -> if (probe.status >= 400 && probe.status != 401) {
+            is MasterFetch.Answered -> if (probe.status >= 400 && !linkRefused(probe.status) && !sessionUnchecked(probe)) {
                 return CastAnswer.Failed(report.copy(probe = CastProbe.Answered(probe.status)))
             }
             MasterFetch.NoAnswer -> return CastAnswer.Failed(report.copy(probe = CastProbe.NoAnswer))
             null -> Unit
         }
-        val tok = tokenOrFail(probe is MasterFetch.Answered && probe.status == 401)
+        val tok = tokenOrFail(ask.copy(fresh = probe is MasterFetch.Answered && linkRefused(probe.status)))
         val second = again(tok)
         if (second !is CastAnswer.Failed) return second
-        val seen = when (val p = urlFor(tok)?.let { fetchMaster(it) }) {
+        val seen = when (val p = urlFor(tok)?.let { fetchMaster(it) }.also(::giveUpWhereAnAdminStopped)) {
             is MasterFetch.Answered -> p.status.takeIf { it >= 400 }?.let { CastProbe.Answered(it) }
             MasterFetch.NoAnswer -> CastProbe.NoAnswer
             null -> null
         }
         return CastAnswer.Failed(second.report.copy(probe = seen))
     }
+
+    /** A 410 that says an admin ended the session stops it here: nothing is
+     *  loaded again. */
+    private fun giveUpWhereAnAdminStopped(fetched: MasterFetch?) {
+        val answer = (fetched as? MasterFetch.Answered)?.takeIf { it.status == 410 } ?: return
+        val ended = playAnswer<SessionEnded>(answer.body)?.takeIf { it.by == "admin" } ?: return
+        stopped(ended.name?.takeIf { it.isNotBlank() })
+        throw CastGivenUp()
+    }
+
+    /** Whether the server says an admin stopped the stream of what [tv] was
+     *  given: asked where the TV failed and is not loaded again. */
+    suspend fun foundStopped(tv: CastTv): Boolean {
+        val fetched = tv.contentUrl()?.let { fetchMaster(it) }
+        return try {
+            giveUpWhereAnAdminStopped(fetched)
+            false
+        } catch (e: CastGivenUp) {
+            true
+        }
+    }
+
+    private fun sessionUnchecked(fetched: MasterFetch?): Boolean =
+        fetched is MasterFetch.Answered && fetched.status == 503 && "session_unchecked" in fetched.body
+
+    /** The server turned the link down: its token ran out (401), or the play
+     *  session it is the pass of has ended (410). */
+    private fun linkRefused(status: Int): Boolean = status == 401 || status == 410
 
     /** The audio and subtitle [wish] asks for, once the TV has numbered its
      *  tracks - each side-loaded one known for the sidecar of [media] it is
