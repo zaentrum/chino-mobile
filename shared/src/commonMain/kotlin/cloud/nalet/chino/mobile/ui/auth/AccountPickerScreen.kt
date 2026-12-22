@@ -158,9 +158,7 @@ class AccountPickerScreen(
         // and kept with it for when the server can't be reached. The account
         // open now, where it may stay without the server, isn't dimmed.
         LaunchedEffect(Unit) {
-            val here = store.snapshotBlocking().accounts
-            if (here.size < 2) return@LaunchedEffect
-            here.map { acct ->
+            store.snapshotBlocking().accounts.forEach { acct ->
                 launch {
                     val learned = container.learnLockAndCap(acct.id)
                     needsServer[acct.id] = needsTheServer(acct.id, learned, store.snapshotBlocking())

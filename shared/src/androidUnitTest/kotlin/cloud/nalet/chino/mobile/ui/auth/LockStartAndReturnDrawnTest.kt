@@ -48,6 +48,7 @@ import org.robolectric.annotation.Config
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -599,6 +600,21 @@ class LockStartAndReturnDrawnTest {
         assertEquals(listOf(true), signIn.asked.toList())
         assertFalse(shown(ENTER_CODE_TITLE))
         assertTrue(server.lockRequests.isEmpty())
+    }
+
+    @Test
+    fun change3_C16_theOneAccountLeftWithoutTheServerNeedsTheServer() {
+        val c = miaLeft()
+        server.down = true
+        start(c)
+
+        // Said as who's watching opens, as with several accounts.
+        waitMovingTheClock { shown(NEEDS_THE_SERVER) }
+        compose.onNode(hasText("Mia") and hasClickAction()).performClick()
+        waitMovingTheClock { server.answersHad(c) }
+        assertFalse(shown(ENTER_CODE_TITLE))
+        assertTrue(onWhosWatching())
+        assertNull(c.open())
     }
 
     /** [name] removed on who's watching, its question answered. */
