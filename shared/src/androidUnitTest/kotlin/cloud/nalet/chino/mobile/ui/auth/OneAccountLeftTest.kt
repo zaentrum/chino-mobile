@@ -2,11 +2,7 @@ package cloud.nalet.chino.mobile.ui.auth
 
 import android.app.Application
 import cloud.nalet.chino.mobile.data.AppContainer
-import cloud.nalet.chino.mobile.data.auth.AccountStoreBlob
-import cloud.nalet.chino.mobile.data.auth.BaseAccountStore
 import cloud.nalet.chino.mobile.ui.downloads.signOutOfThisPhone
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import org.junit.After
@@ -16,9 +12,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
-import java.io.IOException
 import java.time.Duration
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -97,22 +93,85 @@ class OneAccountLeftTest {
         assertTrue(assertNotNull(c.awayClock.cameBack()) >= AWAY_MS)
     }
 
-    /** The store of a phone that can't write: its storage is full. */
-    private class FullStore : BaseAccountStore() {
-        private val kept = MutableStateFlow(AccountStoreBlob())
-        override fun readBlobBlocking(): AccountStoreBlob = kept.value
-        override suspend fun writeBlob(blob: AccountStoreBlob): Unit = throw IOException("no space")
-        override val blobFlow: Flow<AccountStoreBlob> get() = kept
-    }
-
     @Test
     fun change3_C16_noInstallationIdIsHandedOutThatCouldNotBeKept() = runBlocking {
         // The server counts wrong codes by this id: one made anew each time
         // would be a new device each time.
-        val store = FullStore()
+        val store = DiskStore().apply { writesLeft = 0 }
 
         val handedOut = List(2) { runCatching { store.installationId() }.getOrNull() }
 
         assertEquals(listOf<String?>(null, null), handedOut)
+    }
+
+    @Test
+    fun change3_C16_aSecondPickWithoutTheServerKeepsItOpenWithoutItsCode() = runBlocking {
+        val c = server.phone(app, "mia")
+        c.accountStore.keepLockAndCap("mia", lockSet = true, capped = false)
+        c.accountStore.keepBehindWhosWatching()
+        server.down = true
+        assertEquals(Opening.Opened, openAccount(c, "mia", OpenedBy.Pick))
+        assertTrue(c.accountStore.snapshotBlocking().openWithoutItsCode)
+
+        assertEquals(Opening.Opened, openAccount(c, "mia", OpenedBy.Pick))
+
+        assertTrue(c.accountStore.snapshotBlocking().openWithoutItsCode, "the second pick forgot that no code was given")
+    }
+
+    @Test
+    fun change3_C16_aPickAfterTheOtherAccountWentKeepsItOpenWithoutItsCode() = runBlocking {
+        // Started without the server on Mia's downloads, Alex removed, Mia
+        // chosen.
+        val c = server.phone(app, "mia", "alex")
+        c.accountStore.keepLockAndCap("mia", lockSet = true, capped = false)
+        server.down = true
+        keepOpenedWithoutTheServer(c)
+        signOutOfThisPhone(c, "alex")
+
+        assertEquals(Opening.Opened, openAccount(c, "mia", OpenedBy.Pick))
+
+        assertTrue(c.accountStore.snapshotBlocking().openWithoutItsCode, "the pick forgot that no code was given")
+    }
+
+    /** Mia's account the one left, on a disk the test fills up. */
+    private suspend fun miaLeftOn(disk: DiskStore): AppContainer = server.phone(app, "alex", "mia", disk = disk).also {
+        signOutOfThisPhone(it, "alex")
+    }
+
+    @Test
+    fun change3_C16_onAFullDiskNoCodeIsSentAndNothingOpens() = runBlocking {
+        val disk = DiskStore()
+        val c = miaLeftOn(disk)
+        disk.writesLeft = 0
+
+        assertEquals(Unlock.NoAnswer, unlockAccount(c, "mia", "4821"))
+
+        assertTrue(server.lockRequests.isEmpty())
+        assertNull(c.open())
+    }
+
+    @Test
+    fun change3_C16_onAFullDiskARightCodeOpensNothing() = runBlocking {
+        val disk = DiskStore()
+        val c = miaLeftOn(disk)
+        c.accountStore.installationId()
+        disk.writesLeft = 0
+
+        assertEquals(Unlock.NoAnswer, unlockAccount(c, "mia", "4821"))
+
+        assertEquals(1, server.lockRequests.size)
+        assertNull(c.open())
+    }
+
+    @Test
+    fun change3_C16_onAFullDiskAPickOpensNothing() = runBlocking {
+        server.codes = emptyMap()
+        val disk = DiskStore()
+        val c = miaLeftOn(disk)
+        disk.writesLeft = 0
+
+        assertNotEquals<Opening>(Opening.Opened, openAccount(c, "mia", OpenedBy.Pick))
+
+        assertNull(c.open())
     }
 }

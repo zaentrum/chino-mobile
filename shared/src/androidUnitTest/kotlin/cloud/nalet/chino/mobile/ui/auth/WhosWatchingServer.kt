@@ -148,14 +148,15 @@ class WhosWatchingServer {
     }
 
     /** A phone connected to this server with [ids] on it, the most recent
-     *  first, [open] the active one where given. */
-    fun phone(app: Application, vararg ids: String, open: String? = ids.firstOrNull(), downloads: Boolean = false): AppContainer {
+     *  first, [open] the active one where given. [disk]: the store its
+     *  accounts are kept in, where the test fills its storage up. */
+    internal fun phone(app: Application, vararg ids: String, open: String? = ids.firstOrNull(), downloads: Boolean = false, disk: DiskStore? = null): AppContainer {
         runBlocking {
             PlatformServerConfigStoreFactory(app).create().save(
                 ServerConfig(baseUrl = web.url("/api/").toString(), issuer = web.url("/auth").toString(), clientId = "chino"),
             )
         }
-        val c = again(app, downloads)
+        val c = again(app, downloads, disk)
         runBlocking {
             c.accountStore.snapshotBlocking().accounts.forEach { c.accountStore.remove(it.id) }
             ids.forEachIndexed { i, id -> c.accountStore.addOrUpdate(account(id, lastUsedAt = (ids.size - i).toLong())) }
@@ -167,10 +168,10 @@ class WhosWatchingServer {
     /** The phone as a new process finds it: its storage as it was left.
      *  [downloads]: it keeps downloads, as Android does - and opens on them
      *  where the server can't be reached. */
-    fun again(app: Application, downloads: Boolean = false): AppContainer =
+    internal fun again(app: Application, downloads: Boolean = false, disk: DiskStore? = null): AppContainer =
         AppContainer(
             buildConfig = AppConfig(flavor = AppConfig.Flavor.PROD, apiBaseUrl = "", oidcIssuer = "", oidcClientId = "chino", displayName = "Chino"),
-            accountStoreFactory = PlatformAccountStoreFactory(app),
+            accountStoreFactory = disk?.let { kept -> PlatformAccountStoreFactory { kept } } ?: PlatformAccountStoreFactory(app),
             tokenStoreFactory = PlatformTokenStoreFactory(app),
             settingsStoreFactory = PlatformSettingsStoreFactory(app),
             serverConfigStoreFactory = PlatformServerConfigStoreFactory(app),

@@ -90,7 +90,12 @@ class AuthScreenModel(private val container: AppContainer) : ScreenModel {
                     // in the picker is a switch - stops casting, its last
                     // position written first, and a toast says so.
                     container.accountStore.addOrUpdate(account)
-                    openAccount(container, account.id, OpenedBy.SignIn)
+                    // Not kept as the open one - the storage is full: the
+                    // screen stays, and opens no other account.
+                    if (openAccount(container, account.id, OpenedBy.SignIn) == Opening.NotKept) {
+                        _state.value = AuthUiState.Idle
+                        return@launch
+                    }
                     container.telemetry.event(
                         "auth_signin_completed",
                         extra = mapOf("account_sub" to account.id),

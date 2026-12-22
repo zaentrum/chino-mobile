@@ -34,6 +34,7 @@ import cloud.nalet.chino.mobile.ui.auth.WhosWatchingAfterAWhile
 import cloud.nalet.chino.mobile.ui.auth.WhosWatchingOnceTheServerAnswers
 import cloud.nalet.chino.mobile.ui.auth.keepOpenedWithoutTheServer
 import cloud.nalet.chino.mobile.ui.auth.lockHolds
+import cloud.nalet.chino.mobile.data.auth.keptOnThePhone
 import cloud.nalet.chino.mobile.ui.downloads.ProvideDeviceKind
 import cloud.nalet.chino.mobile.ui.shell.Section
 import cloud.nalet.chino.mobile.ui.notices.NoticesPolling
@@ -130,22 +131,34 @@ fun App(
                     runCatching { container.progressSync.forgetLastOfTitlesNotOnThePhone() }
                 }
             }
-            val start = startScreen(
+            var start = startScreen(
                 serverConfigured = configured,
                 accounts = accts.accounts.size,
                 hasActiveAccount = accts.activeAccount != null,
                 reach = reach,
                 downloadsSupported = container.downloadsSupported,
                 offlineOpensTheOpenAccount = WITHOUT_THE_SERVER_THE_OPEN_ACCOUNT_STAYS,
-                // The one account left behind who's watching, unless it is
-                // known to have no code.
-                behindWhosWatching = accts.behindWhosWatching && accts.activeAccount?.lockSet != false,
+                // The one account left, not open - behind who's watching, or
+                // opened without its code - unless it is known to have none.
+                notOpen = accts.nobodyIsOpen && accts.activeAccount?.lockSet != false,
             )
             // Open on its downloads without the server, the account open last
             // is open without its code where it has one (3.C16): the
-            // server's next answer sends the app to who's watching.
-            if (start == StartScreen.Downloads) keepOpenedWithoutTheServer(container)
-            BootState(start = start, lockHolds = lockHolds(accts.accounts, accts.nobodyIsOpen))
+            // server's next answer sends the app to who's watching. Where the
+            // phone can't keep that, who's watching at once.
+            if (start == StartScreen.Downloads && !keepOpenedWithoutTheServer(container)) {
+                start = StartScreen.AccountPickerThenDownloads
+            }
+            // Known to have no code, nothing is asked for it any more, also
+            // once it sets one while open.
+            if (accts.behindWhosWatching && accts.activeAccount?.lockSet == false) {
+                keptOnThePhone { container.accountStore.forgetBehindWhosWatching() }
+            }
+            // Chosen once in a process: a window made anew keeps it, and with
+            // it the screens, whatever was opened meanwhile.
+            val navigator = container.navigatorKey
+                ?: navigatorKey(lockHolds(accts.accounts, accts.nobodyIsOpen), container.process).also { container.navigatorKey = it }
+            BootState(start = start, navigatorKey = navigator)
         }
     }
     // The player tells it how it closed; after it closed by itself, the
@@ -191,7 +204,7 @@ fun App(
                         // screens of an app the system ended - in an
                         // account, perhaps, its code given an hour ago - are
                         // not brought back.
-                        Navigator(initialScreen, key = navigatorKey(snapshot.lockHolds, container.process)) { navigator ->
+                        Navigator(initialScreen, key = snapshot.navigatorKey) { navigator ->
                             // An account the server deleted: the app starts
                             // over, whichever screen is open.
                             StartOverWhenAccountDeleted(navigator)
@@ -251,8 +264,8 @@ fun App(
 private data class BootState(
     /** Where the app opens ([startScreen]). */
     val start: StartScreen,
-    /** Whether the account lock holds on the phone ([lockHolds]). */
-    val lockHolds: Boolean = false,
+    /** The navigator's key in this process ([navigatorKey]). */
+    val navigatorKey: String,
 )
 
 /** The navigator's key: where the account lock holds, one of this process's

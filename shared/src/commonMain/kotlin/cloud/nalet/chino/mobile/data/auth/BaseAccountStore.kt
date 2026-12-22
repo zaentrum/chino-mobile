@@ -147,6 +147,10 @@ abstract class BaseAccountStore : AccountStore {
         writeBlob(blob.copy(behindWhosWatching = active))
     }
 
+    override suspend fun forgetBehindWhosWatching() = changing.withLock {
+        writeBlob(readBlobBlocking().copy(behindWhosWatching = null))
+    }
+
     override suspend fun keepOpenWithoutItsCode(id: String) = changing.withLock {
         val blob = readBlobBlocking()
         if (blob.activeId != id || blob.accounts.none { it.id == id }) return@withLock

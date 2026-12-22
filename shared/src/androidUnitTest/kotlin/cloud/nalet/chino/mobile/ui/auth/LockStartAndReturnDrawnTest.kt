@@ -200,10 +200,10 @@ class LockStartAndReturnDrawnTest {
 
     /** The phone with Alex open and Mia, both with a code the phone has
      *  been told of. [downloads]: it keeps downloads, as Android does. */
-    private fun bothWithACode(downloads: Boolean = false): AppContainer {
+    private fun bothWithACode(downloads: Boolean = false, disk: DiskStore? = null): AppContainer {
         server.codes = mapOf("alex" to true, "mia" to true)
         if (downloads) connected()
-        return server.phone(app, "alex", "mia", downloads = downloads).also {
+        return server.phone(app, "alex", "mia", downloads = downloads, disk = disk).also {
             runBlocking {
                 it.accountStore.keepLockAndCap("alex", lockSet = true, capped = false)
                 it.accountStore.keepLockAndCap("mia", lockSet = true, capped = false)
@@ -681,6 +681,209 @@ class LockStartAndReturnDrawnTest {
 
         waitMovingTheClock { compose.onAllNodes(hasContentDescription(", user menu", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         assertFalse(onWhosWatching())
+    }
+
+    private fun drawn(matcher: androidx.compose.ui.test.SemanticsMatcher) =
+        compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
+
+    private val avatar = hasContentDescription(", user menu", substring = true)
+
+    private val switchAccount = hasText("Switch account") and hasClickAction()
+
+    /** The avatar, then settings. */
+    private fun openSettings() {
+        waitMovingTheClock { drawn(avatar) }
+        compose.onNode(avatar).performClick()
+        waitMovingTheClock { drawn(hasText("settings") and hasClickAction()) }
+        compose.onNode(hasText("settings") and hasClickAction()).performClick()
+        waitMovingTheClock { drawn(switchAccount) }
+    }
+
+    /** The one account left, Alex, removed Mia, open without the server's
+     *  word on its code. */
+    private fun alexLeftOpenWithoutItsCode() {
+        start(bothWithACode())
+        waitMovingTheClock { onWhosWatching() }
+        removeOnWhosWatching("Mia")
+        openAlexWithoutTheServer()
+    }
+
+    @Test
+    fun change3_C16_switchAccountToTheOneOpenedWithoutItsCodeDoesNotOpenItForGood() {
+        alexLeftOpenWithoutItsCode()
+
+        // Settings, Switch account, Alex again, the server still cut off.
+        openSettings()
+        compose.onNode(switchAccount).performScrollTo().performClick()
+        waitMovingTheClock { onWhosWatching() }
+        compose.onNode(hasText("Alex") and hasClickAction()).performClick()
+        waitMovingTheClock { !onWhosWatching() }
+
+        server.down = false
+        waitForTheShellsLooks { onWhosWatching() }
+        assertTrue(server.lockRequests.isEmpty())
+    }
+
+    @Test
+    fun change3_C16_theOneLeftOpenedWithoutItsCodeGoesToWhosWatchingAsTheServerAnswers() {
+        alexLeftOpenWithoutItsCode()
+
+        server.down = false
+        waitForTheShellsLooks { onWhosWatching() }
+    }
+
+    @Test
+    fun change3_C16_theOneLeftOpenedWithoutItsCodeStartedOnlineIsOnWhosWatching() {
+        alexLeftOpenWithoutItsCode()
+
+        server.down = false
+        start(server.again(app))
+
+        waitForTheShellsLooks { onWhosWatching() }
+    }
+
+    @Test
+    fun change3_C16_theOneLeftOpenedWithoutItsCodeStartedOfflineIsOnWhosWatching() {
+        alexLeftOpenWithoutItsCode()
+
+        // As with several accounts, where the phone keeps no downloads.
+        start(server.again(app))
+
+        waitMovingTheClock { onWhosWatching() || drawn(avatar) }
+        assertTrue(onWhosWatching())
+    }
+
+    @Test
+    fun change3_C16_backAfterFifteenMinutesTheOneLeftOpenedWithoutItsCodeIsOnWhosWatching() {
+        alexLeftOpenWithoutItsCode()
+
+        away(AWAY_MS)
+
+        waitMovingTheClock { onWhosWatching() }
+    }
+
+    @Test
+    fun change3_C16_aCodeSetLaterTheOpenOnlyAccountStartsOnHome() {
+        val c = server.phone(app, "alex", "mia")
+        server.codes = emptyMap()
+        start(c)
+        waitMovingTheClock { onWhosWatching() && c.accountStore.snapshotBlocking().accounts.all { it.lockSet == false } }
+        removeOnWhosWatching("Mia")
+        val next = server.again(app)
+        start(next)
+        waitMovingTheClock { drawn(avatar) }
+
+        // Alex, open on home, sets a code on the account page.
+        server.codes = mapOf("alex" to true)
+        runBlocking { next.accountStore.keepLockAndCap("alex", lockSet = true, capped = false) }
+        start(server.again(app))
+
+        waitMovingTheClock { onWhosWatching() || drawn(avatar) }
+        assertFalse(onWhosWatching())
+    }
+
+    @Test
+    fun change3_C16_aWindowMadeAnewAfterTheCodeKeepsTheScreens() {
+        val restoration = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        val c = miaLeft().also { processes += it }
+        restoration.setContent { App(container = c, signInLauncher = signIn) }
+        waitMovingTheClock { onWhosWatching() }
+        compose.onNode(hasText("Mia") and hasClickAction()).performClick()
+        waitMovingTheClock { shown(ENTER_CODE_TITLE) }
+        compose.onNode(hasSetTextAction() and inDialog).performTextInput("4821")
+        compose.onNode(hasText(UNLOCK) and hasClickAction() and inDialog).performClick()
+        waitMovingTheClock { !onWhosWatching() }
+        openSettings()
+
+        // The window made anew in the same process - the font size changed,
+        // say: the screens stay, as a playing title's would.
+        restoration.emulateSavedInstanceStateRestore()
+
+        waitMovingTheClock { drawn(switchAccount) || drawn(avatar) || onWhosWatching() }
+        assertTrue(drawn(switchAccount))
+    }
+
+    /** [name] chosen on who's watching, and the tile busy no more. */
+    private fun chooseAndWaitUntilDone(name: String) {
+        compose.onNode(hasText(name) and hasClickAction()).performClick()
+        waitMovingTheClock { !drawn(androidx.compose.ui.test.hasStateDescription("busy")) }
+    }
+
+    /** Who's watching on a phone whose disk has no room, its questions to
+     *  the server answered. */
+    private fun whosWatchingOnAFullDisk(disk: DiskStore, c: AppContainer) {
+        disk.writesLeft = 0
+        start(c)
+        waitMovingTheClock { onWhosWatching() && server.meAsked.size >= 2 && server.answersHad(c) }
+    }
+
+    @Test
+    fun change3_C16_onAFullDiskWhosWatchingStaysAndNothingIsRemoved() {
+        val disk = DiskStore()
+        val c = server.phone(app, "alex", "mia", disk = disk)
+        server.codes = emptyMap()
+        whosWatchingOnAFullDisk(disk, c)
+
+        compose.onNode(hasContentDescription("remove account") and hasAnyAncestor(hasText("Mia"))).performClick()
+        compose.onNode(hasText("remove account") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+        waitMovingTheClock { !drawn(isDialog()) }
+        chooseAndWaitUntilDone("Alex")
+
+        assertTrue(onWhosWatching())
+        assertEquals(2, c.accountStore.snapshotBlocking().accounts.size)
+    }
+
+    @Test
+    fun change3_C16_onAFullDiskOnceItHasRoomTheAccountLeftStillAsksAtTheNextStart() {
+        val disk = DiskStore()
+        val c = bothWithACode(disk = disk)
+        whosWatchingOnAFullDisk(disk, c)
+        disk.writesLeft = Int.MAX_VALUE
+
+        removeOnWhosWatching("Mia")
+        start(server.again(app, disk = disk))
+
+        waitMovingTheClock { onWhosWatching() || drawn(avatar) }
+        assertTrue(onWhosWatching())
+    }
+
+    @Test
+    fun change3_C16_onAFullDiskAStartWithoutTheServerIsWhosWatchingNotTheDownloads() {
+        val disk = DiskStore()
+        val c = bothWithACode(downloads = true, disk = disk)
+        server.down = true
+        disk.writesLeft = 0
+        start(c)
+
+        waitMovingTheClock { onWhosWatching() || drawn(avatar) }
+        assertTrue(onWhosWatching())
+        chooseAndWaitUntilDone("Alex")
+        assertTrue(onWhosWatching())
+        assertFalse(c.accountStore.snapshotBlocking().openWithoutItsCode)
+    }
+
+    @Test
+    fun change3_C16_aSignInThatCannotBeKeptAsOpenOpensNoOtherAccount() {
+        val disk = DiskStore()
+        val c = bothWithACode(disk = disk)
+        signIn.comesBack = SignInResult.Success(Tokens("tok-mia", null, Long.MAX_VALUE))
+        start(c)
+        waitMovingTheClock { onWhosWatching() && server.meAsked.size >= 2 && server.answersHad(c) }
+        // Room for the signed-in account, none to keep it as the open one.
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        disk.writesLeft = 1
+
+        addAccount()
+        // Looked at the screen each time, so that the app's own thread runs.
+        waitMovingTheClock {
+            onWhosWatching()
+            disk.writesLeft == 0
+        }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+
+        assertTrue(onWhosWatching())
     }
 
     private companion object {

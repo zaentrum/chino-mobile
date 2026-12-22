@@ -4,6 +4,7 @@ import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.api.LockAnswer
 import cloud.nalet.chino.mobile.data.auth.Account
 import cloud.nalet.chino.mobile.data.auth.Learned
+import cloud.nalet.chino.mobile.data.auth.keptOnThePhone
 import cloud.nalet.chino.mobile.data.auth.learnLockAndCap
 import cloud.nalet.chino.mobile.ui.downloads.leaveCastingOf
 import cloud.nalet.chino.mobile.ui.downloads.toItsEnd
@@ -41,6 +42,10 @@ sealed interface Opening {
 
     /** It is no longer on the phone. */
     data object NotHere : Opening
+
+    /** The phone couldn't keep it as the open one - its storage is full:
+     *  nothing opened. */
+    data object NotKept : Opening
 }
 
 /** What the server answered to a code typed for an account ([unlockAccount]). */
@@ -82,7 +87,8 @@ sealed interface Unlock {
  * without its code: the server's next answer sends the app to who's
  * watching ([WhosWatchingOnceTheServerAnswers]). Nothing is asked for the
  * account that is open on a phone that holds no other, nor for a sign-in,
- * which asked for the password.
+ * which asked for the password. Where the phone can't keep it as the open
+ * one, nothing opens ([Opening.NotKept]).
  *
  * The account casting until now stops as another opens, its last position
  * written first, and a toast says so. Runs to its end once started.
@@ -91,8 +97,9 @@ suspend fun openAccount(container: AppContainer, target: String, by: OpenedBy): 
     val store = container.accountStore
     val now = store.snapshotBlocking()
     // The one account of the phone, open already: there is nothing to open.
-    // Behind who's watching alone it is not open, though it is the active one.
-    val openAlready = now.accounts.size < 2 && now.activeAccount?.id == target && !now.behindWhosWatching
+    // Behind who's watching alone, or opened without its code, it is not open
+    // in that sense, though it is the active one.
+    val openAlready = now.accounts.size < 2 && now.activeAccount?.id == target && !now.nobodyIsOpen
     when {
         now.accounts.none { it.id == target } -> Opening.NotHere
         by == OpenedBy.SignIn || openAlready -> activate(container, target)
@@ -127,19 +134,20 @@ suspend fun openAccount(container: AppContainer, target: String, by: OpenedBy): 
  */
 suspend fun unlockAccount(container: AppContainer, target: String, code: String): Unlock = toItsEnd {
     val store = container.accountStore
-    val device = store.installationId()
+    // No code is sent from a phone that can't keep its id: the server counts
+    // the tries by it.
+    val device = runCatching { store.installationId() }.getOrElse { return@toItsEnd Unlock.NoAnswer }
     // The limit is on the questions alone: an account the server's answer
     // opens in time is opened to the end.
     val answer = withTimeoutOrNull(UNLOCK_ANSWER_MS) { checkCode(container, target, code, device) } ?: LockAnswer.NoAnswer
+    // Opened once the answer about the code is kept with the account.
+    suspend fun openWith(lockSet: Boolean): Unlock {
+        val kept = keptOnThePhone { store.keepLockAndCap(target, lockSet, capped = capOf(store.snapshotBlocking().accounts, target)) }
+        return if (kept && activate(container, target) == Opening.Opened) Unlock.Opened else Unlock.NoAnswer
+    }
     when (answer) {
-        LockAnswer.Done -> {
-            store.keepLockAndCap(target, lockSet = true, capped = capOf(store.snapshotBlocking().accounts, target))
-            if (activate(container, target) == Opening.Opened) Unlock.Opened else Unlock.NoAnswer
-        }
-        LockAnswer.NoCode -> {
-            store.keepLockAndCap(target, lockSet = false, capped = capOf(store.snapshotBlocking().accounts, target))
-            if (activate(container, target) == Opening.Opened) Unlock.Opened else Unlock.NoAnswer
-        }
+        LockAnswer.Done -> openWith(lockSet = true)
+        LockAnswer.NoCode -> openWith(lockSet = false)
         is LockAnswer.Wrong -> Unlock.Wrong(answer.triesLeft)
         is LockAnswer.Locked -> Unlock.Locked(answer.retryAfterSeconds)
         LockAnswer.CodeForm -> Unlock.CodeForm
@@ -169,23 +177,23 @@ private suspend fun activate(container: AppContainer, target: String, withoutIts
     val from = store.snapshotBlocking().activeAccount?.id
     accountLeavingFor(from, target)?.let { leaveCastingOf(container, it) }
     if (withoutItsCode) container.answersAsOpenedWithoutItsCode = container.serverReach.answers.value
-    store.setActive(target, withoutItsCode)
-    return Opening.Opened
+    return if (keptOnThePhone { store.setActive(target, withoutItsCode) }) Opening.Opened else Opening.NotKept
 }
 
 /**
  * The app started without the server, on the downloads of the account open
  * last ([WITHOUT_THE_SERVER_THE_OPEN_ACCOUNT_STAYS]): where the phone holds
- * two accounts or more and that one has a code, or may have one, it is kept
- * as open without its code, as a pick without the server keeps it
- * ([openAccount]).
+ * two accounts or more, or who's watching stood alone before it, and that one
+ * has a code, or may have one, it is kept as open without its code, as a pick
+ * without the server keeps it ([openAccount]). False where that had to be
+ * kept and the phone couldn't: the account is not to open then.
  */
-suspend fun keepOpenedWithoutTheServer(container: AppContainer) {
+suspend fun keepOpenedWithoutTheServer(container: AppContainer): Boolean {
     val now = container.accountStore.snapshotBlocking()
-    val open = now.activeAccount ?: return
-    if ((now.accounts.size < 2 && !now.behindWhosWatching) || open.lockSet == false) return
+    val open = now.activeAccount ?: return true
+    if ((now.accounts.size < 2 && !now.behindWhosWatching) || open.lockSet == false) return true
     container.answersAsOpenedWithoutItsCode = container.serverReach.answers.value
-    container.accountStore.keepOpenWithoutItsCode(open.id)
+    return keptOnThePhone { container.accountStore.keepOpenWithoutItsCode(open.id) }
 }
 
 /** The server's answer to [code] for [target], asked as [unlockAccount]

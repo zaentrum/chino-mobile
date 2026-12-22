@@ -67,6 +67,7 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.data.auth.Account
 import cloud.nalet.chino.mobile.data.auth.LocalSignInLauncher
+import cloud.nalet.chino.mobile.data.auth.keptOnThePhone
 import cloud.nalet.chino.mobile.data.auth.learnLockAndCap
 import cloud.nalet.chino.mobile.ui.components.Avatar
 import cloud.nalet.chino.mobile.ui.shell.MainShellScreen
@@ -152,7 +153,7 @@ class AccountPickerScreen(
         // account that stays the active one too, also where it is the only
         // one left after the other was removed here.
         LaunchedEffect(Unit) {
-            if (nav.size == 1) store.keepBehindWhosWatching()
+            if (nav.size == 1) keptOnThePhone { store.keepBehindWhosWatching() }
         }
         // Whether each account has a code, asked as it as the screen opens
         // and kept with it for when the server can't be reached. The account
@@ -260,7 +261,9 @@ class AccountPickerScreen(
                                         // It signs in again, asked for its
                                         // password; nothing opens meanwhile.
                                         Opening.SignInRefused -> authModel.signIn(launcher)
-                                        Opening.NotHere -> Unit
+                                        // Gone, or the phone couldn't keep
+                                        // it as the open one: nothing opens.
+                                        Opening.NotHere, Opening.NotKept -> Unit
                                     }
                                     leaving = null
                                 }
@@ -348,6 +351,14 @@ class AccountPickerScreen(
                     if (leaving == null) {
                         leaving = acct.id
                         scope.launch {
+                            // Alone on who's watching, the account left is
+                            // not to count as open: kept before the other
+                            // goes, or nothing is removed.
+                            if (nav.size == 1 && !keptOnThePhone { store.keepBehindWhosWatching() }) {
+                                pendingRemoval = null
+                                leaving = null
+                                return@launch
+                            }
                             // An explicit removal on this phone: casting
                             // stops, its downloads go, as the question said.
                             val wasOpen = acct.id == store.snapshotBlocking().activeAccount?.id

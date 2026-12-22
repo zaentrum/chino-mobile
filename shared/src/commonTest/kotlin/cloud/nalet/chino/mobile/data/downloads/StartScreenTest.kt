@@ -50,9 +50,9 @@ class StartScreenTest {
     }
 
     @Test
-    fun theOneAccountBehindWhosWatchingOpensWhosWatching() {
+    fun theOneAccountThatIsNotOpenStartsOnWhosWatching() {
         fun behind(reach: Reach, theOpenOneStays: Boolean) =
-            startScreen(true, 1, true, reach, true, theOpenOneStays, behindWhosWatching = true)
+            startScreen(true, 1, true, reach, true, theOpenOneStays, notOpen = true)
         for (reach in listOf(Reach.Reachable, Reach.Unknown)) {
             assertEquals(StartScreen.AccountPicker, behind(reach, theOpenOneStays = true))
         }

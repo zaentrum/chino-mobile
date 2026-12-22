@@ -313,6 +313,11 @@ class AppContainer(
      *  while a window made anew in the same process keeps them. */
     internal val process: String by lazy { cloud.nalet.chino.mobile.data.auth.newInstallationId() }
 
+    /** The key of the app's navigator, as the first window of this graph
+     *  chose it. */
+    @kotlin.concurrent.Volatile
+    internal var navigatorKey: String? = null
+
     /** The account signed in now: the one a press made now is for. */
     internal fun accountNow(): String? = accountStore.snapshotBlocking().activeAccount?.id
 
