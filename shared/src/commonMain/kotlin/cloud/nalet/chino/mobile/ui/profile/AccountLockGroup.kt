@@ -35,6 +35,7 @@ import cloud.nalet.chino.mobile.data.auth.Account
 import cloud.nalet.chino.mobile.data.auth.LOCK_ANSWER_MS
 import cloud.nalet.chino.mobile.data.auth.Learned
 import cloud.nalet.chino.mobile.data.auth.learnLockAndCap
+import cloud.nalet.chino.mobile.data.auth.withinTheLimit
 import cloud.nalet.chino.mobile.ui.auth.ACCOUNT_LOCK_GROUP_HAS_ITS_STATES
 import cloud.nalet.chino.mobile.ui.auth.ACCOUNT_LOCK_TITLE
 import cloud.nalet.chino.mobile.ui.auth.A_CODE_SENTENCE
@@ -55,7 +56,6 @@ import cloud.nalet.chino.mobile.ui.theme.ChinoMuted
 import cloud.nalet.chino.mobile.ui.theme.ChinoSurface
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeoutOrNull
 
 /** What the group account lock shows. */
 sealed interface LockGroup {
@@ -182,7 +182,7 @@ internal suspend fun changeLockOf(container: AppContainer, accountId: String, co
         return container.chinoApi.changeLock(bearer, code, current, device)
     }
     // Each try counts as no answer where none came within the limit.
-    suspend fun sendWithinTheLimit(): LockAnswer = withTimeoutOrNull(LOCK_ANSWER_MS) { send() } ?: LockAnswer.NoAnswer
+    suspend fun sendWithinTheLimit(): LockAnswer = container.withinTheLimit(LOCK_ANSWER_MS) { send() } ?: LockAnswer.NoAnswer
     val first = sendWithinTheLimit()
     if (first != LockAnswer.Busy) return first
     delay(1_000)

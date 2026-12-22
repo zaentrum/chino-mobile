@@ -26,6 +26,7 @@ import cloud.nalet.chino.mobile.data.auth.SignInLauncher
 import cloud.nalet.chino.mobile.data.auth.SignInResult
 import cloud.nalet.chino.mobile.data.auth.Tokens
 import cloud.nalet.chino.mobile.drawnActivityRule
+import cloud.nalet.chino.mobile.waitUntilOrSay
 import cloud.nalet.chino.mobile.ui.auth.ACCOUNT_LOCK_TITLE
 import cloud.nalet.chino.mobile.ui.auth.A_CODE_SENTENCE
 import cloud.nalet.chino.mobile.ui.auth.CHANGE_CODE
@@ -49,6 +50,8 @@ import cloud.nalet.chino.mobile.ui.auth.WhosWatchingServer
 import cloud.nalet.chino.mobile.ui.auth.anotherAccountsSignIn
 import cloud.nalet.chino.mobile.ui.components.ToastHost
 import cloud.nalet.chino.mobile.ui.theme.ChinoTheme
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import org.junit.After
@@ -59,6 +62,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -102,6 +107,10 @@ class AccountLockDrawnTest {
     }
 
     private fun page(c: AppContainer, launcher: SignInLauncher = SignIns()) {
+        // The limits on the account lock's questions in real time: the
+        // screen's clock is the test's, which a wait runs far ahead of the
+        // server's answer. A test about a limit counts on the test's clock.
+        c.limitsOn = Dispatchers.Default
         compose.setContent {
             CompositionLocalProvider(LocalAppContainer provides c, LocalSignInLauncher provides launcher) {
                 ChinoTheme {
@@ -120,10 +129,20 @@ class AccountLockDrawnTest {
 
     private fun shown(text: String) = compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
 
-    private fun waitFor(text: String) = compose.waitUntil(30_000) { shown(text) }
+    private fun waitFor(text: String) = compose.waitUntilOrSay(30_000) { shown(text) }
 
     private fun tap(label: String, dialog: Boolean = false) =
         compose.onNode(hasText(label) and hasClickAction() and if (dialog) inDialog else !inDialog).performClick()
+
+    /** The dialog's [label] tapped with the limit on the change counted on
+     *  the test's clock, for the test to run past it. What the app asks
+     *  after it has its limit in real time again. */
+    private fun sendPastTheLimit(c: AppContainer, label: String) {
+        c.limitsOn = EmptyCoroutineContext
+        tap(label, dialog = true)
+        compose.waitUntilOrSay(30_000) { server.lockRequests.isNotEmpty() }
+        c.limitsOn = Dispatchers.Default
+    }
 
     /** Types [code] into the dialog's field labelled [label]. */
     private fun type(label: String, code: String) {
@@ -244,7 +263,7 @@ class AccountLockDrawnTest {
         assertTrue(fieldTexts().isEmpty())
         assertTrue(shown(CLOSE))
         tap(CLOSE, dialog = true)
-        compose.waitUntil(30_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+        compose.waitUntilOrSay(30_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
         assertTrue(shown(A_CODE_SENTENCE))
     }
 
@@ -263,6 +282,31 @@ class AccountLockDrawnTest {
         waitFor(NO_CODE_SENTENCE)
         assertEquals(false, c.kept("alex").lockSet)
         assertEquals("""{"code":null,"current":"482913","device":"${device(c)}"}""", server.lockRequests.single().third)
+    }
+
+    @Test
+    fun change16_C21_aRemoveTheServerTakesItsTimeOverIsStillHeard() {
+        server.codes = mapOf("alex" to true)
+        val held = CountDownLatch(1)
+        server.change = { _, _ ->
+            held.await(20, TimeUnit.SECONDS)
+            MockResponse().setResponseCode(204)
+        }
+        val c = server.phone(app, "alex", "mia")
+        page(c)
+        waitFor(A_CODE_SENTENCE)
+        tap(REMOVE_CODE)
+        waitFor(CURRENT_CODE)
+        type(CURRENT_CODE, "482913")
+        tap(REMOVE_CODE, dialog = true)
+        compose.waitUntilOrSay(30_000) { server.lockRequests.isNotEmpty() }
+
+        // More than the limit on the screen's clock, hardly any of the
+        // server's: the answer is still waited for.
+        compose.mainClock.advanceTimeBy(11_000)
+        held.countDown()
+        waitFor("Code removed")
+        assertEquals(false, c.kept("alex").lockSet)
     }
 
     @Test
@@ -298,10 +342,10 @@ class AccountLockDrawnTest {
         waitFor(NEW_CODE_AGAIN)
         type(NEW_CODE, "4826")
         type(NEW_CODE_AGAIN, "4826")
-        tap(SET_CODE, dialog = true)
+        sendPastTheLimit(c, SET_CODE)
 
         // Past the limit, the clock moved on: no answer, the banner says so.
-        compose.waitUntil(30_000) {
+        compose.waitUntilOrSay(30_000) {
             compose.mainClock.advanceTimeBy(250)
             shown("Couldn't set the code. Can't reach the server.")
         }
@@ -322,10 +366,10 @@ class AccountLockDrawnTest {
         waitFor(NEW_CODE_AGAIN)
         type(NEW_CODE, "4826")
         type(NEW_CODE_AGAIN, "4826")
-        tap(SET_CODE, dialog = true)
+        sendPastTheLimit(c, SET_CODE)
 
         // Past the limit the server is asked again what it keeps: a code.
-        compose.waitUntil(30_000) {
+        compose.waitUntilOrSay(30_000) {
             compose.mainClock.advanceTimeBy(250)
             shown(A_CODE_SENTENCE)
         }
@@ -347,12 +391,12 @@ class AccountLockDrawnTest {
         tap(REMOVE_CODE)
         waitFor(CURRENT_CODE)
         type(CURRENT_CODE, "482913")
-        tap(REMOVE_CODE, dialog = true)
+        sendPastTheLimit(c, REMOVE_CODE)
 
         // Past the limit the server is asked again what it keeps: no code,
         // and the dialog says it is removed.
         val couldntRemove = "$COULDNT_REMOVE Can't reach the server."
-        compose.waitUntil(30_000) {
+        compose.waitUntilOrSay(30_000) {
             compose.mainClock.advanceTimeBy(250)
             shown(CODE_REMOVED_TOAST) || shown(couldntRemove)
         }
@@ -376,9 +420,9 @@ class AccountLockDrawnTest {
         waitFor(NEW_CODE_AGAIN)
         type(NEW_CODE, "4826")
         type(NEW_CODE_AGAIN, "4826")
-        tap(SET_CODE, dialog = true)
+        sendPastTheLimit(c, SET_CODE)
 
-        compose.waitUntil(30_000) {
+        compose.waitUntilOrSay(30_000) {
             compose.mainClock.advanceTimeBy(250)
             shown("Couldn't set the code. Can't reach the server.")
         }
@@ -393,9 +437,9 @@ class AccountLockDrawnTest {
         server.me = { id -> WhosWatchingServer.json("""{"sub":"$id","name":"$id"}""") }
         val c = server.phone(app, "alex", "mia")
         page(c)
-        compose.waitUntil(30_000) { server.meAsked.contains("alex") }
+        compose.waitUntilOrSay(30_000) { server.meAsked.contains("alex") }
         // The group shows while the server is asked, and goes with its answer.
-        compose.waitUntil(30_000) { !shown(ACCOUNT_LOCK_TITLE) }
+        compose.waitUntilOrSay(30_000) { !shown(ACCOUNT_LOCK_TITLE) }
         assertTrue(compose.onAllNodes(hasText("Sign out")).fetchSemanticsNodes().isNotEmpty())
     }
 
@@ -410,7 +454,7 @@ class AccountLockDrawnTest {
         type(NEW_CODE, "4826")
         type(NEW_CODE_AGAIN, "4826")
         tap(SET_CODE, dialog = true)
-        compose.waitUntil(30_000) { !shown(ACCOUNT_LOCK_TITLE) }
+        compose.waitUntilOrSay(30_000) { !shown(ACCOUNT_LOCK_TITLE) }
         assertTrue(compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty())
     }
 
@@ -430,7 +474,7 @@ class AccountLockDrawnTest {
         // Signed in again with the password asked; then set a code, New code
         // fields alone, sent without a current code.
         waitFor(SET_A_CODE)
-        compose.waitUntil(30_000) { fieldLabels() == listOf(NEW_CODE, NEW_CODE_AGAIN) }
+        compose.waitUntilOrSay(30_000) { fieldLabels() == listOf(NEW_CODE, NEW_CODE_AGAIN) }
         assertEquals(listOf(true), signIns.asked)
         assertEquals("fresh", c.kept("alex").refreshToken)
         type(NEW_CODE, "2468")

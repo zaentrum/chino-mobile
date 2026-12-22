@@ -4,6 +4,7 @@ import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.model.Me
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** What the server said of an account's code and its rating cap. */
@@ -38,7 +39,7 @@ sealed interface Learned {
  * within [LOCK_ANSWER_MS], what was kept stands.
  */
 suspend fun AppContainer.learnLockAndCap(accountId: String): Learned {
-    val me = when (val asked = withTimeoutOrNull(LOCK_ANSWER_MS) { askAs(accountId) } ?: Asked.Not(Learned.NoAnswer)) {
+    val me = when (val asked = withinTheLimit(LOCK_ANSWER_MS) { askAs(accountId) } ?: Asked.Not(Learned.NoAnswer)) {
         is Asked.Not -> return asked.learned
         is Asked.Got -> asked.me
     }
@@ -60,6 +61,11 @@ suspend fun AppContainer.learnLockAndCap(accountId: String): Learned {
  * the network doesn't resolve or an answer that comes a byte at a time.
  */
 const val LOCK_ANSWER_MS: Long = 10_000L
+
+/** What [block] came to within [limitMs], or null past it: the limit on a
+ *  question of the account lock, counted on [AppContainer.limitsOn]. */
+internal suspend fun <T> AppContainer.withinTheLimit(limitMs: Long, block: suspend () -> T): T? =
+    withContext(limitsOn) { withTimeoutOrNull(limitMs) { block() } }
 
 /** What `GET /api/v1/me` as [accountId] came to: its answer, or why none. */
 private sealed interface Asked {

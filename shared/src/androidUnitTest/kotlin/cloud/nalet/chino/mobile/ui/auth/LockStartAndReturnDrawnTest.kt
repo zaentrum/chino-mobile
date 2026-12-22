@@ -26,6 +26,7 @@ import cloud.nalet.chino.mobile.data.addons.CONTRIBUTIONS_PATH
 import cloud.nalet.chino.mobile.data.auth.LocalSignInLauncher
 import cloud.nalet.chino.mobile.data.downloads.Reach
 import cloud.nalet.chino.mobile.drawnActivityRule
+import cloud.nalet.chino.mobile.waitUntilOrSay
 import cloud.nalet.chino.mobile.ui.player.AutoCloseGuard
 import cloud.nalet.chino.mobile.ui.player.LocalAutoCloseGuard
 import cloud.nalet.chino.mobile.ui.player.PlayerScreen
@@ -34,7 +35,9 @@ import cloud.nalet.chino.mobile.ui.theme.ChinoTheme
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.auth.SignInLauncher
 import cloud.nalet.chino.mobile.data.auth.SignInResult
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -44,6 +47,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -139,9 +144,16 @@ class LockStartAndReturnDrawnTest {
             .build()
     }
 
+    /** The limits on the account lock's questions in real time: the screens'
+     *  clock is the test's, which [waitMovingTheClock] runs far ahead of the
+     *  server's answer - ten of its seconds pass while the server takes one,
+     *  and the question counts as unanswered. */
+    private fun AppContainer.limitsInRealTime() = apply { limitsOn = Dispatchers.Default }
+
     private fun start(c: AppContainer) {
         processes += c
         c.lockClock = { now }
+        c.limitsInRealTime()
         if (process == null) {
             process = c
             compose.setContent {
@@ -163,7 +175,7 @@ class LockStartAndReturnDrawnTest {
     /** Waits for [done], moving the test's clock on a quarter of a second at
      *  each look: the app's start waits on that clock. The 15 minutes away
      *  are on the test's own clock ([now]), which this doesn't move. */
-    private fun waitMovingTheClock(done: () -> Boolean) = compose.waitUntil(30_000) {
+    private fun waitMovingTheClock(done: () -> Boolean) = compose.waitUntilOrSay(30_000) {
         compose.mainClock.advanceTimeBy(250)
         done()
     }
@@ -172,7 +184,7 @@ class LockStartAndReturnDrawnTest {
      *  3 seconds at each look: the shell looks at the server every 15
      *  seconds on it. Every frame of those seconds is drawn, so it waits
      *  longer. */
-    private fun waitForTheShellsLooks(done: () -> Boolean) = compose.waitUntil(90_000) {
+    private fun waitForTheShellsLooks(done: () -> Boolean) = compose.waitUntilOrSay(90_000) {
         compose.mainClock.advanceTimeBy(250)
         org.robolectric.shadows.ShadowLooper.idleMainLooper(3, java.util.concurrent.TimeUnit.SECONDS)
         done()
@@ -261,7 +273,7 @@ class LockStartAndReturnDrawnTest {
         start(phone())
         waitMovingTheClock { onWhosWatching() }
         compose.onNode(hasText("Mia") and hasClickAction()).performClick()
-        compose.waitUntil(30_000) { shown(ENTER_CODE_TITLE) }
+        compose.waitUntilOrSay(30_000) { shown(ENTER_CODE_TITLE) }
         compose.onNode(hasSetTextAction() and inDialog).performTextInput("48")
 
         // The app ends with the question open, and starts again: a new
@@ -314,7 +326,7 @@ class LockStartAndReturnDrawnTest {
     @Test
     fun change3_C16_aProcessTheSystemBringsBackOpensOnWhosWatchingAWindowMadeAnewNot() {
         val restoration = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
-        var current = phone().also { processes += it }
+        var current = phone().limitsInRealTime().also { processes += it }
         restoration.setContent { App(container = current, signInLauncher = signIn) }
         openAlex()
         val shell = hasContentDescription(", user menu", substring = true)
@@ -328,7 +340,7 @@ class LockStartAndReturnDrawnTest {
 
         // The process ended by the system and brought back with what it
         // saved: a new process, which opens on who's watching.
-        current = server.again(app).also { processes += it }
+        current = server.again(app).limitsInRealTime().also { processes += it }
         restoration.emulateSavedInstanceStateRestore()
         waitMovingTheClock { onWhosWatching() }
         assertTrue(compose.onAllNodes(shell).fetchSemanticsNodes().isEmpty())
@@ -352,7 +364,7 @@ class LockStartAndReturnDrawnTest {
         // The sign-in is offered once the server was asked for it, or the
         // sign-in's own wait for it is over: add account is tapped until it
         // signs in, the clock moving on meanwhile.
-        compose.waitUntil(30_000) {
+        compose.waitUntilOrSay(30_000) {
             compose.onNode(hasText("Add account") and hasClickAction()).performClick()
             compose.mainClock.advanceTimeBy(250)
             signIn.asked.isNotEmpty()
@@ -378,6 +390,30 @@ class LockStartAndReturnDrawnTest {
         waitForTheShellsLooks { onWhosWatching() }
         assertEquals("alex", c.open())
         choosingAlexAsksTheCode()
+    }
+
+    @Test
+    fun change3_C16_aCodeTheServerTakesItsTimeOverStillOpensTheAccount() {
+        val held = CountDownLatch(1)
+        server.check = { _, _ ->
+            held.await(20, TimeUnit.SECONDS)
+            MockResponse().setResponseCode(204)
+        }
+        val c = phone()
+        start(c)
+        waitMovingTheClock { onWhosWatching() }
+        compose.onNode(hasText("Mia") and hasClickAction()).performClick()
+        waitMovingTheClock { shown(ENTER_CODE_TITLE) }
+        compose.onNode(hasSetTextAction() and inDialog).performTextInput("4821")
+        compose.onNode(hasText(UNLOCK) and hasClickAction() and inDialog).performClick()
+        waitMovingTheClock { server.lockRequests.isNotEmpty() }
+
+        // More than the limit on the screens' clock, hardly any of the
+        // server's: the answer is still waited for.
+        compose.mainClock.advanceTimeBy(20_000)
+        held.countDown()
+        waitMovingTheClock { !onWhosWatching() }
+        assertEquals("mia", c.open())
     }
 
     @Test
@@ -452,7 +488,7 @@ class LockStartAndReturnDrawnTest {
         // server's address asked over the account's screens.
         compose.onNode(hasContentDescription(", user menu", substring = true) and hasClickAction()).performClick()
         val menuItem = hasAnyAncestor(isPopup()) and hasText("settings") and hasClickAction()
-        compose.waitUntil(5_000) { compose.onAllNodes(menuItem).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntilOrSay(5_000) { compose.onAllNodes(menuItem).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(menuItem).performClick()
         waitMovingTheClock { shown(CHANGE_SERVER) }
         compose.onNode(hasText(CHANGE_SERVER) and hasClickAction()).performScrollTo().performClick()
@@ -469,6 +505,7 @@ class LockStartAndReturnDrawnTest {
      *  player opened over the shell. */
     private fun thePlayerOpenWithoutTheServer(c: AppContainer, playing: (@androidx.compose.runtime.Composable () -> Unit)? = null): Navigator {
         processes += c
+        c.limitsInRealTime()
         lateinit var nav: Navigator
         compose.setContent {
             CompositionLocalProvider(

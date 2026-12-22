@@ -5,11 +5,11 @@ import cloud.nalet.chino.mobile.data.api.LockAnswer
 import cloud.nalet.chino.mobile.data.auth.Account
 import cloud.nalet.chino.mobile.data.auth.Learned
 import cloud.nalet.chino.mobile.data.auth.learnLockAndCap
+import cloud.nalet.chino.mobile.data.auth.withinTheLimit
 import cloud.nalet.chino.mobile.ui.downloads.leaveCastingOf
 import cloud.nalet.chino.mobile.ui.downloads.toItsEnd
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeoutOrNull
 
 /** How an account comes to be opened: each way one becomes the active
  *  account on this phone. */
@@ -126,7 +126,7 @@ suspend fun unlockAccount(container: AppContainer, target: String, code: String)
     val device = store.installationId()
     // The limit is on the questions alone: an account the server's answer
     // opens in time is opened to the end.
-    val answer = withTimeoutOrNull(UNLOCK_ANSWER_MS) { checkCode(container, target, code, device) } ?: LockAnswer.NoAnswer
+    val answer = container.withinTheLimit(UNLOCK_ANSWER_MS) { checkCode(container, target, code, device) } ?: LockAnswer.NoAnswer
     when (answer) {
         LockAnswer.Done -> {
             store.keepLockAndCap(target, lockSet = true, capped = capOf(store.snapshotBlocking().accounts, target))

@@ -3,9 +3,14 @@ package cloud.nalet.chino.mobile
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.espresso.IdlingRegistry
@@ -42,6 +47,25 @@ inline fun <reified A : ComponentActivity> drawnActivityRule(onTestThread: Boole
     AndroidComposeTestRule<ActivityScenarioRule<A>, A> =
     MainThreadTurn.next(onTestThread)?.let { createAndroidComposeRule(A::class.java, it) }
         ?: createAndroidComposeRule(A::class.java)
+
+/** [ComposeTestRule.waitUntil] - and a wait that runs out says what the
+ *  screen showed then. */
+fun ComposeTestRule.waitUntilOrSay(timeoutMillis: Long, done: () -> Boolean) {
+    try {
+        waitUntil(timeoutMillis, done)
+    } catch (e: ComposeTimeoutException) {
+        throw AssertionError("${e.message}. The screen showed: ${saidOnScreen()}", e)
+    }
+}
+
+/** Every text and description on the screen, in the tree's order. */
+private fun ComposeTestRule.saidOnScreen(): String = runCatching {
+    onAllNodes(SemanticsMatcher("any node") { true }, useUnmergedTree = true).fetchSemanticsNodes().flatMap { node ->
+        node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } +
+            node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() +
+            listOfNotNull(node.config.getOrNull(SemanticsProperties.EditableText)?.text)
+    }.joinToString(" | ").ifEmpty { "nothing" }
+}.getOrElse { "not readable: $it" }
 
 /**
  * The main thread's turn while a test waits for the screen to be idle, as

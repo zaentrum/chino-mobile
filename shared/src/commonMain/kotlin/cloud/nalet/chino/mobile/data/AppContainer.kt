@@ -68,6 +68,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * Hand-rolled DI graph for the mobile client. Mirrors chino-androidtv's
@@ -290,6 +292,13 @@ class AppContainer(
      *  that goes on while the phone sleeps and that no change of the phone's
      *  clock moves. A test sets its own. */
     internal var lockClock: () -> Long = { cloud.nalet.chino.mobile.sinceBootMillis() }
+
+    /** Where the limits on the account lock's questions are counted
+     *  ([withinTheLimit]): on the asking coroutine's own clock, as it is. A
+     *  drawn test, whose screens have a clock of the test's that runs ahead
+     *  of the real server they ask, sets a dispatcher that keeps real
+     *  time. */
+    internal var limitsOn: CoroutineContext = EmptyCoroutineContext
 
     /** How long the app was away from the front (the account lock, chino
      *  section 3.5.5); the players tell it while a title plays. */
