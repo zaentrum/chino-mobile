@@ -286,7 +286,7 @@ class PlaySession internal constructor(
         // ends as the new one opens, so its answer must not be lost.
         scope.async {
             lock.withLock {
-                if (closed || away || passRenewed || _state.value !is SessionState.Open) return@withLock
+                if (closed || !mayOpen(again = true) || passRenewed || _state.value !is SessionState.Open) return@withLock
                 passRenewed = true
                 openNow(again = true)
             }
@@ -387,12 +387,18 @@ class PlaySession internal constructor(
         checkNotNull(withTimeoutOrNull(PLAY_OPEN_LIMIT_MS) { ask() }) { "no answer" }
     }
 
-    /** Under [lock]. [again]: in place of one that was lost. Nothing is asked
-     *  while the app is hidden: a first opening waits for it, and one in place
-     *  of a lost session leaves the player on the stream token until then. */
+    /** Nothing new is opened while the app is hidden. A title that goes on
+     *  playing there - sound, picture in picture, AirPlay - keeps or replaces
+     *  its session. */
+    private fun mayOpen(again: Boolean): Boolean = !away || (again && !reported.paused)
+
+    /** Under [lock]. [again]: in place of one that was lost. Where nothing may
+     *  be asked ([mayOpen]), a first opening waits for the front, and one in
+     *  place of a lost session leaves the player on the stream token until
+     *  then. */
     private suspend fun openNow(again: Boolean = false) {
         if (closed) return
-        if (away) {
+        if (!mayOpen(again)) {
             if (again) seeking = true else owed = true
             _state.value = if (again) SessionState.None else SessionState.Opening
             return
@@ -404,7 +410,7 @@ class PlaySession internal constructor(
         opening = openings.next(screen.id)
         leftSinceAsked = away
         val body = OpenPlaySession(kind, wanted.itemId, wanted.extraId, screen, client)
-        val attempt = scope.async { runCatching { askAgain(mayAsk = { !away && !closed }) { port.open(body) } } }
+        val attempt = scope.async { runCatching { askAgain(mayAsk = { mayOpen(again) && !closed }) { port.open(body) } } }
         val outcome = withTimeoutOrNull(PLAY_OPEN_LIMIT_MS) { attempt.await() }
         if (outcome == null) {
             // Too slow to wait for: ended once it is there.
