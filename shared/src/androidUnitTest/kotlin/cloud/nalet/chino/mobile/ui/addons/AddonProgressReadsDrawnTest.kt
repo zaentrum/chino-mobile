@@ -57,9 +57,10 @@ import kotlin.test.assertTrue
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h2400dp")
 class AddonProgressReadsDrawnTest {
-    /** Its steps are written for coroutines that run at once. */
+    /** Its coroutines run on the main thread in their turn, as on a phone: a
+     *  page is seen before its first answer is in, never after. */
     @get:Rule
-    val compose = drawnActivityRule<ComponentActivity>(onTestThread = false)
+    val compose = drawnActivityRule<ComponentActivity>()
 
     private val app = RuntimeEnvironment.getApplication() as Application
 
