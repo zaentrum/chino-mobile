@@ -98,6 +98,9 @@ internal fun HttpClientConfig<*>.chinoApiClient(
 internal const val API_CONNECT_TIMEOUT_MS = 5_000L
 internal const val API_SOCKET_TIMEOUT_MS = 8_000L
 
+/** The longest the app waits for a whole answer of the sign-in service. */
+private const val SIGN_IN_ANSWER_MS = 60_000L
+
 /**
  * Explicit timeouts for an API client, the same on Android and iOS: 5 s to
  * connect, 8 s without a byte of the answer. Without them a server that holds
@@ -228,6 +231,10 @@ object HttpClientFactory {
         // Every API call waits on it when the bearer is renewed: the API's
         // budget.
         apiTimeouts()
+        // A renewal runs to its end whoever stops waiting (TokenManager):
+        // one with no end - a name that doesn't resolve, an answer a byte at
+        // a time - is given up here, or every later one would wait on it.
+        install(HttpTimeout) { requestTimeoutMillis = SIGN_IN_ANSWER_MS }
         install(Logging) {
             level = if (config.isBeta) LogLevel.INFO else LogLevel.NONE
         }

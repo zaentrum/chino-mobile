@@ -137,10 +137,12 @@ class UnlockLimitTest {
         assertEquals(Unlock.NoAnswer, asked.getCompleted())
 
         renewal.countDown()
+        // The renewal was on its way: what it brings is kept, or the
+        // account's sign-in would be lost with it.
+        until { c.tokenOfMia() == "tok-mia2" }
         settle()
         assertEquals(1, server.lockRequests.size)
         assertEquals("alex", c.open())
-        assertEquals("tok-mia", c.tokenOfMia())
     }
 
     @Test

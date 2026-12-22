@@ -117,7 +117,8 @@ suspend fun openAccount(container: AppContainer, target: String, by: OpenedBy): 
  * [code] is sent and forgotten. A refused token is renewed once and the
  * code sent again; a busy server has it sent once more after a second.
  * All of it has one limit, [UNLOCK_ANSWER_MS]: past it there is no answer,
- * nothing more is asked, and what answers later is dropped.
+ * nothing more is asked, and what answers later is dropped - but for a
+ * renewal on its way, whose tokens are kept (TokenManager).
  * Runs to its end once started.
  */
 suspend fun unlockAccount(container: AppContainer, target: String, code: String): Unlock = toItsEnd {

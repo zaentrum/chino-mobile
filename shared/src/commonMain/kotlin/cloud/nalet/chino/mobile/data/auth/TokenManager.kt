@@ -1,6 +1,8 @@
 package cloud.nalet.chino.mobile.data.auth
 
 import cloud.nalet.chino.mobile.currentTimeMillis
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -17,10 +19,17 @@ import kotlin.concurrent.Volatile
  * When the user switches accounts via the picker, [AccountStore.setActive]
  * flips the active id and subsequent calls here naturally read tokens for
  * the new account — no rewiring of the HttpClient needed.
+ *
+ * A renewal runs to its end once started, whoever stops waiting for it: the
+ * sign-in service gives a new refresh token with each, so a renewal cut off
+ * on the way back would take the sign-in with it.
  */
 class TokenManager(
     private val accounts: AccountStore,
     private val oidc: OidcDeviceClient,
+    /** The app's own: a renewal runs in it ([renewing]), so that a caller
+     *  who is cancelled, or past its limit, ends its wait alone. */
+    private val scope: CoroutineScope,
     /** Whether [accountId]'s token may be renewed: not while the account,
      *  which the server answered deleted, is on its way off this device. */
     private val mayRenew: (accountId: String) -> Boolean = { true },
@@ -52,13 +61,13 @@ class TokenManager(
         // accounts via the picker between this read and the write below,
         // we still update the right row.
         val refreshingId = current.id
-        return mutex.withLock {
+        return renewing {
             val latest = accounts.activeAccount.first()
-            val target = latest?.takeIf { it.id == refreshingId } ?: latest ?: return@withLock null
+            val target = latest?.takeIf { it.id == refreshingId } ?: latest ?: return@renewing null
             if (currentTimeMillis() < target.expiresAtEpochMillis - REFRESH_SLACK_MS) {
-                return@withLock target.accessToken
+                return@renewing target.accessToken
             }
-            if (!mayRenew(target.id)) return@withLock target.accessToken
+            if (!mayRenew(target.id)) return@renewing target.accessToken
             renew(target)
         }
     }
@@ -74,10 +83,10 @@ class TokenManager(
         if (currentTimeMillis() < current.expiresAtEpochMillis - REFRESH_SLACK_MS) {
             return current.accessToken
         }
-        return mutex.withLock {
-            val target = accounts.accounts.first().firstOrNull { it.id == accountId } ?: return@withLock null
+        return renewing {
+            val target = accounts.accounts.first().firstOrNull { it.id == accountId } ?: return@renewing null
             if (currentTimeMillis() < target.expiresAtEpochMillis - REFRESH_SLACK_MS) {
-                return@withLock target.accessToken
+                return@renewing target.accessToken
             }
             renew(target)
         }
@@ -89,8 +98,8 @@ class TokenManager(
      *  nothing to do (no refresh token, the renewal was refused, or the
      *  account may not be renewed); a renewal that got no answer - a server
      *  error of the sign-in service among them - throws. */
-    suspend fun forceRefresh(): String? = mutex.withLock {
-        val latest = accounts.activeAccount.first() ?: return@withLock null
+    suspend fun forceRefresh(): String? = renewing {
+        val latest = accounts.activeAccount.first() ?: return@renewing null
         renew(latest)
     }
 
@@ -99,24 +108,30 @@ class TokenManager(
      *  mutex - whoever is active, never another account's. Null where the
      *  account isn't on this device or the renewal was refused; a renewal
      *  that got no answer throws. */
-    suspend fun renewedAfter(accountId: String, refused: String): String? = mutex.withLock {
-        val target = accounts.accounts.first().firstOrNull { it.id == accountId } ?: return@withLock null
-        if (target.accessToken != refused) return@withLock target.accessToken
+    suspend fun renewedAfter(accountId: String, refused: String): String? = renewing {
+        val target = accounts.accounts.first().firstOrNull { it.id == accountId } ?: return@renewing null
+        if (target.accessToken != refused) return@renewing target.accessToken
         renew(target)
     }
+
+    /** [block] under [mutex], one renewal at a time, run in [scope]: a
+     *  caller that stops waiting leaves it running, the lock with it. */
+    private suspend fun <T> renewing(block: suspend () -> T): T = scope.async { mutex.withLock { block() } }.await()
 
     /** [target]'s token renewed and kept, under [mutex]; the one it replaces
      *  is remembered with its account ([accountOf]). Null where it may not be
      *  renewed ([mayRenew]), has no refresh token, or the renewal was
-     *  refused. */
+     *  refused. Kept only where the account still holds the refresh token
+     *  renewed: after a sign-in made meanwhile that one's token is the
+     *  answer, and none where the account has left the device. */
     private suspend fun renew(target: Account): String? {
         if (!mayRenew(target.id)) return null
         val rt = target.refreshToken ?: return null
         val refreshed = oidc.refresh(rt) ?: return null
         renewedFrom = (renewedFrom - target.accessToken + (target.accessToken to target.id))
             .entries.toList().takeLast(KEPT_RENEWED).associate { it.key to it.value }
-        accounts.updateTokensForBlocking(target.id, refreshed)
-        return refreshed.accessToken
+        accounts.updateTokensForBlocking(target.id, refreshed, replacing = rt)
+        return accounts.accounts.first().firstOrNull { it.id == target.id }?.accessToken
     }
 
     companion object {

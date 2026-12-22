@@ -256,7 +256,7 @@ class AppContainer(
     /** No token is renewed for an account the server answered deleted while
      *  it is signed out ([answeredDeleted]). */
     val tokenManager: TokenManager by lazy {
-        TokenManager(accountStore, oidcDeviceClient, mayRenew = { it !in answeredDeleted.value })
+        TokenManager(accountStore, oidcDeviceClient, appScope, mayRenew = { it !in answeredDeleted.value })
     }
 
     /** Authenticated client — every chino-api call routes through here. A

@@ -157,10 +157,10 @@ abstract class BaseAccountStore : AccountStore {
         return blob.accounts.firstOrNull { it.id == blob.activeId }?.accessToken
     }
 
-    override suspend fun updateTokensForBlocking(accountId: String, tokens: Tokens) = changing.withLock {
+    override suspend fun updateTokensForBlocking(accountId: String, tokens: Tokens, replacing: String?) = changing.withLock {
         val blob = readBlobBlocking()
         val updated = blob.accounts.map {
-            if (it.id == accountId) {
+            if (it.id == accountId && (replacing == null || it.refreshToken == replacing)) {
                 it.copy(
                     accessToken = tokens.accessToken,
                     refreshToken = tokens.refreshToken ?: it.refreshToken,

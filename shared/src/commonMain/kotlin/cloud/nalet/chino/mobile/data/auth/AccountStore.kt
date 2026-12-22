@@ -97,8 +97,11 @@ interface AccountStore {
      *  silent renew — scoped by accountId rather than "active" because the
      *  user could have switched accounts in the picker mid-refresh, and a
      *  blind "write to active" would corrupt the new account's tokens with
-     *  the old account's refreshed values. */
-    suspend fun updateTokensForBlocking(accountId: String, tokens: Tokens)
+     *  the old account's refreshed values. [replacing]: only where the
+     *  account still holds that refresh token - none is written over a
+     *  sign-in made meanwhile. An account no longer on the device is not
+     *  brought back. */
+    suspend fun updateTokensForBlocking(accountId: String, tokens: Tokens, replacing: String? = null)
 
     /** One-shot import from the legacy single-token [TokenStore] on first
      *  launch after the multi-account roll-out. Creates a single account
