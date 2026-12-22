@@ -138,11 +138,13 @@ class TokenManager(
      *  renewed ([mayRenew]), has no refresh token, or the renewal was
      *  refused. Kept only where the account still holds the refresh token
      *  renewed: after a sign-in made meanwhile that one's token is the
-     *  answer, and none where the account has left the device. */
+     *  answer - also where the renewal was refused, which says nothing of the
+     *  new sign-in -, and none where the account has left the device. */
     private suspend fun renew(target: Account): String? {
         if (!mayRenew(target.id)) return null
         val rt = target.refreshToken ?: return null
-        val refreshed = oidc.refresh(rt) ?: return null
+        val refreshed = oidc.refresh(rt)
+            ?: return accounts.accounts.first().firstOrNull { it.id == target.id && it.refreshToken != rt }?.accessToken
         renewedFrom = (renewedFrom - target.accessToken + (target.accessToken to target.id))
             .entries.toList().takeLast(KEPT_RENEWED).associate { it.key to it.value }
         accounts.updateTokensForBlocking(target.id, refreshed, replacing = rt)
