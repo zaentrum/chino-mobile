@@ -259,6 +259,27 @@ class AddonActionsDrawnTest {
     }
 
     @Test
+    fun theQuestionOfAButtonThePageNoLongerHasClosesAndSendsNothing() {
+        // Kept, and on its way: the page is read again on its own.
+        val onItsWay = sintelKept.replace(""""text": "kept"},""", """"text": "kept"}, "progress": {"share": 10},""")
+        sintel = onItsWay
+        val clock = HandClock()
+        open(sintelsPage, clock = clock)
+        compose.waitUntil(20_000) { shows("Sintel") && shows("let go") }
+        button("let go").performClick()
+        val question = "Let go of Sintel? It leaves the titles you kept."
+        compose.waitUntil(10_000) { shows(question) }
+
+        // The next read has another button in that one's place.
+        sintel = onItsWay.replace(""""key": "let-go", "label": "let go"""", """"key": "retry", "label": "try again"""")
+        compose.waitUntil(10_000) { compose.runOnIdle { clock.armed } > 0 }
+        compose.runOnIdle { clock.advance(5_000) }
+        compose.waitUntil(10_000) { shows("try again") }
+        assertFalse(shows(question))
+        assertFalse(sent())
+    }
+
+    @Test
     fun aRowsActionAsksFirstAndCancelSendsNothing() {
         actionAnswer = { json("""{"done":{"toast":"Let go of Pioneer One"}}""") }
         open(AddonRoute("sample", "kept"))

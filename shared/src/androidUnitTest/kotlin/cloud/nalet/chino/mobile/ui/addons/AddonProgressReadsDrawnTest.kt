@@ -346,6 +346,18 @@ class AddonProgressReadsDrawnTest {
     }
 
     @Test
+    fun issue80_theQuestionOfAnActionItsRowNoLongerHasClosesAndSendsNothing() {
+        asked(asking)
+
+        // The row stays, with another button in that one's place.
+        body = list(rowOf("Alpha", "demo-alpha", button("try again", 1, key = "retry"), status = "failed"))
+        nextRead()
+        compose.waitUntil(10_000) { told("Alpha, failed") }
+        assertFalse(shows("Let go of Alpha?"))
+        assertFalse(sent())
+    }
+
+    @Test
     fun issue80_theQuestionOfARowThatStaysIsKeptAndSendsWhatWasPressed() {
         val bravo = rowOf("Bravo", "demo-bravo", button("let go of Bravo", 2))
         asked(bravo, asking)

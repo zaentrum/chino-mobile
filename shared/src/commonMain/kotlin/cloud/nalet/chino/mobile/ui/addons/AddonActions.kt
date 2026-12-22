@@ -124,8 +124,8 @@ class PageActions(
     var asking: ContentAction? by mutableStateOf(null)
         private set
 
-    /** Whether what that action was pressed on is still there. */
-    private var askedOn: () -> Boolean = { true }
+    /** Whether what that action was pressed on still offers it. */
+    private var stillOffered: () -> Boolean = { true }
 
     /** The banner, where an action failed; null for none. */
     var failure: ActionFailure? by mutableStateOf(null)
@@ -150,29 +150,30 @@ class PageActions(
     }
 
     /** A button or a menu's item pressed: asks first, or sends. Nothing where
-     *  what it was pressed on has gone ([there]). */
-    fun onAction(action: ContentAction, there: () -> Boolean = { true }) {
+     *  what it was pressed on has gone ([there]). A question asked holds only
+     *  while the row or page still has the action ([offered]). */
+    fun onAction(action: ContentAction, offered: (() -> Boolean)? = null, there: () -> Boolean = { true }) {
         if (busy(action) || renewing > 0 || !there()) return
         if (questionOf(action) != null) {
-            askedOn = there
+            stillOffered = offered ?: there
             asking = action
         } else {
             sendNow(action)
         }
     }
 
-    /** The question's confirming button: nothing is sent where what the
-     *  action was pressed on has gone meanwhile. */
+    /** The question's confirming button: nothing is sent where the action is
+     *  no longer offered. */
     fun confirm() {
         val a = asking ?: return
         asking = null
-        if (askedOn()) sendNow(a)
+        if (stillOffered()) sendNow(a)
     }
 
-    /** What the page shows was read again: the question of what has gone
-     *  goes with it, and nothing is sent. */
+    /** What the page shows was read again: the question of an action no
+     *  longer offered goes with it, and nothing is sent. */
     fun closeGoneQuestion() {
-        if (asking != null && !askedOn()) asking = null
+        if (asking != null && !stillOffered()) asking = null
     }
 
     /** The question's cancel, its close or Back. */

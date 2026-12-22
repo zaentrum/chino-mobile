@@ -87,6 +87,10 @@ class RowKeys {
     /** Whether the row of [key] is still in the list. */
     fun has(key: Int): Boolean = key in keys
 
+    /** Whether the row of [key] is in the list and has [action] now. */
+    fun offers(key: Int, action: ContentAction): Boolean =
+        rows.getOrNull(keys.indexOf(key))?.actions?.any { actionId(it) == actionId(action) } == true
+
     /** How many reads the open menu of the row of [key] had to close at: it
      *  closes when this grows. */
     fun closes(key: Int): Int = closes[keys.indexOf(key)]

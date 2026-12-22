@@ -21,6 +21,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -85,9 +86,10 @@ import cloud.nalet.chino.mobile.utcOffsetMillis
  * templates hand them on.
  */
 
-/** An action pressed, for the slot to run (19.7); [there] says, then and
- *  once its question is answered, whether what it was pressed on still is. */
-typealias OnAction = (action: ContentAction, there: () -> Boolean) -> Unit
+/** An action pressed, for the slot to run (19.7); [offered] says, for as long
+ *  as its question shows, whether what it was pressed on still has it, [there]
+ *  whether that still is at all. */
+typealias OnAction = (action: ContentAction, offered: () -> Boolean, there: () -> Boolean) -> Unit
 
 /** Whether an action is sent now: its button, or its row's menu, rests. */
 typealias Busy = (ContentAction) -> Boolean
@@ -203,6 +205,7 @@ fun AddonActionMenu(
     busy: Boolean,
     closes: Int = 0,
     there: () -> Boolean = { true },
+    offered: (ContentAction) -> Boolean = { true },
 ) {
     // Open while [closes] is what it was when the menu was opened.
     var openedAt by remember { mutableStateOf<Int?>(null) }
@@ -239,7 +242,7 @@ fun AddonActionMenu(
                     },
                     onClick = {
                         openedAt = null
-                        onAction?.invoke(a, there)
+                        onAction?.invoke(a, { offered(a) }, there)
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                 )
@@ -264,6 +267,7 @@ fun ListRow(
     now: Long,
     closes: Int = 0,
     there: () -> Boolean = { true },
+    offered: (ContentAction) -> Boolean = { true },
 ) {
     val ago = if (item.time.isNotEmpty()) agoText(item.time, now, ::utcOffsetMillis) else ""
     val since: Ago = { agoText(it, now, ::utcOffsetMillis) }
@@ -346,7 +350,7 @@ fun ListRow(
             }
             if (item.actions.isNotEmpty()) {
                 Box(modifier = Modifier.padding(top = 8.dp)) {
-                    AddonActionMenu(item.title, item.actions, onAction, busy = busy != null && item.actions.any(busy), closes, there)
+                    AddonActionMenu(item.title, item.actions, onAction, busy = busy != null && item.actions.any(busy), closes, there, offered)
                 }
             } else {
                 Box(modifier = Modifier.width(48.dp))
@@ -369,7 +373,9 @@ fun ListTemplate(items: List<ListItem>, origin: String?, onOpen: OnOpen?, onActi
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(ChinoBorder))
         items.forEachIndexed { i, item ->
             val row = keys[i]
-            key(row) { ListRow(item, origin, onOpen, onAction, busy, now, rows.closes(row), there = { rows.has(row) }) }
+            key(row) {
+                ListRow(item, origin, onOpen, onAction, busy, now, rows.closes(row), there = { rows.has(row) }, offered = { rows.offers(row, it) })
+            }
         }
     }
 }
@@ -392,7 +398,14 @@ fun buttonLook(action: ContentAction, first: Boolean): ButtonLook = when {
  * (19.7).
  */
 @Composable
-fun AddonActionButton(action: ContentAction, look: ButtonLook, onAction: OnAction?, busy: Boolean, modifier: Modifier = Modifier) {
+fun AddonActionButton(
+    action: ContentAction,
+    look: ButtonLook,
+    onAction: OnAction?,
+    busy: Boolean,
+    modifier: Modifier = Modifier,
+    offered: () -> Boolean = { true },
+) {
     val (border, fill, text) = when (look) {
         ButtonLook.Danger -> Triple(ChinoWarning, Color.Transparent, ChinoWarning)
         ButtonLook.Primary -> Triple(Color.Transparent, ChinoCloudBlue, ChinoBg)
@@ -404,7 +417,7 @@ fun AddonActionButton(action: ContentAction, look: ButtonLook, onAction: OnActio
             .heightIn(min = 48.dp)
             .border(1.dp, border, RectangleShape)
             .background(fill)
-            .clickable(enabled = !busy, role = Role.Button) { onAction?.invoke(action) { true } }
+            .clickable(enabled = !busy, role = Role.Button) { onAction?.invoke(action, offered) { true } }
             .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -460,6 +473,14 @@ fun DetailTemplate(
     notice: (@Composable () -> Unit)? = null,
     now: Long = currentTimeMillis(),
 ) {
+    // The actions the page has now, for a question asked on one; none once
+    // the page isn't drawn any more.
+    val offered = remember { mutableSetOf<String>() }
+    SideEffect {
+        offered.clear()
+        detail.actions.forEach { offered += actionId(it) }
+    }
+    DisposableEffect(offered) { onDispose { offered.clear() } }
     Column {
         if (byline) {
             Text(addonTitle, color = ChinoMuted, fontSize = 13.sp, style = ChinoMono, modifier = Modifier.padding(bottom = 12.dp))
@@ -511,7 +532,9 @@ fun DetailTemplate(
             Column(modifier = Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 detail.actions.forEachIndexed { i, a ->
                     // Its own across a read, as a list's row is.
-                    key(actionId(a)) { AddonActionButton(a, buttonLook(a, i == 0), onAction, busy = busy?.invoke(a) == true) }
+                    key(actionId(a)) {
+                        AddonActionButton(a, buttonLook(a, i == 0), onAction, busy = busy?.invoke(a) == true, offered = { actionId(a) in offered })
+                    }
                 }
             }
         }

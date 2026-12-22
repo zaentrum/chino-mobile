@@ -162,6 +162,25 @@ class PageActionsTest {
     }
 
     @Test
+    fun confirmingAnActionNoLongerOfferedSendsNothingThoughItsRowIsStillThere() = runTest {
+        val p = page()
+        p.answer(ActionOutcome.Done(""))
+        var offered = true
+        val asked = action(confirm = "Sure?")
+        p.actions.onAction(asked, offered = { offered }) { true }
+        offered = false
+        // Confirmed before the read was drawn.
+        p.actions.confirm()
+        runCurrent()
+        assertNull(p.actions.asking)
+        assertEquals(emptyList(), p.sent)
+        // A press on what an open menu still shows is sent without a question.
+        p.actions.onAction(action(), offered = { offered }) { true }
+        runCurrent()
+        assertEquals(1, p.sent.size)
+    }
+
+    @Test
     fun aButtonRestsWhileItIsSentSoASecondPressSendsNothing() = runTest {
         val p = page()
         val answer = CompletableDeferred<ActionOutcome>()
