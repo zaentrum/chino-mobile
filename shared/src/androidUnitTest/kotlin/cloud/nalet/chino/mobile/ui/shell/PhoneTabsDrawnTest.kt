@@ -88,9 +88,8 @@ import kotlin.test.assertTrue
 @Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PhoneTabsDrawnTest {
-    /** Its steps are written for coroutines that run at once. */
     @get:Rule
-    val compose = drawnActivityRule<ComponentActivity>(onTestThread = false)
+    val compose = drawnActivityRule<ComponentActivity>()
 
     private val app = RuntimeEnvironment.getApplication() as Application
 
