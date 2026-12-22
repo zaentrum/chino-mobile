@@ -56,22 +56,33 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # Robolectric fetches its Android jars from Maven Central the first time
-      # a test needs them, into ~/.m2: kept here from one run to the next, per
-      # Robolectric version, so a run does not depend on that download.
-      - name: Robolectric's version
-        id: robolectric
-        run: |
-          v=$(sed -n 's/^robolectric = "\(.*\)"$/\1/p' gradle/libs.versions.toml)
-          [ -n "$v" ] || { echo "::error::no robolectric version in gradle/libs.versions.toml"; exit 1; }
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-
+      # Robolectric fetches an Android jar from Maven Central the first time a
+      # test needs it, into ~/.m2, and one refused answer fails that test. So
+      # the jars the tests need are listed in .github/robolectric-jars.sha512
+      # (version and SHA-512; a test that names another SDK level, or another
+      # Robolectric version, brings other jars into the list), kept from one
+      # run to the next and fetched here, with retries, before any test. The
+      # key names the list: a saved cache is never written again, so a changed
+      # list must save a new one.
       - name: Cache Robolectric's Android jars
         uses: actions/cache@v4
         with:
           path: ~/.m2/repository/org/robolectric
-          key: robolectric-${{ steps.robolectric.outputs.version }}
+          key: robolectric-${{ hashFiles('.github/robolectric-jars.sha512') }}
           restore-keys: robolectric-
+
+      - name: Fetch the Android jars the cache lacks
+        run: |
+          while read -r version sha; do
+            name="android-all-instrumented-$version"
+            dir="$HOME/.m2/repository/org/robolectric/android-all-instrumented/$version"
+            mkdir -p "$dir"
+            for file in "$name.pom" "$name.jar"; do
+              [ -f "$dir/$file" ] || curl -fsSL --retry 6 --retry-all-errors -o "$dir/$file" \
+                "https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/$version/$file"
+            done
+            echo "$sha  $dir/$name.jar" | sha512sum -c -
+          done < .github/robolectric-jars.sha512
 
       - name: Shared unit tests
         env:
