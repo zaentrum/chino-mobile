@@ -86,7 +86,7 @@ fun rememberSearchGroups(query: String, libraryDone: Boolean): SearchGroupsNow {
         groups.map { c ->
             val k = groupKey(c, asked)
             key(k) {
-                val reads = rememberContentPlace(c, Place.Group, mapOf("words" to asked))
+                val reads = rememberContentPlace(c, Place.Group, mapOf("words" to asked), timers = LocalPageTimers.current)
                 val shown by reads.shown.collectAsState()
                 SearchGroupNow(c, k, reads, shown)
             }

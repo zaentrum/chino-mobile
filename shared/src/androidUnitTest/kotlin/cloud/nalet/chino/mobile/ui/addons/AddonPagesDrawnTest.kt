@@ -22,6 +22,7 @@ import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.CurrentScreen
 import cafe.adriel.voyager.navigator.Navigator
 import cloud.nalet.chino.mobile.AppConfig
+import cloud.nalet.chino.mobile.AppGraphs
 import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.PlatformServerConfigStoreFactory
@@ -86,6 +87,9 @@ class AddonPagesDrawnTest {
     val compose = drawnComposeRule(onTestThread = false)
 
     private val app = RuntimeEnvironment.getApplication() as Application
+
+    @get:Rule
+    val graphs = AppGraphs()
 
     @Volatile private var list = LIST
     /** The list of a second account, Ben. */
@@ -161,6 +165,7 @@ class AddonPagesDrawnTest {
             serverConfigStoreFactory = PlatformServerConfigStoreFactory(app),
             deviceStaticContext = emptyMap(),
         )
+        graphs.ends(c)
         runBlocking {
             c.accountStore.snapshotBlocking().accounts.forEach { c.accountStore.remove(it.id) }
             c.accountStore.addOrUpdate(
@@ -526,7 +531,7 @@ class AddonPagesDrawnTest {
         val c = phone()
         var onTitle by mutableStateOf(false)
         compose.setContent {
-            CompositionLocalProvider(LocalAppContainer provides c, LocalAddonGo provides AddonGo { went += it }) {
+            CompositionLocalProvider(LocalAppContainer provides c, LocalPageTimers provides HandClock(), LocalAddonGo provides AddonGo { went += it }) {
                 if (onTitle) TitleSections("demo-sintel") else SearchResultsSection(container = c, query = "el", onItemSelected = {})
             }
         }
@@ -550,7 +555,7 @@ class AddonPagesDrawnTest {
         assertFalse("\"detail\"" in list)
         val c = phone()
         compose.setContent {
-            CompositionLocalProvider(LocalAppContainer provides c, LocalAddonGo provides AddonGo { went += it }) {
+            CompositionLocalProvider(LocalAppContainer provides c, LocalPageTimers provides HandClock(), LocalAddonGo provides AddonGo { went += it }) {
                 SearchResultsSection(container = c, query = "el", onItemSelected = {})
             }
         }
@@ -562,7 +567,7 @@ class AddonPagesDrawnTest {
     fun aCardLeadsWhereTheListAsItStandsWhenPressedSays() {
         val c = phone()
         compose.setContent {
-            CompositionLocalProvider(LocalAppContainer provides c, LocalAddonGo provides AddonGo { went += it }) {
+            CompositionLocalProvider(LocalAppContainer provides c, LocalPageTimers provides HandClock(), LocalAddonGo provides AddonGo { went += it }) {
                 SearchResultsSection(container = c, query = "el", onItemSelected = {})
             }
         }

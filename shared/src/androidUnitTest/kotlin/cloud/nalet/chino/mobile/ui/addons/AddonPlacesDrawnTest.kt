@@ -17,6 +17,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import cloud.nalet.chino.mobile.AppConfig
+import cloud.nalet.chino.mobile.AppGraphs
 import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.PlatformServerConfigStoreFactory
@@ -24,6 +25,8 @@ import cloud.nalet.chino.mobile.data.PlatformSettingsStoreFactory
 import cloud.nalet.chino.mobile.data.ServerConfig
 import cloud.nalet.chino.mobile.data.addons.ABOUT_SINTEL
 import cloud.nalet.chino.mobile.data.addons.FIND_EL
+import cloud.nalet.chino.mobile.data.addons.GROUP_WITHIN_MS
+import cloud.nalet.chino.mobile.data.addons.HandClock
 import cloud.nalet.chino.mobile.data.addons.LIST
 import cloud.nalet.chino.mobile.data.addons.LIST_ETAG
 import cloud.nalet.chino.mobile.data.addons.Place
@@ -67,6 +70,9 @@ class AddonPlacesDrawnTest {
 
     private val app = RuntimeEnvironment.getApplication() as Application
 
+    @get:Rule
+    val graphs = AppGraphs()
+
     private val titlesAndPeople = """
         {"product":"chino","items":[
           {"id":"m1","type":"movie","title":"Big Buck Bunny","year":2008,"match":"words"},
@@ -101,7 +107,10 @@ class AddonPlacesDrawnTest {
                     path.startsWith("/api/v1/extensions?slot=search.empty") ->
                         json("""[{"key":"sample.ask","kind":"link","label":"Ask for it","url":"/portal/app/sample?q={q}","enabled":true}]""")
                     path == "/api/portal/contributions/chino?schema=1" -> json(LIST).setHeader("ETag", LIST_ETAG)
-                    path.startsWith("/api/portal/contributions/chino/sample/find?") -> json(FIND_EL)
+                    path.startsWith("/api/portal/contributions/chino/sample/find?") -> {
+                        findHeld?.await(20, java.util.concurrent.TimeUnit.SECONDS)
+                        json(FIND_EL)
+                    }
                     path.startsWith("/api/portal/contributions/chino/sample/about?") -> json(ABOUT_SINTEL)
                     path.startsWith("/api/portal/contributions/chino/sample/more?") -> json(more)
                     // The posters and the pictures: none, the cards draw without them.
@@ -112,8 +121,18 @@ class AddonPlacesDrawnTest {
         start()
     }
 
+    /** Holds a group's answer back until it is let go. */
+    @Volatile private var findHeld: java.util.concurrent.CountDownLatch? = null
+
+    /** The three seconds a group of search is waited for, moved by hand:
+     *  the server answers in real time, and the screen's own clock runs as
+     *  fast as the machine lets it - a group whose answer the clock outran
+     *  would be left out. */
+    private val groupClock = HandClock()
+
     @After
     fun tearDown() {
+        findHeld?.countDown()
         web.shutdown()
     }
 
@@ -132,6 +151,7 @@ class AddonPlacesDrawnTest {
             serverConfigStoreFactory = PlatformServerConfigStoreFactory(app),
             deviceStaticContext = emptyMap(),
         )
+        graphs.ends(c)
         runBlocking {
             c.accountStore.snapshotBlocking().accounts.forEach { c.accountStore.remove(it.id) }
             c.accountStore.addOrUpdate(
@@ -150,7 +170,7 @@ class AddonPlacesDrawnTest {
     private fun searchFor(query: String) {
         val c = phone()
         compose.setContent {
-            CompositionLocalProvider(LocalAppContainer provides c) {
+            CompositionLocalProvider(LocalAppContainer provides c, LocalPageTimers provides groupClock) {
                 SearchResultsSection(container = c, query = query, onItemSelected = {})
             }
         }
@@ -211,6 +231,33 @@ class AddonPlacesDrawnTest {
         compose.waitUntil(20_000) { saidPolitely().contains("Sample addon · open titles, 3 results") }
     }
 
+    /** A search whose group is asked and not answered yet: its three seconds
+     *  wait on the timers given. */
+    private fun groupAsked() {
+        findHeld = java.util.concurrent.CountDownLatch(1)
+        searchFor("el")
+        compose.waitUntil(20_000) { shows("Cosmos Laundromat") && seen.any { it.first.contains("/sample/find") } }
+        // The group's three seconds, and the 0.4 a page shows nothing for.
+        assertEquals(2, groupClock.armed)
+    }
+
+    @Test
+    fun aGroupAnsweredJustWithinThreeSecondsShows() {
+        groupAsked()
+        compose.runOnIdle { groupClock.advance(GROUP_WITHIN_MS - 1) }
+        findHeld?.countDown()
+        compose.waitUntil(20_000) { shows("Sample addon · open titles") }
+    }
+
+    @Test
+    fun aGroupNotAnsweredWithinThreeSecondsIsLeftOut() {
+        groupAsked()
+        compose.runOnIdle { groupClock.advance(GROUP_WITHIN_MS) }
+        findHeld?.countDown()
+        compose.waitForIdle()
+        assertTrue(!shows("Sample addon · open titles"))
+    }
+
     @Test
     fun whereTheLibraryFoundNothingTheGroupStandsUnderNoResults() {
         search = nothing
@@ -226,7 +273,7 @@ class AddonPlacesDrawnTest {
         val c = phone()
         var query by mutableStateOf("e")
         compose.setContent {
-            CompositionLocalProvider(LocalAppContainer provides c) {
+            CompositionLocalProvider(LocalAppContainer provides c, LocalPageTimers provides groupClock) {
                 SearchResultsSection(container = c, query = query, onItemSelected = {})
             }
         }
@@ -249,7 +296,7 @@ class AddonPlacesDrawnTest {
         val c = phone()
         var query by mutableStateOf("el")
         compose.setContent {
-            CompositionLocalProvider(LocalAppContainer provides c) {
+            CompositionLocalProvider(LocalAppContainer provides c, LocalPageTimers provides groupClock) {
                 SearchResultsSection(container = c, query = query, onItemSelected = {})
             }
         }

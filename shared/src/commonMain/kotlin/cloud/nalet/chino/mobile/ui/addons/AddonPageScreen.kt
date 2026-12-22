@@ -122,7 +122,8 @@ class AddonPageScreen(
     }
 }
 
-/** The timers a page waits on for its list: the app's, or a test's clock. */
+/** The timers a page waits on for its list, and a group of search for its
+ *  answer: the app's, or a test's clock. */
 internal val LocalPageTimers = staticCompositionLocalOf<Timers?> { null }
 
 /** A page's room on each side. */
