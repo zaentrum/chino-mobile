@@ -37,9 +37,14 @@ internal class PlayerDrive<T>(
         private set
 
     /** One look: [session] where its play session stands, [loadKey] the item
-     *  it is to play. */
+     *  it is to play, [playing] whether it plays. */
     fun look(session: SessionState?, loadKey: Int, playing: Boolean = false) {
-        if (stopped) return
+        if (stopped) {
+            // Set playing from outside, the picture in picture window's own
+            // button: it would play on what it had buffered.
+            if (playing) stop()
+            return
+        }
         if (session is SessionState.Stopped) {
             stopped = true
             recoveries.forEach { it.cancel() }

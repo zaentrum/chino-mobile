@@ -276,7 +276,7 @@ internal class IosPlaybackController(
     /** One look at the player (5 a second): what played, the subtitle on
      *  screen, a failure, the watched moment, Now Playing. */
     private fun tick() {
-        drive.look(session()?.state?.value, loadKey)
+        drive.look(session()?.state?.value, loadKey, playing = snapshot.playing)
         val s = engine.tick()
         snapshot = s
         pipActive = engine.pipActive
