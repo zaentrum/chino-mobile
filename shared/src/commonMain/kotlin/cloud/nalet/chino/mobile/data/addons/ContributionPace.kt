@@ -43,6 +43,34 @@ fun thingsOf(content: ContributionContent?): List<ProgressThing> = when (content
     else -> emptyList()
 }
 
+/** What a screen reader is told of a page read again, and the how-many-th
+ *  time it is told something, so that the same words are heard again. */
+data class Told(val said: String, val at: Int)
+
+/**
+ * What a screen reader is told once a page read again: for each row, or the
+ * page, whose status changed, or whose progress ended - gone, or failed -
+ * its title and its status, "Sintel, being prepared", once. A progress that
+ * failed without a status is told with its value. Nothing for a number that
+ * moved, or a row that came or left.
+ */
+fun toldOnRead(before: List<ProgressThing>, after: List<ProgressThing>, numbers: NumberForm): List<String> {
+    val was = before.associateBy { it.key }
+    return after.mapNotNull { now ->
+        val old = was[now.key] ?: return@mapNotNull null
+        val ended = old.progress != null && old.progress.state != ProgressState.Failed &&
+            (now.progress == null || now.progress.state == ProgressState.Failed)
+        if (old.status == now.status && !ended) return@mapNotNull null
+        val failed = now.progress?.takeIf { it.state == ProgressState.Failed }
+        val what = now.status.ifEmpty { failed?.let { spokenValue(it, numbers) }.orEmpty() }
+        when {
+            what.isEmpty() -> null
+            now.title.isEmpty() -> what
+            else -> "${now.title}, $what"
+        }
+    }
+}
+
 /**
  * When a page that shows these reads again: in 5 seconds where one is on its
  * way, in 30 where every one that hasn't failed waits, and never (null) where

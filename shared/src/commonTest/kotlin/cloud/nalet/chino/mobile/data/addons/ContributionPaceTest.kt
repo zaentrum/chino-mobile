@@ -270,6 +270,64 @@ class ContributionPaceTest {
         assertEquals(0, p.clock.armed)
     }
 
+    private fun thing(status: String, progress: String?, key: String = "a", title: String = "Sintel") = ProgressThing(
+        key,
+        title,
+        status,
+        progress?.let { progressOf(Json.parseToJsonElement("""{$it}""")) },
+    )
+
+    private val en = NumberForm("en-US")
+
+    @Test
+    fun issue80_aScreenReaderIsToldANewStepAndTheEndOfAProgressNeverANumber() {
+        val moving = thing("on its way", """"share": 40""")
+        fun told(now: ProgressThing, before: ProgressThing = moving) = toldOnRead(listOf(before), listOf(now), en)
+        assertEquals(emptyList(), told(thing("on its way", """"share": 70, "speed": 12, "left": 90, "failed": 1""")))
+        assertEquals(listOf("Sintel, being prepared"), told(thing("being prepared", """"share": 100""")))
+        // The end: gone, or failed, told once.
+        assertEquals(listOf("Sintel, on its way"), told(thing("on its way", null)))
+        val failed = thing("on its way", """"share": 40, "state": "failed"""")
+        assertEquals(listOf("Sintel, on its way"), told(failed))
+        assertEquals(emptyList(), told(failed, before = failed))
+        // Waiting is no end.
+        assertEquals(emptyList(), told(thing("on its way", """"share": 40, "state": "waiting"""")))
+        // Without a status a failure is told with its value; any other end has nothing to say.
+        val noStatus = thing("", """"share": 40""")
+        assertEquals(
+            listOf("Sintel, 40%, the source went away"),
+            told(thing("", """"share": 40, "state": "failed", "text": "the source went away""""), before = noStatus),
+        )
+        assertEquals(emptyList(), told(thing("", null), before = noStatus))
+        // A row that came or left is told nothing.
+        assertEquals(emptyList(), toldOnRead(emptyList(), listOf(failed), en))
+        assertEquals(emptyList(), toldOnRead(listOf(moving), emptyList(), en))
+    }
+
+    @Test
+    fun issue80_whatAReadAgainChangedIsToldOnceEachTime() = runTest {
+        fun at(status: String, share: Int = 10): ContentRead {
+            val body = """{"addon": "sample", "key": "kept", "template": "list", "items": [
+                {"title": "Sintel", "status": {"state": "information", "text": "$status"}, "progress": {"share": $share}},
+                {"title": "Other", "status": {"state": "information", "text": "$status"}, "progress": {"share": $share}}]}"""
+            return ContentRead.Answered(contentOf(Json.parseToJsonElement(body), kept)!!)
+        }
+        val p = shown(at("on its way"))
+        assertEquals(null, p.content.told.value)
+        fun read(r: ContentRead) {
+            p.clock.advance(5_000)
+            p.reads.answer(r)
+        }
+        read(at("on its way", share = 50))
+        assertEquals(null, p.content.told.value)
+        read(at("being prepared"))
+        assertEquals(Told("Sintel, being prepared. Other, being prepared", 1), p.content.told.value)
+        read(ContentRead.Failed(502))
+        assertEquals(1, p.content.told.value?.at)
+        read(at("on its way"))
+        assertEquals(Told("Sintel, on its way. Other, on its way", 2), p.content.told.value)
+    }
+
     @Test
     fun issue80_onlyAPageIsReadAgain() = runTest {
         for (place in listOf(Place.Section, Place.Group)) {

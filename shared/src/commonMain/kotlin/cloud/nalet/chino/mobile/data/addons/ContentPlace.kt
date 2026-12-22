@@ -45,7 +45,8 @@ class ScopeTimers(private val scope: CoroutineScope) : Timers {
  *
  * A page reads again at the pace of what it shows ([readAgainIn]) while it
  * is [seen]: one read at a time, the next timed from the end of the one
- * before.
+ * before. What a read again changed is [told] to a screen reader, its
+ * numbers, where it says any, in the form of [numbers].
  */
 class ContentPlace(
     private val scope: CoroutineScope,
@@ -53,6 +54,7 @@ class ContentPlace(
     private val place: Place,
     private val addonTitle: String,
     private val account: () -> String?,
+    private val numbers: () -> NumberForm = { NumberForm("") },
     private val read: suspend (account: String) -> ContentRead?,
 ) {
     private var contentRead: ContentRead = ContentRead.Loading
@@ -72,8 +74,23 @@ class ContentPlace(
     /** What the place shows now (19.12). */
     val shown: StateFlow<Shown> = _shown.asStateFlow()
 
+    private val _told = MutableStateFlow<Told?>(null)
+
+    /** What a screen reader is told of the last read again that changed a
+     *  step or ended a progress; null before one did. */
+    val told: StateFlow<Told?> = _told.asStateFlow()
+
     private fun show() {
         _shown.value = shownFor(place, contentRead, addonTitle, waited)
+    }
+
+    /** A page's content went from [before] to what it is now. */
+    private fun tell(before: ContentRead) {
+        val was = (before as? ContentRead.Answered)?.content ?: return
+        val now = (contentRead as? ContentRead.Answered)?.content ?: return
+        if (place != Place.Page) return
+        val said = toldOnRead(thingsOf(was), thingsOf(now), numbers())
+        if (said.isNotEmpty()) _told.value = Told(said.joinToString(". "), (_told.value?.at ?: 0) + 1)
     }
 
     /** Asks for the content: the place loads, a page's blocks after 0.4
@@ -147,8 +164,10 @@ class ContentPlace(
             stopRead = null
             // Another account signed in meanwhile: its answer shows nowhere.
             if (account() != askedFor) return@askContent
+            val before = contentRead
             take(r)
             show()
+            tell(before)
             arm()
         }
         // A read answered at once has nothing left to stop.

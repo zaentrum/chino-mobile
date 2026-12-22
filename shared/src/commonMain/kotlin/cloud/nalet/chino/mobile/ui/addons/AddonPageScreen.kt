@@ -181,9 +181,10 @@ fun AddonPage(route: AddonRoute, onBack: () -> Unit, onTab: (Section) -> Unit) {
 
 /**
  * The page of [c], opened with [values], once the list names it: its
- * content, read for as long as the page shows, with its actions (19.7) -
- * the warning banner at its head, or under a page for one thing's name; the
- * toasts at its foot, in the middle, above the tabs; the question over it.
+ * content, read for as long as the page shows and again while something is
+ * on its way (19.8), with its actions (19.7) - the warning banner at its
+ * head, or under a page for one thing's name; the toasts at its foot, in the
+ * middle, above the tabs; the question over it.
  * [onGone] hears that the contribution is gone.
  */
 @Composable
@@ -191,6 +192,7 @@ private fun PageShown(c: Contribution, values: Map<String, String>, onGone: () -
     val timers = LocalPageTimers.current
     val reads = rememberContentPlace(c, Place.Page, values, timers)
     val shown by reads.shown.collectAsState()
+    val told by reads.told.collectAsState()
     LaunchedEffect(shown is Shown.Gone) { if (shown is Shown.Gone) onGone() }
     val actions = rememberPageActions(c, reads, timers)
     // A page for one thing has the banner under its name, in the template;
@@ -213,6 +215,7 @@ private fun PageShown(c: Contribution, values: Map<String, String>, onGone: () -
             )
         }
         AddonToaster(actions.shownToasts, modifier = Modifier.align(Alignment.BottomCenter))
+        AddonTold(told)
     }
     actions.asking?.let { AddonQuestion(it, onCancel = actions::cancel, onConfirm = actions::confirm) }
 }

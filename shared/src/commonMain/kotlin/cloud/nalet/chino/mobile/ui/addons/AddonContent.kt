@@ -28,6 +28,7 @@ import cloud.nalet.chino.mobile.data.addons.Shown
 import cloud.nalet.chino.mobile.data.addons.Template
 import cloud.nalet.chino.mobile.data.addons.Timers
 import cloud.nalet.chino.mobile.data.addons.contentPath
+import cloud.nalet.chino.mobile.data.addons.phoneNumbers
 import cloud.nalet.chino.mobile.data.addons.reachableOpens
 import cloud.nalet.chino.mobile.data.addons.readContent
 import cloud.nalet.chino.mobile.data.addons.serverOrigin
@@ -75,6 +76,7 @@ fun rememberContentPlace(
             place = place,
             addonTitle = contribution.addonTitle,
             account = { accountNow },
+            numbers = ::phoneNumbers,
             read = { account ->
                 readContent(
                     bearer = { container.bearerWhileActive(account) },

@@ -47,6 +47,7 @@ import cloud.nalet.chino.mobile.data.addons.ResendEnd
 import cloud.nalet.chino.mobile.data.addons.ScopeTimers
 import cloud.nalet.chino.mobile.data.addons.Timers
 import cloud.nalet.chino.mobile.data.addons.Toast
+import cloud.nalet.chino.mobile.data.addons.Told
 import cloud.nalet.chino.mobile.data.addons.Toasts
 import cloud.nalet.chino.mobile.data.addons.actionBody
 import cloud.nalet.chino.mobile.data.addons.actionFailed
@@ -343,6 +344,23 @@ fun AddonWarning(failure: ActionFailure?, modifier: Modifier = Modifier) {
             )
         }
     }
+}
+
+/**
+ * What a read again changed on a page (19.8): a row's or the page's new step,
+ * or the end of a progress ([told]), said politely, once each time. It draws
+ * nothing and takes no focus; its region is there before anything is told,
+ * one dp square, as a region of no size is none to a screen reader.
+ */
+@Composable
+fun AddonTold(told: Told?, modifier: Modifier = Modifier) {
+    val heard = rememberHeard(told?.said.orEmpty(), told?.at)
+    Box(
+        modifier = modifier.size(1.dp).clearAndSetSemantics {
+            liveRegion = LiveRegionMode.Polite
+            if (heard.isNotEmpty()) contentDescription = heard
+        },
+    )
 }
 
 /**
