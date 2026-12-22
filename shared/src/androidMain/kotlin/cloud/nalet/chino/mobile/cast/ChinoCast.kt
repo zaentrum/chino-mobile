@@ -274,6 +274,8 @@ internal object ChinoCast {
         runCatching {
             ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) {
+                    // Beats that the phone slept through are caught up.
+                    play.session.value?.checkSoon()
                     if (keepAliveNow()) ensureService()
                 }
             })

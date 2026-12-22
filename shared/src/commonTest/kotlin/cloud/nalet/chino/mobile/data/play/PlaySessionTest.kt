@@ -292,12 +292,80 @@ class PlaySessionTest {
         val s = session()
         port.onBeat = { throw sessionEnded("timeout") }
 
-        after(30_000)
-        after(30_000)
+        after(1_000)
+        s.check()
+        after(1_000)
+        s.check()
         after(300_000)
 
         assertEquals(SessionState.None, s.state.value)
         assertEquals(2, port.opened.size)
+    }
+
+    @Test
+    fun sessionsThatLastedAWhileAreOpenedAgainEveryTime() = runTest {
+        val s = session()
+        port.onBeat = { throw sessionEnded("timeout") }
+
+        after(30_000)
+        after(30_000)
+        after(30_000)
+
+        assertEquals("pass-4", s.pass())
+    }
+
+    @Test
+    fun aPausedPlayerThatTimedOutTakesItsPlaceBackOnlyOnceItPlays() = runTest {
+        val s = session()
+        s.report(PlayReport(paused = true, positionSec = 300))
+        port.onBeat = { if (port.beats.last().first == "s1") throw sessionEnded("timeout") }
+
+        after(30_000)
+        after(300_000)
+        assertEquals(1, port.opened.size)
+        assertEquals(1, port.beats.size)
+
+        s.report(PlayReport(paused = false, positionSec = 300))
+        runCurrent()
+        assertEquals(2, port.opened.size)
+        assertEquals("pass-2", s.pass())
+
+        after(30_000)
+        assertEquals("s2" to PlayBeat("playing", "film", null, 300, null), port.beats.last())
+    }
+
+    @Test
+    fun aPausedPlayerThatCannotGoOnWithoutItsPlaceTakesItBack() = runTest {
+        val s = session()
+        s.report(PlayReport(paused = true))
+        port.onBeat = { if (port.beats.last().first == "s1") throw sessionEnded("timeout") }
+        after(30_000)
+
+        assertEquals("pass-2", (s.check() as SessionState.Open).pass)
+        assertEquals(2, port.opened.size)
+    }
+
+    @Test
+    fun anOpeningTheServerCouldNotCheckIsAskedOnceMoreAfterItsRetryAfter() = runTest {
+        port.onOpen = { if (port.opened.size == 1) throw refused(503, "session_unchecked", retryAfter = "1") else OpenedPlaySession("s2", "pass-2") }
+        val s = session()
+
+        after(1_000)
+
+        assertEquals("pass-2", s.pass())
+    }
+
+    @Test
+    fun aStopTheServerCouldNotCheckIsAskedOnceMore() = runTest {
+        port.onOpen = { if (port.ended.isEmpty()) throw refused(409, "too_many_streams", twoStreams) else OpenedPlaySession("mine", "pass") }
+        port.onEnd = { if (port.ended.size == 1) throw refused(503, "session_unchecked", retryAfter = "1") }
+        val s = session()
+
+        s.stopOther("a")
+        runCurrent()
+
+        assertEquals(listOf("a", "a"), port.ended)
+        assertEquals("pass", s.pass())
     }
 
     @Test

@@ -299,6 +299,8 @@ class ZapScreenModel(
      *  stream token has turned over meanwhile. */
     fun onResume() {
         foreground = true
+        // The card plays again: a session that ran out meanwhile opens anew.
+        cards.getOrNull(lastActiveIndex)?.let { play.report(it.currentPositionSec, paused = false) }
         play.checkSoon()
         resignIfTokenTurned()
     }

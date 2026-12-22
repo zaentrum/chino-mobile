@@ -32,7 +32,7 @@ internal const val PLAY_RETRY_MS = 5_000L
 
 /** A session that timed out this soon after it opened did not last: two in a
  *  row, and the player plays without one. */
-internal const val PLAY_SHORT_LIVED_MS = 60_000L
+internal const val PLAY_SHORT_LIVED_MS = 10_000L
 
 /** What the player says of itself in a beat. */
 data class PlayReport(val paused: Boolean = false, val positionSec: Int? = null, val height: Int? = null)
@@ -113,6 +113,11 @@ class PlaySession internal constructor(
     @Volatile
     private var closed = false
 
+    /** Ran out while the player rested: it takes its place back once it
+     *  plays, or cannot go on without ([check]). */
+    @Volatile
+    private var parked = false
+
     private var beatMs = PLAY_BEAT_SECONDS * 1000L
     private var waitMs = beatMs
     private var shortLived = 0
@@ -143,6 +148,7 @@ class PlaySession internal constructor(
     /** What the player plays now; the next beat says it. */
     fun report(report: PlayReport) {
         reported = report
+        if (parked && !report.paused) scope.launch { takeBack() }
     }
 
     /** The player went on to another title: named at once, in the same
@@ -164,8 +170,19 @@ class PlaySession internal constructor(
     /** Asks now whether it is still alive - a link was refused as ended -
      *  and says where it stands then. */
     suspend fun check(): SessionState {
-        scope.async { beat() }.await()
+        scope.async { if (parked) takeBack() else beat(needed = true) }.await()
         return state.value
+    }
+
+    /** A session in the place of the one that ran out while the player
+     *  rested. */
+    private suspend fun takeBack() {
+        lock.withLock {
+            if (!parked || closed) return
+            parked = false
+            openNow(again = true)
+        }
+        rescheduled.trySend(Unit)
     }
 
     /** **stop** on one of the streams in the way: ends it and opens again.
@@ -174,7 +191,7 @@ class PlaySession internal constructor(
         scope.async {
             runCatching {
                 try {
-                    port.end(id)
+                    askAgain { port.end(id) }
                 } catch (e: ApiStatusException) {
                     // Gone meanwhile: stopped all the same.
                     if (e.status != 404) throw e
@@ -208,7 +225,7 @@ class PlaySession internal constructor(
         deviceId = screen.id
         opening = openings.next(screen.id)
         val body = OpenPlaySession(kind, wanted.itemId, wanted.extraId, screen, client)
-        val attempt = scope.async { runCatching { port.open(body) } }
+        val attempt = scope.async { runCatching { askAgain { port.open(body) } } }
         val outcome = withTimeoutOrNull(PLAY_OPEN_LIMIT_MS) { attempt.await() }
         if (outcome == null) {
             // Too slow to wait for: ended once it is there.
@@ -242,10 +259,11 @@ class PlaySession internal constructor(
         if (again) waitMs = PLAY_RETRY_MS else _state.value = SessionState.None
     }
 
-    private suspend fun beat() {
+    /** [needed]: a request of the player's was refused, and it asks. */
+    private suspend fun beat(needed: Boolean = false) {
         lock.withLock {
             val open = _state.value as? SessionState.Open ?: return
-            if (closed) return
+            if (closed || parked) return
             val playing = title.value
             val report = reported
             val body = PlayBeat(
@@ -259,7 +277,7 @@ class PlaySession internal constructor(
             val status = (refusal as? ApiStatusException)?.status
             when {
                 refusal == null -> waitMs = beatMs
-                status == 410 -> ended(open, refusal as ApiStatusException)
+                status == 410 -> ended(open, refusal as ApiStatusException, resting = report.paused && !needed)
                 status == 404 -> _state.value = SessionState.None
                 else -> waitMs = retryAfterMs(refusal) ?: PLAY_RETRY_MS
             }
@@ -270,16 +288,29 @@ class PlaySession internal constructor(
     private fun retryAfterMs(refusal: Throwable): Long? =
         (refusal as? ApiStatusException)?.retryAfter?.toLongOrNull()?.takeIf { it in 1..10 }?.let { it * 1000L }
 
+    /** [ask], and once more after its Retry-After where the server couldn't
+     *  check (503 session_unchecked). */
+    private suspend fun <T> askAgain(ask: suspend () -> T): T = try {
+        ask()
+    } catch (e: ApiStatusException) {
+        val wait = retryAfterMs(e)?.takeIf { e.status == 503 } ?: throw e
+        delay(wait)
+        ask()
+    }
+
     /** Under [lock]: [open] has ended, and [refusal] says who ended it. */
-    private suspend fun ended(open: SessionState.Open, refusal: ApiStatusException) {
+    private suspend fun ended(open: SessionState.Open, refusal: ApiStatusException, resting: Boolean) {
         val why = playAnswer<SessionEnded>(refusal.body)
         when (why?.by) {
             "admin" -> _state.value = SessionState.Stopped("admin", why.name?.takeIf { it.isNotBlank() })
             // Replaced by this app's own next one: nothing to say.
             "self" -> _state.value =
                 if (openings.latest(deviceId) != opening) SessionState.Closed else SessionState.Stopped("self")
-            // Its signs of life didn't reach the server: opened again.
-            else -> {
+            // Its signs of life didn't reach the server: opened again - for
+            // a player that rests, only once it plays.
+            else -> if (resting) {
+                parked = true
+            } else {
                 shortLived = if (now() - open.openedAtMs < PLAY_SHORT_LIVED_MS) shortLived + 1 else 0
                 waitMs = beatMs
                 if (shortLived >= 2) _state.value = SessionState.None else openNow(again = true)
