@@ -73,25 +73,28 @@ sealed interface Unlock {
  * removed, its sign-in refused - nobody is active after it, and the app
  * opens on who's watching, or on sign in where no account is left.
  *
- * A pick, where the phone holds two accounts or more, asks the server as
- * [target] whether it has a code: none, it opens; one, nothing opens until
+ * A pick asks the server as [target] whether it has a code, however many
+ * accounts the phone holds: none, it opens; one, nothing opens until
  * the server takes its code ([unlockAccount]). Without an answer the last
  * one kept with the account decides: no code, it opens; a code, or never
  * asked, it can't be chosen - but for the account open now where
  * [WITHOUT_THE_SERVER_THE_OPEN_ACCOUNT_STAYS], which is kept as open
  * without its code: the server's next answer sends the app to who's
- * watching ([WhosWatchingOnceTheServerAnswers]). A phone with one account
- * asks nothing, and neither does a sign-in, which asked for the password.
+ * watching ([WhosWatchingOnceTheServerAnswers]). Nothing is asked for the
+ * account that is open on a phone that holds no other, nor for a sign-in,
+ * which asked for the password.
  *
  * The account casting until now stops as another opens, its last position
  * written first, and a toast says so. Runs to its end once started.
  */
 suspend fun openAccount(container: AppContainer, target: String, by: OpenedBy): Opening = toItsEnd {
     val store = container.accountStore
-    val accounts = store.snapshotBlocking().accounts
+    val now = store.snapshotBlocking()
+    // The one account of the phone, open already: there is nothing to open.
+    val openAlready = now.accounts.size < 2 && now.activeAccount?.id == target
     when {
-        accounts.none { it.id == target } -> Opening.NotHere
-        by == OpenedBy.SignIn || accounts.size < 2 -> activate(container, target)
+        now.accounts.none { it.id == target } -> Opening.NotHere
+        by == OpenedBy.SignIn || openAlready -> activate(container, target)
         else -> when (val learned = container.learnLockAndCap(target)) {
             is Learned.Answer -> if (learned.lockAndCap.lockSet) Opening.CodeAsked(reachable = true) else activate(container, target)
             Learned.SignInRefused -> Opening.SignInRefused

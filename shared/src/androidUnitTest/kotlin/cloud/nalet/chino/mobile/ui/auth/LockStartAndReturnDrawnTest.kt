@@ -34,6 +34,8 @@ import cloud.nalet.chino.mobile.ui.theme.ChinoTheme
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.auth.SignInLauncher
 import cloud.nalet.chino.mobile.data.auth.SignInResult
+import cloud.nalet.chino.mobile.data.auth.Tokens
+import cloud.nalet.chino.mobile.ui.downloads.signOutOfThisPhone
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
@@ -91,13 +93,16 @@ class LockStartAndReturnDrawnTest {
         server.shutdown()
     }
 
-    /** A sign-in that says each time whether it asked for the password. */
+    /** A sign-in that says each time whether it asked for the password, and
+     *  comes back as [comesBack]. */
     private class CountingSignIn : SignInLauncher {
         val asked = CopyOnWriteArrayList<Boolean>()
+
+        @Volatile var comesBack: SignInResult = SignInResult.Cancelled
         override suspend fun signIn(): SignInResult = signIn(askPassword = false)
         override suspend fun signIn(askPassword: Boolean): SignInResult {
             asked += askPassword
-            return SignInResult.Cancelled
+            return comesBack
         }
     }
 
@@ -563,6 +568,37 @@ class LockStartAndReturnDrawnTest {
         assertEquals(200, answer.status)
         waitMovingTheClock { onWhosWatching() }
         assertEquals("alex", c.open())
+    }
+
+    /** Mia's account, which has a code, the one left: Alex, open until now,
+     *  signed out. */
+    private fun miaLeft(): AppContainer = phone().also { runBlocking { signOutOfThisPhone(it, "alex") } }
+
+    /** Add account on who's watching, tapped until it signs in: it is offered
+     *  once the server was asked for its sign-in. */
+    private fun addAccount() {
+        compose.waitUntil(30_000) {
+            if (signIn.asked.isEmpty()) compose.onNode(hasText("Add account") and hasClickAction()).performClick()
+            compose.mainClock.advanceTimeBy(250)
+            signIn.asked.isNotEmpty()
+        }
+    }
+
+    @Test
+    fun change3_C16_signingInAgainOpensTheOneAccountLeft() {
+        val c = miaLeft()
+        signIn.comesBack = SignInResult.Success(Tokens("tok-mia", null, Long.MAX_VALUE))
+        start(c)
+        waitMovingTheClock { onWhosWatching() }
+
+        addAccount()
+
+        waitMovingTheClock { !onWhosWatching() }
+        assertEquals("mia", c.open())
+        // The password was asked, which stands in for the code.
+        assertEquals(listOf(true), signIn.asked.toList())
+        assertFalse(shown(ENTER_CODE_TITLE))
+        assertTrue(server.lockRequests.isEmpty())
     }
 
     private companion object {
