@@ -12,6 +12,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.AppContainer
+import cloud.nalet.chino.mobile.data.api.readableRetryAfter
 import cloud.nalet.chino.mobile.data.auth.StreamTokenManager
 import cloud.nalet.chino.mobile.feedback.backgroundFailures
 import com.google.android.gms.cast.CastStatusCodes
@@ -177,6 +178,7 @@ internal object ChinoCast {
      *  cookies; long enough for chino-stream to start a live encode. */
     private val masterHttp: HttpClient by lazy {
         HttpClient(OkHttp) {
+            engine { readableRetryAfter() }
             expectSuccess = false
             install(HttpTimeout) {
                 connectTimeoutMillis = MASTER_CONNECT_TIMEOUT_MS

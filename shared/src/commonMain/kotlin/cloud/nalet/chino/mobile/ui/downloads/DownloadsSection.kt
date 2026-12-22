@@ -77,6 +77,7 @@ import cloud.nalet.chino.mobile.data.downloads.statusSentence
 import cloud.nalet.chino.mobile.data.downloads.storageLine
 import cloud.nalet.chino.mobile.data.model.episodeCode
 import cloud.nalet.chino.mobile.ui.components.DangerButton
+import cloud.nalet.chino.mobile.ui.components.asPress
 import cloud.nalet.chino.mobile.ui.theme.ChinoBg2
 import cloud.nalet.chino.mobile.ui.theme.ChinoBorder
 import cloud.nalet.chino.mobile.ui.theme.ChinoCloudBlue
@@ -268,7 +269,7 @@ fun DownloadsSection(
 /** One title on the phone: its picture, its name, its size and status;
  *  pressed, it plays once it is on the phone. */
 @Composable
-private fun DownloadRow(entry: DownloadEntry, downloads: Downloads, onPlay: () -> Unit) {
+internal fun DownloadRow(entry: DownloadEntry, downloads: Downloads, onPlay: () -> Unit) {
     val device = LocalDeviceKind.current
     val title = entry.title
     val status = entry.status
@@ -339,7 +340,7 @@ private fun DownloadRow(entry: DownloadEntry, downloads: Downloads, onPlay: () -
             if (status is DownloadStatus.Failed) {
                 Row {
                     if (status.reason.canTryAgain) {
-                        TextAction(text = "try again", compact = true, alignStart = true, onClick = { downloads.retry(title.itemId) })
+                        TextAction(text = "try again", compact = true, alignStart = true, onClick = { asPress { downloads.retry(title.itemId) } })
                     }
                     TextAction(
                         text = "remove",

@@ -9,6 +9,8 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headers
 import io.ktor.util.date.GMTDate
 import io.ktor.http.toHttpDate
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -163,12 +165,88 @@ class RenewalPausesTest {
 
     @Test
     fun issue92_theTimeTheServiceNamesWins() = runTest {
-        for ((named, pause) in listOf("120" to 120, "1" to 1, "300" to 300, "900" to 300, "soon" to 5, "-3" to 5)) {
+        for ((named, pause) in listOf("120" to 120, "1" to 1, "300" to 300, "900" to 300, "soon" to 5, "-3" to 5, "0" to 5)) {
             val client = client(this)
             retryAfter = named
             client.fails()
             client.sendsAgainAfter(pause.seconds)
         }
+    }
+
+    @Test
+    fun issue92_aTimeTheServiceNamesIsNoStepOfThePauses() = runTest {
+        val client = client(this)
+        retryAfter = "100"
+        client.fails()
+        // Sent after the named 100 s, and no time named: the first step.
+        retryAfter = null
+        client.sendsAgainAfter(100.seconds)
+        // Sent after 5 s, and 100 s named again.
+        retryAfter = "100"
+        client.sendsAgainAfter(5.seconds)
+        // The step after the one taken is 15 s, not a later one.
+        retryAfter = null
+        client.sendsAgainAfter(100.seconds)
+        client.sendsAgainAfter(15.seconds)
+    }
+
+    @Test
+    fun issue92_aSuccessThatCarriesNoTokensMayNameTheTimeToo() = runTest {
+        status = 200
+        body = "<html>sign in to this network</html>"
+        retryAfter = "120"
+        val client = client(this)
+        client.fails()
+        client.sendsAgainAfter(120.seconds)
+    }
+
+    @Test
+    fun issue92_aRenewalCancelledSetsNoPause() = runTest {
+        val pauses = RenewalPauses(time)
+        assertFailsWith<CancellationException> { pauses.renewal<Unit> { throw CancellationException("left") } }
+        var asked = false
+        pauses.renewal { asked = true }
+        assertTrue(asked, "held after a cancelled renewal")
+    }
+
+    @Test
+    fun issue92_aPauseAboutTheServiceHoldsEveryAccountAnyOtherOnlyItsOwn() = runTest {
+        for (answer in listOf(503, 429, 502, 504, 408, 200, 500, 400)) {
+            val client = client(this@runTest)
+            status = answer
+            body = if (answer == 400) """{"error":"invalid_client"}""" else ""
+            client.fails()
+            val before = sent
+            assertFailsWith<IOException> { client.refresh("refresh-2") }
+            assertEquals(answer !in listOf(500, 400), sent == before, "held for another account after $answer")
+            val again = sent
+            client.fails()
+            assertEquals(again, sent, "asked again at once after $answer")
+        }
+        // A connection that fails says nothing of the account either.
+        down = true
+        val client = client(this)
+        client.fails()
+        val before = sent
+        assertFailsWith<IOException> { client.refresh("refresh-2") }
+        assertEquals(before, sent)
+    }
+
+    @Test
+    fun issue92_anAnswerStartsAnAccountsOwnPausesOver() = runTest {
+        status = 500
+        val client = client(this)
+        client.fails()
+        client.sendsAgainAfter(5.seconds)
+        time += 15.seconds
+        answers()
+        assertEquals("access-2", client.refresh("refresh-1")?.accessToken)
+        status = 500
+        body = ""
+        val before = sent
+        client.fails()
+        assertEquals(before + 1, sent, "held after an answer")
+        client.sendsAgainAfter(5.seconds)
     }
 
     @Test
@@ -183,12 +261,13 @@ class RenewalPausesTest {
         time += 21.seconds
         client.fails()
         assertEquals(2, sent)
-        // A date already past holds nothing back.
+        // A date already past names no time: the first step.
         retryAfter = GMTDate(currentTimeMillis() - 60_000).toHttpDate()
         time += 300.seconds
         client.fails()
         client.fails()
-        assertEquals(4, sent)
+        assertEquals(3, sent)
+        client.sendsAgainAfter(5.seconds)
     }
 
     @Test
@@ -245,6 +324,58 @@ class RenewalPausesTest {
         assertFailsWith<SignInNotAnswered> { tokens.validAccessToken() }
         assertFailsWith<SignInNotAnswered> { tokens.validAccessTokenOf("mia") }
         assertEquals(1, sent)
+    }
+
+    /** Leo signed in beside Mia, who is open. */
+    private suspend fun MemoryStore.andLeo(): MemoryStore = also {
+        it.addOrUpdate(
+            Account(
+                id = "leo", displayName = "Leo", email = "", accessToken = "access-of-leo", refreshToken = "refresh-of-leo",
+                expiresAtEpochMillis = currentTimeMillis() + 300_000, lastUsedAt = 0,
+            ),
+            setActive = false,
+        )
+    }
+
+    @Test
+    fun issue92_theTokenOfAnAccountRemovedMeanwhileIsNotUsedThoughItIsStillValid() = runTest {
+        val asked: List<Pair<String, suspend (TokenManager) -> String?>> = listOf(
+            "the request's token" to { it.validAccessToken() },
+            "the account's token" to { it.validAccessTokenOf("mia") },
+        )
+        for ((what, ask) in asked) {
+            // Half a minute left: renewed ahead of its end.
+            val store = signedIn(life = 30_000).andLeo()
+            val tokens = tokens(this, store)
+            val held = CompletableDeferred<Unit>().also { gate = it }
+            val waiting = async { runCatching { ask(tokens) } }
+            runCurrent()
+            store.remove("mia")
+            held.complete(Unit)
+            assertTrue(waiting.await().exceptionOrNull() is SignInNotAnswered, "$what: ${waiting.await()}")
+        }
+    }
+
+    @Test
+    fun issue92_aRefusalOfAnAccountRemovedMeanwhileGivesNoOtherAccountsToken() = runTest {
+        val asked: List<Pair<String, suspend (TokenManager) -> String?>> = listOf(
+            "the request's token" to { it.validAccessToken() },
+            "the token after a 401" to { it.forceRefresh() },
+            "the account's token" to { it.validAccessTokenOf("mia") },
+            "the account's token after a 401" to { it.renewedAfter("mia", "access-1") },
+        )
+        status = 400
+        body = """{"error":"invalid_grant"}"""
+        for ((what, ask) in asked) {
+            val store = signedIn(life = -1_000).andLeo()
+            val tokens = tokens(this, store)
+            val held = CompletableDeferred<Unit>().also { gate = it }
+            val waiting = async { ask(tokens) }
+            runCurrent()
+            store.remove("mia")
+            held.complete(Unit)
+            assertNull(waiting.await(), what)
+        }
     }
 
     @Test

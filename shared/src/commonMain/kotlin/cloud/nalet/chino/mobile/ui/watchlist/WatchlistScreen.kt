@@ -75,6 +75,7 @@ import cloud.nalet.chino.mobile.ui.components.MediaRow
 import cloud.nalet.chino.mobile.ui.components.episodeBadgeFor
 import cloud.nalet.chino.mobile.ui.detail.DetailScreen
 import cloud.nalet.chino.mobile.ui.components.SystemBackHandler
+import cloud.nalet.chino.mobile.ui.components.asPress
 import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Pencil
@@ -699,7 +700,7 @@ internal fun NameListDialog(
                 placeholder = { Text("List name", color = ChinoMuted) },
                 textStyle = LocalTextStyle.current.copy(color = Color.White, fontSize = 16.sp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { if (valid) onConfirm(trimmed) }),
+                keyboardActions = KeyboardActions(onDone = { asPress { if (valid) onConfirm(trimmed) } }),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = ChinoBg2,
                     unfocusedContainerColor = ChinoBg2,

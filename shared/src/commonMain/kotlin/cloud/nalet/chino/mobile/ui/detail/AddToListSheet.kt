@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cloud.nalet.chino.mobile.data.api.Watchlist
 import cloud.nalet.chino.mobile.ui.components.SystemBackHandler
+import cloud.nalet.chino.mobile.ui.components.asPress
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Plus
@@ -210,7 +211,7 @@ private fun ListCheckRow(name: String, checked: Boolean, onToggle: () -> Unit) {
 }
 
 @Composable
-private fun NewListInlineField(
+internal fun NewListInlineField(
     value: String,
     onValueChange: (String) -> Unit,
     errorText: String?,
@@ -224,7 +225,7 @@ private fun NewListInlineField(
             placeholder = { Text("List name", color = ChinoMuted) },
             textStyle = LocalTextStyle.current.copy(color = Color.White, fontSize = 16.sp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { onSubmit() }),
+            keyboardActions = KeyboardActions(onDone = { asPress(onSubmit) }),
             trailingIcon = {
                 Box(
                     modifier = Modifier

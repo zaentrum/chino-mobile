@@ -22,9 +22,12 @@ import cloud.nalet.chino.mobile.data.api.ContinueWatchingItem
 import cloud.nalet.chino.mobile.data.api.NO_ACCESS_TITLE
 import cloud.nalet.chino.mobile.data.auth.PlatformAccountStoreFactory
 import cloud.nalet.chino.mobile.data.auth.PlatformTokenStoreFactory
+import cloud.nalet.chino.mobile.data.auth.RenewalPauses
+import cloud.nalet.chino.mobile.data.auth.SignInNotAnswered
 import cloud.nalet.chino.mobile.data.downloads.UNREACHABLE_BANNER_NOTHING
 import cloud.nalet.chino.mobile.data.model.Item
 import cloud.nalet.chino.mobile.drawnComposeRule
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,6 +35,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.time.TestTimeSource
 
 /**
  * Home with the server gone, as drawn: the banner on top as on the other
@@ -155,12 +161,32 @@ class HomeOfflineScreenTest {
         assertEquals(top, banner.fetchSemanticsNode().boundsInRoot.top)
     }
 
+    /** The page pulled down from its top: its own scroll, not a row's. */
+    private fun pullDown() {
+        compose.onNode(hasScrollAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).performTouchInput { swipeDown(startY = top + 10f, endY = bottom, durationMillis = 400) }
+    }
+
     @Test
     fun aPullDownAsksAtOnce() {
         var pulled = 0
         home(longer(ready(listOf(row), failed = null)).copy(offline = false), banner = null, onPullDown = { pulled++ })
-        // The page's own scroll, not a row's.
-        compose.onNode(hasScrollAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).performTouchInput { swipeDown(startY = top + 10f, endY = bottom, durationMillis = 400) }
+        pullDown()
         compose.runOnIdle { assertEquals(1, pulled) }
+    }
+
+    @Test
+    fun issue92_aPullDownIsAPressAPauseBetweenRenewalsDoesNotHoldIt() {
+        val pauses = RenewalPauses(TestTimeSource())
+        fun sendsNow(): Boolean {
+            var sent = false
+            runBlocking { runCatching { pauses.renewal { sent = true } } }
+            return sent
+        }
+        runBlocking { runCatching { pauses.renewal<Unit> { throw SignInNotAnswered("none") } } }
+        assertFalse(sendsNow(), "no pause runs")
+        var sentAtThePull = false
+        home(longer(ready(listOf(row), failed = null)).copy(offline = false), banner = null, onPullDown = { sentAtThePull = sendsNow() })
+        pullDown()
+        compose.runOnIdle { assertTrue(sentAtThePull) }
     }
 }

@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.interop.LocalUIViewController
 import cloud.nalet.chino.mobile.data.api.PlayInfo
 import cloud.nalet.chino.mobile.data.api.Segment
+import cloud.nalet.chino.mobile.ui.components.asPress
 import cloud.nalet.chino.mobile.ui.theme.ChinoHeading
 import cloud.nalet.chino.mobile.ui.theme.ChinoOnFill
 import cloud.nalet.chino.mobile.ui.theme.ChinoSurfaceHi
@@ -164,7 +165,7 @@ internal fun PlaybackFailurePanel(
             Text(label, color = MutedText, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (onRetry != null) PanelButton("Try again", primary = true, onClick = onRetry)
+                if (onRetry != null) PanelButton("Try again", primary = true, onClick = { asPress(onRetry) })
                 PanelButton("Back", primary = false, onClick = onBack)
                 PanelButton("Report a bug", primary = false, onClick = onReport)
             }

@@ -47,6 +47,7 @@ import cloud.nalet.chino.mobile.ui.auth.SET_A_CODE
 import cloud.nalet.chino.mobile.ui.auth.TRY_AGAIN
 import cloud.nalet.chino.mobile.ui.components.DefaultButton
 import cloud.nalet.chino.mobile.ui.components.QuietButton
+import cloud.nalet.chino.mobile.ui.components.asPress
 import cloud.nalet.chino.mobile.ui.theme.ChinoBorder
 import cloud.nalet.chino.mobile.ui.theme.ChinoCloudBlue
 import cloud.nalet.chino.mobile.ui.theme.ChinoFg
@@ -127,7 +128,7 @@ fun AccountLockGroup(account: Account, modifier: Modifier = Modifier) {
                 LockGroup.CouldntLoad -> {
                     Text(text = COULDNT_LOAD_LOCK, color = ChinoFg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, style = ChinoMono)
                     Text(text = NO_ANSWER_SENTENCE, color = ChinoMuted, fontSize = 13.sp)
-                    QuietButton(label = TRY_AGAIN, onClick = { asking++ })
+                    QuietButton(label = TRY_AGAIN, onClick = { asPress { asking++ } })
                 }
                 is LockGroup.Known -> {
                     Text(text = if (shown.set) A_CODE_SENTENCE else NO_CODE_SENTENCE, color = ChinoFg2, fontSize = 14.sp, lineHeight = 21.sp)

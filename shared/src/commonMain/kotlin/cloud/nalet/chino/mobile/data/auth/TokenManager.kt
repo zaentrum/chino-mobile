@@ -123,13 +123,15 @@ class TokenManager(
 
     /** [target]'s token renewed ([renew]), ahead of its end: where the sign-in
      *  service gives no answer - also while a pause runs ([RenewalPauses]) -,
-     *  the one it holds, while that one is still valid. */
+     *  the one it holds, while that one is still valid and its account is
+     *  still on the device. */
     private suspend fun renewedOrStillValid(target: Account): String? = try {
         renew(target)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        if (currentTimeMillis() >= target.expiresAtEpochMillis) throw e
+        // Nor the token of an account that has left the device meanwhile.
+        if (currentTimeMillis() >= target.expiresAtEpochMillis || accounts.accounts.first().none { it.id == target.id }) throw e
         target.accessToken
     }
 

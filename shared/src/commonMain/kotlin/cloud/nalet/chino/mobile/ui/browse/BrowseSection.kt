@@ -3,6 +3,7 @@ package cloud.nalet.chino.mobile.ui.browse
 import cloud.nalet.chino.mobile.ui.components.CardMenu
 import kotlinx.coroutines.launch
 import cloud.nalet.chino.mobile.ui.components.CardStatusMarks
+import cloud.nalet.chino.mobile.ui.components.asPress
 import cloud.nalet.chino.mobile.ui.components.YearAndRating
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.graphics.RectangleShape
@@ -340,7 +341,7 @@ internal fun BrowseContent(
                                     style = cloud.nalet.chino.mobile.ui.theme.ChinoMono,
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
-                                        .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onRetryLoadMore)
+                                        .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = { asPress(onRetryLoadMore) })
                                         .padding(horizontal = 8.dp, vertical = 14.dp),
                                 )
                             }

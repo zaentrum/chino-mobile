@@ -56,6 +56,7 @@ import cloud.nalet.chino.mobile.data.downloads.statusLabel
 import cloud.nalet.chino.mobile.data.downloads.statusSentence
 import cloud.nalet.chino.mobile.data.model.FileEntry
 import cloud.nalet.chino.mobile.ui.components.TITLE_ACTION_HEIGHT
+import cloud.nalet.chino.mobile.ui.components.asPress
 import cloud.nalet.chino.mobile.ui.theme.ChinoBorder
 import cloud.nalet.chino.mobile.ui.theme.ChinoFg2
 import cloud.nalet.chino.mobile.ui.theme.ChinoSurfaceHi
@@ -106,7 +107,7 @@ internal sealed interface ControlState {
 
 /** A title's control state, and what its actions do; null where there is
  *  no control (no downloads on this platform, or the server offers none). */
-private class Control(val state: ControlState, val start: () -> Unit, val cancel: () -> Unit, val retry: () -> Unit)
+internal class Control(val state: ControlState, val start: () -> Unit, val cancel: () -> Unit, val retry: () -> Unit)
 
 @Composable
 private fun rememberControl(itemId: String, durationMs: Long?): Control? {
@@ -181,7 +182,7 @@ fun EpisodeDownloadControl(itemId: String, durationMs: Long?, modifier: Modifier
 }
 
 @Composable
-private fun ControlView(control: Control, compact: Boolean, modifier: Modifier, height: Dp = if (compact) 32.dp else TITLE_ACTION_HEIGHT) {
+internal fun ControlView(control: Control, compact: Boolean, modifier: Modifier, height: Dp = if (compact) 32.dp else TITLE_ACTION_HEIGHT) {
     val device = LocalDeviceKind.current
     val state = control.state
     val status = (state as? ControlState.OnPhone)?.entry?.status
@@ -236,7 +237,7 @@ private fun ControlView(control: Control, compact: Boolean, modifier: Modifier, 
                 TextAction(
                     text = "try again",
                     compact = compact,
-                    onClick = control.retry,
+                    onClick = { asPress(control.retry) },
                     modifier = Modifier.align(Alignment.CenterVertically),
                     height = height,
                 )

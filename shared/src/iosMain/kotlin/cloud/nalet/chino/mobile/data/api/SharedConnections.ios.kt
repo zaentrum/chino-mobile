@@ -8,6 +8,10 @@ import platform.Foundation.NSURLRequestReloadIgnoringLocalCacheData
 internal actual fun HttpClientEngineConfig.shareConnections() {
 }
 
+/** NSURLSession reads any Retry-After without ending the app. */
+internal actual fun HttpClientEngineConfig.readableRetryAfter() {
+}
+
 /** Ktor's Darwin engine declines NSURLSession's own redirects and hands
  *  each to Ktor, which the client tells to follow none. */
 internal actual fun HttpClientEngineConfig.followNoRedirects() {

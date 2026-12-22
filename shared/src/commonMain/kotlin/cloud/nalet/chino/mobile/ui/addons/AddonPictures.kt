@@ -7,6 +7,7 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.serviceLoaderEnabled
 import cloud.nalet.chino.mobile.data.api.keepNothingOnDisk
+import cloud.nalet.chino.mobile.data.api.readableRetryAfter
 import io.ktor.client.HttpClient
 
 /*
@@ -22,7 +23,10 @@ import io.ktor.client.HttpClient
 /** The client an addon's pictures are fetched with: the platform's engine,
  *  with no HTTP cache under it. */
 internal fun addonPictureClient(): HttpClient = HttpClient {
-    engine { keepNothingOnDisk() }
+    engine {
+        keepNothingOnDisk()
+        readableRetryAfter()
+    }
 }
 
 /** The loader of an addon's pictures: no disk cache, and only the fetcher

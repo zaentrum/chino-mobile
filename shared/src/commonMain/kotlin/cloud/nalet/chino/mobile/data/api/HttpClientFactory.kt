@@ -126,6 +126,14 @@ internal fun HttpClientConfig<*>.apiTimeouts() {
 internal expect fun HttpClientEngineConfig.shareConnections()
 
 /**
+ * The engine reads any Retry-After without ending the app: Android's OkHttp
+ * would on a number of seconds it can't hold (ReadableRetryAfter). Every
+ * client of the app has it - those on the shared connections by
+ * [shareConnections], the others by this.
+ */
+internal expect fun HttpClientEngineConfig.readableRetryAfter()
+
+/**
  * The engine follows no redirect of its own: Android's OkHttp would, on the
  * shared connections ([shareConnections]), with the request's headers. iOS's
  * engine hands every redirect to Ktor, which [HttpClientFactory.createContributions]
@@ -191,6 +199,7 @@ object HttpClientFactory {
      *  .well-known docs; non-2xx responses are surfaced to the caller (the
      *  probe maps them onto its sealed failure kinds). */
     fun createProbe(): HttpClient = HttpClient {
+        engine { readableRetryAfter() }
         install(ContentNegotiation) { json(ChinoJson) }
         install(Logging) { level = LogLevel.INFO }
         // Bound the first-run probe so a wrong host/port (firewalled IP, typo)
@@ -227,6 +236,7 @@ object HttpClientFactory {
      *  Bearer header to the unauthenticated token-exchange call, which
      *  Keycloak rejects with `unauthorized_client`. */
     fun createUnauthenticated(config: AppConfig): HttpClient = HttpClient {
+        engine { readableRetryAfter() }
         install(ContentNegotiation) { json(ChinoJson) }
         // Every API call waits on it when the bearer is renewed: the API's
         // budget.

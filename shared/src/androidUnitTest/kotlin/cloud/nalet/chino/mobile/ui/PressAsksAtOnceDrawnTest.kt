@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -18,23 +20,52 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import cloud.nalet.chino.mobile.App
+import cloud.nalet.chino.mobile.AppConfig
 import cloud.nalet.chino.mobile.AppGraphs
+import cloud.nalet.chino.mobile.LocalAppContainer
+import cloud.nalet.chino.mobile.data.AppContainer
+import cloud.nalet.chino.mobile.data.PlatformServerConfigStoreFactory
+import cloud.nalet.chino.mobile.data.PlatformSettingsStoreFactory
+import cloud.nalet.chino.mobile.data.auth.Account
+import cloud.nalet.chino.mobile.data.auth.PlatformAccountStoreFactory
+import cloud.nalet.chino.mobile.data.auth.PlatformTokenStoreFactory
 import cloud.nalet.chino.mobile.data.auth.RenewalPauses
 import cloud.nalet.chino.mobile.data.auth.SignInLauncher
 import cloud.nalet.chino.mobile.data.auth.SignInNotAnswered
 import cloud.nalet.chino.mobile.data.auth.SignInResult
 import cloud.nalet.chino.mobile.data.addons.ContentAction
+import cloud.nalet.chino.mobile.data.downloads.DownloadEntry
+import cloud.nalet.chino.mobile.data.downloads.DownloadFailure
+import cloud.nalet.chino.mobile.data.downloads.DownloadStatus
+import cloud.nalet.chino.mobile.data.downloads.DownloadedTitle
+import cloud.nalet.chino.mobile.data.downloads.Downloads
+import cloud.nalet.chino.mobile.data.downloads.OwnerClaim
 import cloud.nalet.chino.mobile.data.model.Item
+import cloud.nalet.chino.mobile.data.paging.Paged
 import cloud.nalet.chino.mobile.drawnActivityRule
+import cloud.nalet.chino.mobile.ui.browse.BrowseContent
+import cloud.nalet.chino.mobile.ui.browse.BrowseUiState
+import cloud.nalet.chino.mobile.ui.components.CodeField
+import cloud.nalet.chino.mobile.ui.detail.NewListInlineField
+import cloud.nalet.chino.mobile.ui.downloads.Control
+import cloud.nalet.chino.mobile.ui.downloads.ControlState
+import cloud.nalet.chino.mobile.ui.downloads.ControlView
+import cloud.nalet.chino.mobile.ui.downloads.DownloadRow
+import cloud.nalet.chino.mobile.ui.profile.AccountLockGroup
+import cloud.nalet.chino.mobile.ui.watchlist.NameListDialog
+import cloud.nalet.chino.mobile.waitUntilOrSay
+import java.lang.reflect.Proxy
 import cloud.nalet.chino.mobile.ui.addons.AddonActionMenu
 import cloud.nalet.chino.mobile.ui.addons.AddonFailed
 import cloud.nalet.chino.mobile.ui.addons.actionsFor
@@ -110,6 +141,94 @@ class PressAsksAtOnceDrawnTest {
             read("try again")
             compose.waitForIdle()
             assertEquals(screen + 1, tried)
+            assertTrue(sendsNow(), "screen $screen")
+        }
+    }
+
+    @Test
+    fun issue92_theKeyboardsDoneIsAPress() {
+        var done = 0
+        var shown by mutableStateOf(0)
+        compose.setContent {
+            when (shown) {
+                0 -> CodeField(label = "code", value = "1234", onValueChange = {}, onDone = { done++ })
+                1 -> NewListInlineField(value = "Evenings", onValueChange = {}, errorText = null, onSubmit = { done++ })
+                else -> NameListDialog(title = "new list", confirmLabel = "create", initial = "Evenings", errorText = null, onConfirm = { done++ }, onDismiss = {})
+            }
+        }
+        for (field in 0..2) {
+            shown = field
+            compose.waitForIdle()
+            pause()
+            compose.onNode(hasSetTextAction()).performImeAction()
+            compose.waitForIdle()
+            assertEquals(field + 1, done, "field $field")
+            assertTrue(sendsNow(), "field $field")
+        }
+    }
+
+    @Test
+    fun issue92_theRowsAndGroupsTryAgainSayTheirPressToo() {
+        var tried = 0
+        var shown by mutableStateOf(0)
+        val app = RuntimeEnvironment.getApplication() as Application
+        val container = graphs.ends(
+            AppContainer(
+                // Nothing listens there: the lock's question gets no answer.
+                buildConfig = AppConfig(flavor = AppConfig.Flavor.PROD, apiBaseUrl = "http://127.0.0.1:1", oidcIssuer = "", oidcClientId = "chino", displayName = "Chino"),
+                accountStoreFactory = PlatformAccountStoreFactory(app),
+                tokenStoreFactory = PlatformTokenStoreFactory(app),
+                settingsStoreFactory = PlatformSettingsStoreFactory(app),
+                serverConfigStoreFactory = PlatformServerConfigStoreFactory(app),
+                deviceStaticContext = emptyMap(),
+            ),
+        )
+        val account = Account(id = "alex", displayName = "Alex", email = "", accessToken = "a", refreshToken = "r", expiresAtEpochMillis = Long.MAX_VALUE, lastUsedAt = 0)
+        val claim = OwnerClaim("alex", addedAtMs = 1, checkedAtMs = 1)
+        val entry = DownloadEntry(
+            title = DownloadedTitle(
+                itemId = "film",
+                item = Item(id = "film", title = "Harbour Lights", kind = "movie"),
+                quality = "Medium (720p)",
+                server = "http://localhost",
+                owners = listOf(claim),
+            ),
+            status = DownloadStatus.Failed(DownloadFailure.NoAnswer),
+            onPhoneBytes = 0,
+            claim = claim,
+        )
+        // Only what a row asks of the phone's downloads.
+        val downloads = Proxy.newProxyInstance(Downloads::class.java.classLoader, arrayOf(Downloads::class.java)) { _, method, _ ->
+            if (method.name == "retry") tried++
+            null
+        } as Downloads
+        val films = Paged(items = listOf(entry.title.item), nextOffset = 1, endReached = false)
+        compose.setContent {
+            CompositionLocalProvider(LocalAppContainer provides container) {
+                when (shown) {
+                    0 -> AccountLockGroup(account)
+                    1 -> BrowseContent(
+                        state = BrowseUiState(paged = films, loading = false, loadMoreFailed = true),
+                        pageTitle = "Movies", banner = null, gridState = rememberLazyGridState(), onFilter = {}, onRetry = {},
+                        onRetryLoadMore = { tried++ }, onItemSelected = {}, onToggleWatched = {}, onPlay = null,
+                    )
+                    2 -> ControlView(Control(ControlState.StartFailed(DownloadFailure.NoAnswer), {}, {}, { tried++ }), compact = false, modifier = Modifier)
+                    else -> DownloadRow(entry, downloads, onPlay = {})
+                }
+            }
+        }
+        compose.waitUntilOrSay(30_000) { compose.onAllNodes(hasText("try again")).fetchSemanticsNodes().isNotEmpty() }
+        pause()
+        // The group asks its own question again, and shows the same after it.
+        read("try again")
+        assertTrue(sendsNow(), "account lock")
+        for (screen in 1..3) {
+            shown = screen
+            compose.waitForIdle()
+            pause()
+            read("try again")
+            compose.waitForIdle()
+            assertEquals(screen, tried, "screen $screen")
             assertTrue(sendsNow(), "screen $screen")
         }
     }

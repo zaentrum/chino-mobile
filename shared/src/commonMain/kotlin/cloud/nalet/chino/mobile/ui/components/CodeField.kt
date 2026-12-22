@@ -151,7 +151,7 @@ fun InputField(
                 cursorBrush = SolidColor(ChinoCloudBlue),
                 visualTransformation = visualTransformation,
                 keyboardOptions = keyboardOptions,
-                keyboardActions = KeyboardActions(onDone = { onDone() }, onGo = { onDone() }, onNext = { onDone() }),
+                keyboardActions = KeyboardActions(onDone = { asPress(onDone) }, onGo = { asPress(onDone) }, onNext = { asPress(onDone) }),
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester)

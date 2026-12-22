@@ -118,7 +118,7 @@ class OidcDeviceClient(
      * sign-out for them would cost the person a sign-in in the browser for an
      * outage that passes by itself.
      */
-    suspend fun refresh(refreshToken: String): Tokens? = pauses.renewal { send(refreshToken) }
+    suspend fun refresh(refreshToken: String): Tokens? = pauses.renewal(of = refreshToken) { send(refreshToken) }
 
     /** One renewal with [refreshToken], sent now ([refresh]). */
     private suspend fun send(refreshToken: String): Tokens? {
@@ -135,7 +135,11 @@ class OidcDeviceClient(
         val retryAfter = retryAfter(response.headers[HttpHeaders.RetryAfter])
         if (status !in 200..299) {
             if (refusesTheGrant(status, text)) return null
-            throw SignInNotAnswered("the sign-in service answered HTTP $status, which refuses no grant", retryAfter)
+            throw SignInNotAnswered(
+                "the sign-in service answered HTTP $status, which refuses no grant",
+                retryAfter,
+                aboutService = status in SERVICE_STATUSES,
+            )
         }
         val tok = readableTokens(text)
             ?: throw SignInNotAnswered("the sign-in service's HTTP $status carries no tokens", retryAfter)
@@ -150,12 +154,13 @@ class OidcDeviceClient(
     }
 
     /** The time a Retry-After header [value] names, from now: seconds or an
-     *  HTTP date (RFC 9110, section 10.2.3). Null where it names none. */
+     *  HTTP date (RFC 9110, section 10.2.3). Null where it names none: 0, a
+     *  number below it and a date not in the future are no time either. */
     private fun retryAfter(value: String?): Duration? {
         val named = value?.trim() ?: return null
-        named.toLongOrNull()?.let { return if (it >= 0) it.seconds else null }
+        named.toLongOrNull()?.let { return if (it > 0) it.seconds else null }
         val at = runCatching { named.fromHttpToGmtDate().timestamp }.getOrNull() ?: return null
-        return (at - currentTimeMillis()).coerceAtLeast(0).milliseconds
+        return (at - currentTimeMillis()).takeIf { it > 0 }?.milliseconds
     }
 
     /** The tokens a success of the token endpoint carries: null where [text]
@@ -240,4 +245,11 @@ class SignInNotAnswered(
     message: String,
     /** The time the sign-in service named before the next try (Retry-After). */
     val retryAfter: Duration? = null,
+    /** It says nothing of the one sign-in that asked - a status of the
+     *  service as a whole, a page in its answer's place ([RenewalPauses]). */
+    val aboutService: Boolean = true,
 ) : IOException(message)
+
+/** The statuses that are about the sign-in service, whoever asks
+ *  ([SignInNotAnswered.aboutService]). */
+private val SERVICE_STATUSES = setOf(408, 429, 502, 503, 504)

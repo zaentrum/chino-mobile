@@ -15,7 +15,13 @@ import okhttp3.OkHttpClient
  * opened.
  */
 internal object SharedConnections {
-    val client: OkHttpClient by lazy { OkHttpClient.Builder().connectionPool(ConnectionPool()).build() }
+    val client: OkHttpClient by lazy {
+        OkHttpClient.Builder().connectionPool(ConnectionPool()).addNetworkInterceptor(ReadableRetryAfter).build()
+    }
+}
+
+internal actual fun HttpClientEngineConfig.readableRetryAfter() {
+    (this as? OkHttpConfig)?.addNetworkInterceptor(ReadableRetryAfter)
 }
 
 internal actual fun HttpClientEngineConfig.shareConnections() {

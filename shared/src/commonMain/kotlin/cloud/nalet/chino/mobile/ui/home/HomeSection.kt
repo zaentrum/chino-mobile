@@ -19,6 +19,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.material3.pulltorefresh.pullToRefreshIndicator
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import cloud.nalet.chino.mobile.data.auth.RenewalPauses
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -306,7 +307,12 @@ internal fun ReadyContent(
         val pull = rememberPullToRefreshState()
         PullToRefreshBox(
             isRefreshing = refreshing,
-            onRefresh = onPullDown,
+            // A pull is a person's press: it waits out no pause between
+            // sign-in renewals.
+            onRefresh = {
+                RenewalPauses.personPressed()
+                onPullDown()
+            },
             state = pull,
             modifier = Modifier.fillMaxWidth().weight(1f),
             indicator = { PullDownIndicator(pull, refreshing, Modifier.align(Alignment.TopCenter)) },

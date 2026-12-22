@@ -3,13 +3,16 @@ package cloud.nalet.chino.mobile.ui.theme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import cloud.nalet.chino.mobile.data.AppContainer
+import cloud.nalet.chino.mobile.data.api.readableRetryAfter
 import cloud.nalet.chino.mobile.data.auth.streamTokenOf
 import cloud.nalet.chino.mobile.data.auth.withStreamToken
 import cloud.nalet.chino.mobile.data.auth.withoutStreamToken
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.intercept.Interceptor
+import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.ImageResult
+import io.ktor.client.HttpClient
 import kotlin.concurrent.Volatile
 
 /**
@@ -48,6 +51,12 @@ internal class StreamTokenImageInterceptor(private val container: () -> AppConta
     }
 }
 
+/** The client the app's images are fetched with: the platform's engine, which
+ *  reads any Retry-After ([readableRetryAfter]). */
+private fun appImageClient(): HttpClient = HttpClient {
+    engine { readableRetryAfter() }
+}
+
 /** The app's images through [StreamTokenImageInterceptor], signed by
  *  [container]'s stream token. App() calls it before anything draws one. */
 @Composable
@@ -55,7 +64,10 @@ fun SignedAppImages(container: AppContainer) {
     remember(container) { ImageSigning.container = container }
     setSingletonImageLoaderFactory { context ->
         ImageLoader.Builder(context)
-            .components { add(StreamTokenImageInterceptor { ImageSigning.container }) }
+            .components {
+                add(StreamTokenImageInterceptor { ImageSigning.container })
+                add(KtorNetworkFetcherFactory(httpClient = { appImageClient() }))
+            }
             .build()
     }
 }
