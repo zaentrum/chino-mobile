@@ -90,19 +90,20 @@ class OidcDeviceClient(
      * cached access token is within REFRESH_SLACK_MS of expiry OR after a
      * 401.
      *
-     * Null only where the sign-in service refuses the grant - a 401, or a
-     * 400 whose OAuth error is `invalid_grant` ([refusesTheGrant]): the
-     * refresh token no longer holds, and the person signs in again.
+     * Null only where the sign-in service refuses the grant - a 400 or a 401
+     * whose OAuth error is `invalid_grant` ([refusesTheGrant]): the refresh
+     * token no longer holds, and the person signs in again.
      *
      * Every other answer that carries no tokens throws [SignInNotAnswered],
      * an IOException, as a call that got no answer throws one: a 5xx - a
      * gateway answers 502, 503 or 504 while the sign-in service restarts -,
      * a 408, a 429, a success that is no token response - a page something
-     * on the way put in its place -, and any other status, a 400 of another
-     * error among them. None of them says anything of the refresh token,
-     * which still holds once the sign-in service answers again: the account
-     * stays signed in, the call that needed the renewal fails as one that
-     * did not reach the server, and the next call tries again (issue 20). A
+     * on the way put in its place -, and any other status, a 400 or a 401 of
+     * another error among them (issue 92). None of them says anything of the
+     * refresh token, which still holds once the sign-in service answers
+     * again: the account stays signed in, the call that needed the renewal
+     * fails as one that did not reach the server, and the next call tries
+     * again (issue 20). A
      * sign-out for them would cost the person a sign-in in the browser for an
      * outage that passes by itself.
      */
@@ -134,14 +135,12 @@ class OidcDeviceClient(
     }
 
     /** Whether the token endpoint's answer [status] with [text] says the
-     *  refresh token no longer holds: a 401, or a 400 whose OAuth error is
-     *  `invalid_grant` (RFC 6749, section 5.2). A 400 without that error -
-     *  another error, or a page of something on the way - refuses nothing. */
-    private fun refusesTheGrant(status: Int, text: String): Boolean = when (status) {
-        401 -> true
-        400 -> oauthError(text) == "invalid_grant"
-        else -> false
-    }
+     *  refresh token no longer holds: the OAuth error `invalid_grant` (RFC
+     *  6749, section 5.2), with a 400 or a 401. Either without that error -
+     *  another error, `invalid_client` say, or a page of something on the
+     *  way - refuses nothing. */
+    private fun refusesTheGrant(status: Int, text: String): Boolean =
+        (status == 400 || status == 401) && oauthError(text) == "invalid_grant"
 
     /** The OAuth error [text] names, where it is such an answer. */
     private fun oauthError(text: String): String? =

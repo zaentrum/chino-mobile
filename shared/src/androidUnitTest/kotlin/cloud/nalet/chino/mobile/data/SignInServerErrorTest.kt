@@ -36,12 +36,13 @@ import kotlin.test.assertTrue
  * A sign-in service that answers with a server error signs nobody out (issue
  * 20). The app's own graph, against a chino-api and a sign-in service of the
  * test's, with the account's token run out: where the sign-in service
- * answers 503 - as a gateway does while it restarts - or 200 with a page in
- * place of the tokens, the account stays signed in, what a screen asks fails
- * as one that did not reach the server, a job in the background closes
- * nothing, and once the sign-in service answers again the next call renews
- * and the renewal is kept. A refusal of the grant - 400 `invalid_grant`, 401
- * - still leads to the sign-in.
+ * answers 503 - as a gateway does while it restarts -, 200 with a page in
+ * place of the tokens, or a 401 that says nothing of the grant (issue 92),
+ * the account stays signed in, what a screen asks fails as one that did not
+ * reach the server, a job in the background closes nothing, and once the
+ * sign-in service answers again the next call renews and the renewal is
+ * kept. A refusal of the grant - `invalid_grant`, with a 400 or a 401 -
+ * still leads to the sign-in.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -217,8 +218,16 @@ class SignInServerErrorTest {
     }
 
     @Test
-    fun issue20_a401FromTheSignInServiceStillLeadsToTheSignIn() {
-        signIn = { refused(401, "invalid_client") }
+    fun issue92_a401InvalidClientLeavesTheAccountSignedInAndALaterRenewalIsKept() =
+        assertNoAnswerAndNobodySignedOut { refused(401, "invalid_client") }
+
+    @Test
+    fun issue92_a401WithoutAReadableErrorLeavesTheAccountSignedInAndALaterRenewalIsKept() =
+        assertNoAnswerAndNobodySignedOut { MockResponse().setResponseCode(401) }
+
+    @Test
+    fun issue92_a401InvalidGrantStillLeadsToTheSignIn() {
+        signIn = { refused(401, "invalid_grant") }
         val c = phone()
 
         val refusal = assertFailsWith<ApiStatusException> { runBlocking { c.chinoApi.listWatchlists() } }

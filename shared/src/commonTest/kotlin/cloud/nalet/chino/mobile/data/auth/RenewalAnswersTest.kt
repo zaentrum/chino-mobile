@@ -17,11 +17,12 @@ import kotlin.test.assertNull
 
 /**
  * What a renewal of the sign-in comes to, by the sign-in service's answer
- * (issue 20). Refused - null, and the person signs in again - only where the
- * service says the grant no longer holds: a 401, or a 400 `invalid_grant`.
- * Every other answer without tokens is no answer, thrown as one that did not
- * reach the server: a server error, a timeout, too many requests, a success
- * with a page in place of the tokens, any other status or another error.
+ * (issues 20 and 92). Refused - null, and the person signs in again - only
+ * where the service says the grant no longer holds: `invalid_grant`, with a
+ * 400 or a 401. Every other answer without tokens is no answer, thrown as one
+ * that did not reach the server: a server error, a timeout, too many
+ * requests, a success with a page in place of the tokens, any other status or
+ * another error, a 401 among them.
  */
 class RenewalAnswersTest {
     /** A sign-in service whose token endpoint gives every renewal [status]
@@ -71,9 +72,31 @@ class RenewalAnswersTest {
 
     @Test
     fun issue20_aRefusedGrantIsARefusal() = runTest {
-        assertNull(client(400, """{"error":"invalid_grant","error_description":"Token is not active"}""").refresh("refresh-1"))
-        assertNull(client(401, """{"error":"invalid_client"}""").refresh("refresh-1"))
-        assertNull(client(401, "").refresh("refresh-1"))
+        val body = """{"error":"invalid_grant","error_description":"Token is not active"}"""
+        assertNull(client(400, body).refresh("refresh-1"))
+        assertNull(client(401, body).refresh("refresh-1"))
+    }
+
+    @Test
+    fun issue92_a401ThatSaysNothingOfTheSignInIsNoAnswer() = runTest {
+        val answers = listOf(
+            """{"error":"invalid_client"}""" to "application/json",
+            """{"error":"unauthorized_client"}""" to "application/json",
+            """{"message":"invalid_grant"}""" to "application/json",
+            "" to "text/plain",
+            "invalid_grant" to "text/plain",
+            gatewayPage to "text/html",
+        )
+        for ((body, type) in answers) {
+            val failure = assertFailsWith<SignInNotAnswered>("401 $body") { client(401, body, type).refresh("refresh-1") }
+            // The screens say "Can't reach the server." of it.
+            assertEquals(LoadFailure.NoAnswer, failure.loadFailure(singleThing = false), "401 $body")
+        }
+    }
+
+    @Test
+    fun issue92_aServerErrorThatNamesTheGrantIsNoAnswer() = runTest {
+        assertFailsWith<SignInNotAnswered> { client(503, """{"error":"invalid_grant"}""").refresh("refresh-1") }
     }
 
     @Test
