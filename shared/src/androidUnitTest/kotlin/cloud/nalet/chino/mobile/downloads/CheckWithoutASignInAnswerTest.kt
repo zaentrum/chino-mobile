@@ -31,7 +31,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetworkCapabilities
+import org.robolectric.shadows.ShadowSystemClock
 import java.io.IOException
+import java.time.Duration
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
@@ -204,9 +206,12 @@ class CheckWithoutASignInAnswerTest {
         assertEquals("refresh-viewer", c.accountStore.snapshotBlocking().activeAccount?.refreshToken)
 
         // The sign-in service answers again. The next time the server is
-        // found again, the same watch checks again, with the renewed token.
+        // found again, the same watch checks again, with the renewed token:
+        // once the pause after the renewal without an answer is over, which
+        // the device's clock counts.
         signInAnswers = true
         waitFor {
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
             c.serverReach.report(false)
             Thread.sleep(200)
             runBlocking { c.serverReach.check() }
