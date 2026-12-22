@@ -98,6 +98,19 @@ internal suspend fun loadExtraPlayback(
     )
 }
 
+/** What an extra's master is asked with: the session's pass, else the
+ *  account's stream token. */
+internal fun extraSigner(
+    sessionsPass: () -> String?,
+    account: suspend (lifeMs: Long) -> String,
+): suspend (Long) -> String = { lifeMs -> sessionsPass() ?: account(lifeMs) }
+
+/** The token a player's links are built with. The one an extra came with,
+ *  unless a session signs: its pass is written over each link as it is asked
+ *  for, and is gone with the session. */
+internal suspend fun linksToken(extraToken: String?, sessionsPass: String?, account: suspend () -> String): String =
+    extraToken?.takeIf { sessionsPass == null } ?: account()
+
 /** What an extra is called in the heading: its title, else its kind
  *  ("Teaser"), else "Trailer". */
 fun extraLabel(extra: Extra): String =

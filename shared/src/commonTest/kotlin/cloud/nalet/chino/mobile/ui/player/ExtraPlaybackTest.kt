@@ -57,6 +57,26 @@ class ExtraPlaybackTest {
     private fun FakeServer.asked() = requests.map { "${it.method.value} ${it.url.encodedPath}" }
 
     @Test
+    fun aSessionsPassSignsTheExtrasMasterAndTheAccountsTokenOnlyWithoutOne() = runTest {
+        var pass: String? = "pass-1"
+        val signed = extraSigner({ pass }) { "tok" }
+
+        assertEquals("pass-1", signed(1_000))
+
+        pass = null
+        assertEquals("tok", signed(1_000))
+    }
+
+    @Test
+    fun theLinksOfThePlayerAreNotBuiltWithAPassThatGoesWithItsSession() = runTest {
+        // An extra signed with the session's pass: the account's token.
+        assertEquals("tok", linksToken(extraToken = "pass-1", sessionsPass = "pass-1") { "tok" })
+        // Signed with a token of the account's: the one it came with.
+        assertEquals("own", linksToken(extraToken = "own", sessionsPass = null) { "tok" })
+        assertEquals("tok", linksToken(extraToken = null, sessionsPass = null) { "tok" })
+    }
+
+    @Test
     fun aListedExtraPlaysItsMasterAndTheDetailAndTheMasterAreTheOnlyRequests() = runTest {
         val server = server()
 

@@ -152,7 +152,7 @@ actual class PlayerScreen actual constructor(
                     val load = loadExtraPlayback(
                         api = container.chinoApi,
                         apiBase = container.config.apiBaseUrl,
-                        streamToken = container.streamTokenManager::validFor,
+                        streamToken = extraSigner({ opening.pass() }, container.streamTokenManager::validFor),
                         caps = CodecCaps.queryParam,
                         itemId = itemId,
                         extraId = id,
@@ -165,7 +165,7 @@ actual class PlayerScreen actual constructor(
                         }
                     }
                 }
-                val loaded = loadPlayState(container, itemId, fromStart, resumeSec, extraId, extra)
+                val loaded = loadPlayState(container, itemId, fromStart, resumeSec, extraId, extra, opening.pass())
                 state = loaded
                 // The scrub previews once the player is up, not before it: a
                 // title's thumbnails.vtt can take chino-stream many seconds
@@ -287,6 +287,8 @@ private suspend fun loadPlayState(
     resumeSec: Int,
     extraId: String?,
     extra: ExtraPlayback.Ready?,
+    /** The session's pass, null without one. */
+    sessionsPass: String?,
 ): IosPlayState = coroutineScope {
     val mode = PlayerMode.of(extraId)
     val api = container.chinoApi
@@ -333,9 +335,10 @@ private suspend fun loadPlayState(
     // The session's links - its master, subtitles, scrub previews, artwork -
     // are built once, with a token that outlives what is left to play and
     // half an hour (forSession): one with less life left is replaced first.
-    // An extra's came with it.
-    val token = extra?.streamToken
-        ?: container.streamTokenManager.forSession(it?.durationMs ?: playInfo?.durationMs, startSec * 1000L)
+    // An extra's came with it, where it isn't a session's pass.
+    val token = linksToken(extra?.streamToken, sessionsPass) {
+        container.streamTokenManager.forSession(it?.durationMs ?: playInfo?.durationMs, startSec * 1000L)
+    }
     val subtitles = buildSubtitleChoices(itemId, sidecars.await(), playInfo?.subtitleTracks.orEmpty(), apiBase, token)
     val preferredAudio = preferredAudioTrack(playInfo?.audioTracks.orEmpty(), settings.preferredAudioLang)
     // The subtitle on at the start: the rule's for the audio that plays

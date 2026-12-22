@@ -394,7 +394,7 @@ actual class PlayerScreen actual constructor(
                 // session's pass.
                 val extra = extraId?.let { id ->
                     opening?.settled()
-                    val signed: suspend (Long) -> String = { lifeMs -> opening?.pass() ?: container.streamTokenManager.validFor(lifeMs) }
+                    val signed = extraSigner({ opening?.pass() }, container.streamTokenManager::validFor)
                     when (val e = loadExtraPlayback(container.chinoApi, base, signed, caps, itemId, id)) {
                         is ExtraPlayback.Ready -> e
                         is ExtraPlayback.NotAvailable -> {
@@ -524,8 +524,9 @@ actual class PlayerScreen actual constructor(
                 // The session's pass is written over it as each link is asked
                 // for (sessionSources); where the session has none, this
                 // token is, so no link goes out with a pass that is gone.
-                val token = extra?.streamToken?.takeIf { opening?.pass() == null }
-                    ?: container.streamTokenManager.forSession(item?.durationMs ?: info?.durationMs, startMs)
+                val token = linksToken(extra?.streamToken, opening?.pass()) {
+                    container.streamTokenManager.forSession(item?.durationMs ?: info?.durationMs, startMs)
+                }
                 val sidecarSubs = subs
                     // Sidecar URLs from chino-api are `/api/v1/play/subs/{id}.vtt`.
                     // chino-api's StreamMiddleware (auth/oidc.go L78-87)
