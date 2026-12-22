@@ -18,7 +18,10 @@ import cloud.nalet.chino.mobile.feedback.bugFingerprint
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.client.statement.readRawBytes
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
@@ -66,13 +69,12 @@ internal class IosPlaybackController(
 
     private val recovery = PlayerRecovery(::currentTimeMillis)
 
-    /** The item stopped, or a link of it was turned down: what [recover]
-     *  works through, one at a time. */
-    var broken by mutableStateOf<Broken?>(null)
-        private set
-
     /** What of the item [recover] was asked about already. */
     private val troubles = ItemTroubles()
+
+    /** The player's own, not the screen's: it runs with nothing drawn. */
+    private val scope = MainScope()
+    private val drive = PlayerDrive<Broken>(scope, stop = { pause() }, load = { load() }, recover = { recover(it) })
 
     /** Where the item stood, and what was seen of it: [failed] its own
      *  failure, [status] the server's answer where it is known, [newPass] a
@@ -237,10 +239,18 @@ internal class IosPlaybackController(
             `object` = null,
             queue = NSOperationQueue.mainQueue,
         ) { _ -> saveProgress() }
+        // The player's clock: 5 looks a second, on the main thread.
+        scope.launch {
+            while (isActive) {
+                tick()
+                delay(200)
+            }
+        }
     }
 
     /** The screen went: the last position, then everything down. */
     fun release() {
+        scope.cancel()
         backgroundObserver?.let { NSNotificationCenter.defaultCenter.removeObserver(it) }
         backgroundObserver = null
         saveProgress()
@@ -253,7 +263,7 @@ internal class IosPlaybackController(
 
     /** (Re)builds the item for [loadKey]: master URL at the current rung, the
      *  start seek armed in the guard. */
-    fun load() {
+    private fun load() {
         linkToken = session()?.pass() ?: streamToken
         val url = signed(state.masterUrl(quality))
         guard.expectSeek(resumeAtMs / 1000.0)
@@ -265,7 +275,8 @@ internal class IosPlaybackController(
 
     /** One look at the player (5 a second): what played, the subtitle on
      *  screen, a failure, the watched moment, Now Playing. */
-    fun tick() {
+    private fun tick() {
+        drive.look(session()?.state?.value, loadKey)
         val s = engine.tick()
         snapshot = s
         pipActive = engine.pipActive
@@ -287,7 +298,7 @@ internal class IosPlaybackController(
             // A session opened anew has a new pass; the item still has the
             // old one, which opens nothing.
             val pass = held?.pass()?.takeIf { it != linkToken }
-            if (troubles.take(loadKey, status, failed != null, pass)) broken = Broken(loadKey, status, failed, pass)
+            if (troubles.take(loadKey, status, failed != null, pass)) drive.recoverFrom(Broken(loadKey, status, failed, pass))
         }
         val dur = durationMs
         val credits = inCredits(state.segments, s.positionMs)
@@ -315,7 +326,7 @@ internal class IosPlaybackController(
      * so on the screen - and the item is loaded again where it was, or the
      * panel says why it stopped.
      */
-    suspend fun recover(broken: Broken) {
+    private suspend fun recover(broken: Broken) {
         // A server that couldn't answer is asked again after a moment.
         if (broken.status == 503) delay(UNCHECKED_RETRY_MS)
         val held = session()
@@ -412,6 +423,8 @@ internal class IosPlaybackController(
     private suspend fun ownBearer(): String? = openedFor?.let { container.bearerWhileActive(it) }
 
     fun play() {
+        // A stopped stream is not resumed from the lock screen either.
+        if (drive.stopped) return
         playIntent = true
         engine.play()
         publishNowPlaying()
@@ -518,7 +531,7 @@ internal class IosPlaybackController(
      *  was on: recovered from once per item, as the item's are. */
     private fun turnedDown(load: Int, status: Int) {
         if (load != loadKey || failure != null || !troubles.take(load, status, failed = false)) return
-        broken = Broken(load, status, null, null)
+        drive.recoverFrom(Broken(load, status, null, null))
     }
 
     /** Now Playing's artwork: the poster. */

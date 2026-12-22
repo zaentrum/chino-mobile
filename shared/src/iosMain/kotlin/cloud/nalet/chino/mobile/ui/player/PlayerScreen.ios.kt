@@ -428,10 +428,6 @@ private fun IosPlaybackSurface(
     // AirPlay sends this same player's picture to the TV, so it is no other
     // title, and nothing is told of it.
     LaunchedEffect(ended) { if (ended) container.titleOver.ended() }
-    // The first item, a quality switch, Try again.
-    LaunchedEffect(c.loadKey) { c.load() }
-    // A link turned down, a pass of a session opened anew: loaded again.
-    LaunchedEffect(c.broken) { c.broken?.let { c.recover(it) } }
     var resume by remember { mutableStateOf(false) }
     LaunchedEffect(waiting) {
         if (waiting) {
@@ -440,13 +436,6 @@ private fun IosPlaybackSurface(
         } else if (resume) {
             resume = false
             c.play()
-        }
-    }
-    // The player's clock: 5 looks a second, on the main thread.
-    LaunchedEffect(c) {
-        while (isActive) {
-            c.tick()
-            delay(200)
         }
     }
     // Every ~10 s while playing (and on pause, background and exit).
