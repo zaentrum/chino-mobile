@@ -211,7 +211,9 @@ class CastAndQueuedPositionsTest {
     fun theLastPositionWithNoBearerToSendItWithIsKeptForItsAccount() = runTest {
         val sync = sync()
         // No bearer as casting stops (a renewal without an answer): kept.
-        keepForLater(CastProgressWrite(ME.accountId, "film", positionSec = 900, durationSec = 1_800, final = true), sync)
+        val last = CastProgressWrite(ME.accountId, "film", positionSec = 900, durationSec = 1_800, final = true)
+        assertFalse(sendCastProgress(last, { throw IOException("no answer") }, server.api::postProgress, sync))
+        assertTrue(bodies.isEmpty())
         assertTrue(sync.hasUnsent("film"))
         // A write while the TV plays: not kept.
         keepForLater(CastProgressWrite(ME.accountId, "other", positionSec = 60, durationSec = 1_800, final = false), sync)
