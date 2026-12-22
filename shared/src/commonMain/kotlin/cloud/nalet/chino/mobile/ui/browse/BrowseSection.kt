@@ -3,6 +3,8 @@ package cloud.nalet.chino.mobile.ui.browse
 import cloud.nalet.chino.mobile.ui.components.CardMenu
 import kotlinx.coroutines.launch
 import cloud.nalet.chino.mobile.ui.components.CardStatusMarks
+import cloud.nalet.chino.mobile.ui.components.YearAndRating
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.graphics.RectangleShape
 
 import cloud.nalet.chino.mobile.ui.theme.ChinoBg
@@ -445,28 +447,7 @@ private fun BrowseCard(
                 overflow = TextOverflow.Ellipsis,
                 style = ChinoHeading,
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item.year?.let {
-                    Text(
-                        it.toString(),
-                        color = ChinoMuted,
-                        fontSize = 12.sp,
-                    )
-                }
-                item.rating?.let { r ->
-                    if (item.year != null) {
-                        Text("•", color = ChinoMuted, fontSize = 12.sp)
-                    }
-                    Text(
-                        text = ((r * 10).toInt() / 10.0).toString(),
-                        color = ChinoCloudBlue,
-                        fontSize = 12.sp,
-                    )
-                }
-            }
+            YearAndRating(item.year, item.rating, LocalTextStyle.current.copy(fontSize = 12.sp), gap = 8.dp)
         }
     }
 }

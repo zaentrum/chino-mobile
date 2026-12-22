@@ -20,6 +20,7 @@ import cloud.nalet.chino.mobile.ui.components.TITLE_ACTION_GAP
 import cloud.nalet.chino.mobile.ui.components.TitleActionButton
 import cloud.nalet.chino.mobile.ui.components.TRAILER_ICON
 import cloud.nalet.chino.mobile.ui.components.WatchedButton
+import cloud.nalet.chino.mobile.ui.components.YearAndRating
 import cloud.nalet.chino.mobile.ui.downloads.OfflineSeriesSummary
 import cloud.nalet.chino.mobile.ui.downloads.SeriesDownloadSummary
 import cloud.nalet.chino.mobile.ui.downloads.InformationBanner
@@ -1615,22 +1616,7 @@ internal fun SimilarCard(
             )
             // year • rating, rating in blue — matches web MediaCard.tsx
             // L222-230 (the same card "More like this" reuses on web).
-            val ratingText = item.rating?.let { ((it * 10).toInt() / 10.0).toString() }
-            if (item.year != null || ratingText != null) {
-                Row(
-                    modifier = Modifier.padding(top = words.gap),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    item.year?.let {
-                        Text(it.toString(), color = ChinoMuted, style = words.line)
-                    }
-                    ratingText?.let {
-                        if (item.year != null) Text("•", color = ChinoMuted, style = words.line)
-                        Text(it, color = ChinoCloudBlue, style = words.line)
-                    }
-                }
-            }
+            YearAndRating(item.year, item.rating, words.line, gap = 6.dp, modifier = Modifier.padding(top = words.gap))
         }
     }
 }

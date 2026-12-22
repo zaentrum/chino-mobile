@@ -1061,24 +1061,7 @@ fun MediaCard(
             } else {
                 val hasMeta = item.year != null || item.rating != null
                 if (hasMeta) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        item.year?.let {
-                            Text(it.toString(), color = ChinoMuted, style = words.line)
-                        }
-                        item.rating?.let { r ->
-                            if (item.year != null) {
-                                Text("•", color = ChinoMuted, style = words.line)
-                            }
-                            Text(
-                                text = ((r * 10).toInt() / 10.0).toString(),
-                                color = ChinoCloudBlue,
-                                style = words.line,
-                            )
-                        }
-                    }
+                    YearAndRating(item.year, item.rating, words.line, gap = 8.dp)
                 } else if (credit != null) {
                     // Hold the meta line's height so the credit lines align.
                     Box(modifier = Modifier.height(20.dp))
