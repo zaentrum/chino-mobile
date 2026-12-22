@@ -13,7 +13,12 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.auth.StreamTokenManager
+import cloud.nalet.chino.mobile.data.play.PlaySession
+import cloud.nalet.chino.mobile.data.play.SessionState
 import cloud.nalet.chino.mobile.feedback.backgroundFailures
+import cloud.nalet.chino.mobile.ui.components.Toast
+import cloud.nalet.chino.mobile.ui.components.ToastKind
+import cloud.nalet.chino.mobile.ui.player.stoppedSentence
 import com.google.android.gms.cast.CastStatusCodes
 import com.google.android.gms.cast.MediaError
 import com.google.android.gms.cast.MediaInfo
@@ -42,6 +47,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -160,7 +166,29 @@ internal object ChinoCast {
         write = ::write,
         askStatus = ::askStatus,
     )
-    private val bridge = CastPlaybackBridge(reporter, statusSeen = ::statusSeen, errorSeen = { lastError = it })
+    /** The cast's play session: the TV's, opened by the phone. */
+    private val play = CastPlay(
+        open = { itemId, extraId, screen ->
+            (container ?: error("casting is not attached")).playSessions.cast(itemId, extraId, screen)
+        },
+        now = ::currentTimeMillis,
+    )
+    private var playWatch: Job? = null
+
+    /** What the screens read of it: at the limit of streams they ask. */
+    val playSession: StateFlow<PlaySession?> get() = play.session
+
+    /** Nothing is cast after all: the viewer cancelled at the limit. */
+    fun endPlaySession() {
+        play.end()
+    }
+
+    private val bridge = CastPlaybackBridge(
+        reporter,
+        statusSeen = ::statusSeen,
+        errorSeen = { lastError = it },
+        positionSeen = { play.at((it / 1000L).toInt()) },
+    )
     private val loader = CastLoader(
         writer = ::awaitWriter,
         token = ::tvToken,
@@ -220,7 +248,22 @@ internal object ChinoCast {
             }
         }
         watchTheAppInFront()
+        watchTheStream()
         start()
+    }
+
+    /** The cast's stream stopped by an admin, or from another device: said,
+     *  and casting stops; nothing starts it again. */
+    private fun watchTheStream() {
+        if (playWatch != null) return
+        playWatch = scope.launch {
+            play.session.collectLatest { held ->
+                val stopped = held?.state?.first { it is SessionState.Stopped } as? SessionState.Stopped
+                    ?: return@collectLatest
+                container?.toasts?.tryEmit(Toast(stoppedSentence(stopped.by, stopped.name), ToastKind.Information))
+                stopCasting()
+            }
+        }
     }
 
     /** The app comes to the front with a title of this phone's on the TV and
@@ -371,6 +414,7 @@ internal object ChinoCast {
         lastSeen = null
         intent = null
         oursOnTv = false
+        play.end()
         _state.update { it.copy(connected = false, connecting = false, device = null, hasMedia = false) }
         pending?.result?.complete(CastAnswer.Ended)
         keepAliveChanged()
@@ -423,6 +467,8 @@ internal object ChinoCast {
         if (result is CastLoadResult.Failed) {
             if (result.endsCasting) fail(result.failure) else _failure.value = result.failure
         }
+        // Nothing of this phone's on the TV after all: its stream ends.
+        if (result != CastLoadResult.Playing && !oursOnTv && busy == 0) play.end()
         result
     }.await()
 
@@ -477,7 +523,13 @@ internal object ChinoCast {
             val seen = lastSeen
             val playsAgain = seen != null && seen.first == tag.load && seen.second == false && meant == true
             if (load == null && (seen == null || seen.first != tag.load || playsAgain)) renew()
+            play.seen(tag.itemId, tag.extraId, paused = meant == false, positionSec = (status.positionMs / 1000L).toInt())
         }
+        // The title played to its end or was stopped on the TV, or the TV
+        // plays something else: this phone streams nothing to it now.
+        val over = status.state == RemotePlayerState.Idle &&
+            (status.idleReason == RemoteIdleReason.Finished || status.idleReason == RemoteIdleReason.Canceled)
+        if (load == null && busy == 0 && (over || (on && !ours))) play.end()
         lastSeen = tag?.let { it.load to meant }
         keepAliveChanged()
         // A title of this phone's stopped on the TV with an error, no load
@@ -513,6 +565,7 @@ internal object ChinoCast {
             atMs = atMs,
             playing = base?.playing ?: true,
             activeTrackIds = base?.activeTrackIds.orEmpty(),
+            extraId = tag.extraId,
         )
         recovering = true
         scope.launch {
@@ -567,7 +620,10 @@ internal object ChinoCast {
         } else {
             reporter.letGoUnwritten(accountId)
         }
+        // Its stream ends with the account's own sign-in, while it has one.
+        val ending = play.end()
         stopCasting()
+        withTimeoutOrNull(LEAVE_WRITE_WAIT_MS) { ending?.join() }
         device
     }
 
@@ -676,12 +732,14 @@ internal object ChinoCast {
     private suspend fun awaitWriter(): CastWriter? =
         writer.value ?: withTimeoutOrNull(WRITER_WAIT_MS) { writer.filterNotNull().first() }
 
-    /** A token for the TV's links: one that lives as long as a token is
-     *  minted for, near enough ([StreamTokenManager.validFor]); [fresh], the
-     *  current one turned down, minted anew. */
-    private suspend fun tvToken(fresh: Boolean): CastToken {
+    /** A token for the TV's links: the pass of the cast's play session
+     *  ([CastPlay]); where there is none, a stream token that lives as long
+     *  as one is minted for, near enough ([StreamTokenManager.validFor]) -
+     *  minted anew where the current one was turned down. */
+    private suspend fun tvToken(ask: CastAsk): CastToken {
+        play.pass(ask, _state.value.device ?: UNNAMED_CAST_DEVICE)?.let { return it }
         val tokens = container?.streamTokenManager ?: error("casting is not attached")
-        if (fresh) tokens.invalidate()
+        if (ask.fresh) tokens.invalidate()
         val life = StreamTokenManager.TOKEN_LIFE_MS - StreamTokenManager.SLACK_MS
         val token = tokens.validFor(life)
         return CastToken(token, currentTimeMillis() + life)

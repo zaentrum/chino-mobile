@@ -142,6 +142,8 @@ internal class CastPlaybackBridge(
     private val reporter: CastProgressReporter,
     private val statusSeen: (RemoteMediaStatus) -> Unit = {},
     private val errorSeen: (MediaError) -> Unit = {},
+    /** Each tick of the TV's position while it plays. */
+    private val positionSeen: (positionMs: Long) -> Unit = {},
 ) : RemotePlaybackListener {
     var playback: RemotePlayback? = null
         private set
@@ -173,7 +175,10 @@ internal class CastPlaybackBridge(
         statusSeen(status)
     }
 
-    override fun onProgress(positionMs: Long, durationMs: Long) = reporter.onProgress(positionMs, durationMs)
+    override fun onProgress(positionMs: Long, durationMs: Long) {
+        reporter.onProgress(positionMs, durationMs)
+        positionSeen(positionMs)
+    }
 
     override fun onError(error: MediaError) = errorSeen(error)
 }

@@ -93,8 +93,9 @@ class PlayerSessionTest {
         runCurrent()
         endAnswer = CompletableDeferred()
 
+        player.end()
         backgroundScope.launch {
-            player.end()?.join()
+            player.awaitEnded()
             calls += "cast"
         }
         runCurrent()

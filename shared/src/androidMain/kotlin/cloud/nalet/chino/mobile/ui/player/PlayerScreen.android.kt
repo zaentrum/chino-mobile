@@ -679,6 +679,7 @@ actual class PlayerScreen actual constructor(
             casting != null -> CastStarting(
                 state = ready!!,
                 handoff = casting,
+                beforeLoad = play::awaitEnded,
                 onBack = close,
                 onHome = { nav.replaceAll(MainShellScreen()) },
                 onPlaying = closeByItself,
@@ -2536,6 +2537,8 @@ private fun PlaybackSurface(
 private fun CastStarting(
     state: PlayState,
     handoff: CastHandoff,
+    /** The player's own play session is ended first. */
+    beforeLoad: suspend () -> Unit,
     onBack: () -> Unit,
     onHome: () -> Unit,
     onPlaying: () -> Unit,
@@ -2578,6 +2581,7 @@ private fun CastStarting(
         } else {
             asPlayedHere
         }
+        beforeLoad()
         when (val r = ChinoCast.load(input)) {
             CastLoadResult.Playing -> onPlaying()
             is CastLoadResult.Failed -> onHereAgain(
@@ -2591,6 +2595,21 @@ private fun CastStarting(
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         CircularProgressIndicator(color = ChinoCloudBlue, modifier = Modifier.align(Alignment.Center))
         TopBar(title = state.title, onBack = onBack, onHome = onHome)
+    }
+    // At the limit of streams the cast asks as a player does.
+    val held by ChinoCast.playSession.collectAsState()
+    val standing = held?.state?.collectAsState()?.value
+    held?.let { cast ->
+        if (standing is SessionState.Busy) {
+            PlayingElsewhereDialog(
+                busy = standing,
+                stop = cast::stopOther,
+                onCancel = {
+                    ChinoCast.endPlaySession()
+                    onBack()
+                },
+            )
+        }
     }
 }
 

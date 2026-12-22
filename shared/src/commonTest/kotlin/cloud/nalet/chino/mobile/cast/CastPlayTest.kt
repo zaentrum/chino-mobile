@@ -1,0 +1,175 @@
+package cloud.nalet.chino.mobile.cast
+
+import cloud.nalet.chino.mobile.data.api.ApiStatusException
+import cloud.nalet.chino.mobile.data.play.OpenPlaySession
+import cloud.nalet.chino.mobile.data.play.OpenedPlaySession
+import cloud.nalet.chino.mobile.data.play.PlayBeat
+import cloud.nalet.chino.mobile.data.play.PlayDevice
+import cloud.nalet.chino.mobile.data.play.PlayOpenings
+import cloud.nalet.chino.mobile.data.play.PlaySession
+import cloud.nalet.chino.mobile.data.play.PlaySessionPort
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The cast's play session: a screen of its own, opened by the phone, whose
+ *  pass signs the TV's links. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class CastPlayTest {
+    private val calls = mutableListOf<String>()
+    private var openRefused: ApiStatusException? = null
+    private var beatRefused: ApiStatusException? = null
+
+    private val port = object : PlaySessionPort {
+        private var opened = 0
+        override suspend fun open(body: OpenPlaySession): OpenedPlaySession {
+            calls += "open ${body.itemId} on ${body.device.name}"
+            openRefused?.let { throw it }
+            opened++
+            return OpenedPlaySession("s$opened", "pass-$opened")
+        }
+
+        override suspend fun beat(id: String, body: PlayBeat) {
+            calls += "beat $id ${body.itemId} ${body.state} ${body.positionSec}"
+            beatRefused?.let { throw it }
+        }
+
+        override suspend fun end(id: String) {
+            calls += "end $id"
+        }
+    }
+
+    private val openings = PlayOpenings()
+
+    private fun TestScope.cast() = CastPlay(
+        open = { itemId, extraId, screen ->
+            PlaySession(
+                port, "play", { PlayDevice("d/cast", screen, "tv") }, "c", backgroundScope, openings,
+                { testScheduler.currentTime }, itemId, extraId,
+            )
+        },
+        now = { testScheduler.currentTime },
+    )
+
+    private fun viewer(itemId: String = "m1", fresh: Boolean = false) = CastAsk(itemId, null, fresh, byViewer = true)
+    private fun byItself(itemId: String = "m1", fresh: Boolean = false) = CastAsk(itemId, null, fresh, byViewer = false)
+
+    private fun stoppedByAnAdmin() =
+        ApiStatusException(410, "/api/v1/play/sessions", "session_ended", body = """{"error":"session_ended","by":"admin"}""")
+
+    @Test
+    fun theTvIsAScreenOfItsOwnAndItsLinksCarryThePass() = runTest {
+        val token = cast().pass(viewer(), "Living Room")
+
+        assertEquals(listOf("open m1 on Living Room"), calls)
+        assertEquals(CastToken("pass-1", LIFE_MS), token)
+    }
+
+    @Test
+    fun aRecentSessionGoesOnAndAnOldOneIsOpenedAnew() = runTest {
+        val cast = cast()
+        cast.pass(viewer("m1"), "TV")
+        assertEquals("pass-1", cast.pass(viewer("m2"), "TV")?.token)
+        runCurrent()
+        assertEquals("beat s1 m2 playing null", calls.last())
+
+        advanceTimeBy(CAST_RENEWAL_MIN_GAIN_MS)
+        calls.clear()
+        assertEquals("pass-2", cast.pass(byItself("m2"), "TV")?.token)
+        assertTrue("end s1" in calls && "open m2 on TV" in calls)
+    }
+
+    @Test
+    fun aStoppedStreamIsStartedAgainByTheViewerAlone() = runTest {
+        val cast = cast()
+        cast.pass(viewer(), "TV")
+        beatRefused = stoppedByAnAdmin()
+        calls.clear()
+
+        // The TV's link is refused: the session is asked, and says stopped.
+        assertFailsWith<CastGivenUp> { cast.pass(byItself(fresh = true), "TV") }
+        assertFailsWith<CastGivenUp> { cast.pass(byItself(), "TV") }
+        assertEquals(listOf("beat s1 m1 playing null"), calls)
+
+        beatRefused = null
+        assertEquals("pass-2", cast.pass(viewer(), "TV")?.token)
+    }
+
+    @Test
+    fun aRefusedLinkWithASessionThatStandsGetsANewPass() = runTest {
+        val cast = cast()
+        cast.pass(viewer(), "TV")
+
+        assertEquals("pass-2", cast.pass(byItself(fresh = true), "TV")?.token)
+    }
+
+    @Test
+    fun atTheLimitTheViewerIsAskedAndThePhoneByItselfWaitsForNobody() = runTest {
+        openRefused = ApiStatusException(409, "/api/v1/play/sessions", "too_many_streams", body = """{"error":"too_many_streams","maxStreams":1}""")
+        val cast = cast()
+        val viewers = async { cast.pass(viewer(), "TV") }
+        runCurrent()
+        assertFalse(viewers.isCompleted)
+
+        openRefused = null
+        cast.session.value!!.stopOther("other")
+        assertEquals("pass-1", viewers.await()?.token)
+
+        openRefused = ApiStatusException(409, "/api/v1/play/sessions", "too_many_streams")
+        advanceTimeBy(CAST_RENEWAL_MIN_GAIN_MS)
+        assertFailsWith<IllegalStateException> { cast.pass(byItself(), "TV") }
+    }
+
+    @Test
+    fun theViewerWhoCancelsAtTheLimitCastsNothing() = runTest {
+        openRefused = ApiStatusException(409, "/api/v1/play/sessions", "too_many_streams")
+        val cast = cast()
+        val viewers = async { runCatching { cast.pass(viewer(), "TV") } }
+        runCurrent()
+
+        cast.end()
+        runCurrent()
+
+        assertTrue(viewers.await().exceptionOrNull() is CastGivenUp)
+    }
+
+    @Test
+    fun aServerWithoutSessionsSignsAsBefore() = runTest {
+        openRefused = ApiStatusException(404, "/api/v1/play/sessions")
+
+        assertNull(cast().pass(viewer(), "TV"))
+    }
+
+    @Test
+    fun theBeatSaysWhatTheTvPlaysAndTheEndIsTold() = runTest {
+        val cast = cast()
+        cast.pass(viewer(), "TV")
+        cast.seen("m1", null, paused = true, positionSec = 90)
+        advanceTimeBy(31_000)
+        assertEquals("beat s1 m1 paused 90", calls.last())
+
+        cast.seen("m1", null, paused = false, positionSec = 100)
+        cast.at(125)
+        advanceTimeBy(30_000)
+        assertEquals("beat s1 m1 playing 125", calls.last())
+
+        cast.end()
+        runCurrent()
+
+        assertEquals("end s1", calls.last())
+        assertNull(cast.session.value)
+    }
+
+    private companion object {
+        const val LIFE_MS = 6L * 60 * 60 * 1000 - 5L * 60 * 1000
+    }
+}

@@ -97,6 +97,17 @@ class CastPlaybackBridgeTest {
     }
 
     @Test
+    fun eachTickOfTheTvsPositionIsHeardForTheStreamsBeat() {
+        val ticks = mutableListOf<Long>()
+        val heard = CastPlaybackBridge(reporter, positionSeen = { ticks += it })
+        val tv = FakeRemoteMediaClient()
+        heard.attach(tv)
+        tv.tick(615_000)
+        tv.tick(616_000)
+        assertEquals(listOf(615_000L, 616_000L), ticks)
+    }
+
+    @Test
     fun theScreensHearEachStatusAndError() {
         val tv = FakeRemoteMediaClient()
         bridge.attach(tv)

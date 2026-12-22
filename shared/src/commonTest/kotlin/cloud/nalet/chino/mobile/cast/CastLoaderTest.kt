@@ -94,12 +94,14 @@ class CastLoaderTest {
     private var loadIds = 0
     private val loading = mutableListOf<Triple<String, String, Long>>()
     private val floors = mutableListOf<Long?>()
+    private val asks = mutableListOf<CastAsk>()
 
     private val loader = CastLoader(
         writer = { writer },
-        token = { fresh ->
+        token = { ask ->
+            asks += ask
             mintFails?.let { throw it }
-            if (fresh || minted == 0) minted++
+            if (ask.fresh || minted == 0) minted++
             CastToken("t$minted", clock + LIFE_MS)
         },
         fetchMaster = { url ->
@@ -341,6 +343,42 @@ class CastLoaderTest {
         assertNull(loader.recover(tv, CastStoppedAt("m1", 1_234_000, playing = false, activeTrackIds = emptyList()), CastErrorReport(detailedCode = 905)))
         assertEquals("t2", tv.reloads.single().token.token)
         assertEquals(false, tv.reloads.single().autoplay)
+    }
+
+    @Test
+    fun aLinkRefusedAsItsSessionEndedGetsANewPass() = runTest {
+        tv.content = "https://media.example.com/api/v1/items/m1/play/master.m3u8?stream=t0&caps=avc:1080,aac"
+        server = { url -> if ("stream=t0" in url) MasterFetch.Answered(410, "") else MasterFetch.Answered(200, MASTER) }
+        minted = 1
+        assertNull(loader.recover(tv, CastStoppedAt("m1", 1_234_000, playing = true, activeTrackIds = emptyList()), CastErrorReport(detailedCode = 905)))
+        assertEquals("t2", tv.reloads.single().token.token)
+
+        server = { url -> if ("stream=t2" in url) MasterFetch.Answered(410, "") else MasterFetch.Answered(200, MASTER) }
+        assertEquals(CastLoadResult.Playing, loader.load(tv, input(restart = true)))
+        assertTrue("stream=t3" in tv.loads.single().contentUrl)
+    }
+
+    @Test
+    fun aLoadSaysWhatItIsForAndWhetherTheViewerAskedForIt() = runTest {
+        loader.load(tv, input())
+        tv.content = "https://media.example.com/api/v1/items/m1/play/master.m3u8?stream=t1&caps=avc:1080,aac"
+        loader.recover(tv, CastStoppedAt("m1", 1_234_000, playing = true, activeTrackIds = emptyList(), extraId = "x1"), CastErrorReport(detailedCode = 315))
+        assertEquals(
+            listOf(CastAsk("m1", null, fresh = false, byViewer = true), CastAsk("m1", "x1", fresh = false, byViewer = false)),
+            asks,
+        )
+    }
+
+    @Test
+    fun aStoppedCastLoadsNothingAndIsNoFailureOfTheTvs() = runTest {
+        mintFails = CastGivenUp()
+        assertEquals(CastLoadResult.Ended, loader.load(tv, input()))
+        tv.content = "https://media.example.com/api/v1/items/m1/play/master.m3u8?stream=t0&caps=avc:1080,aac"
+        assertNull(loader.recover(tv, CastStoppedAt("m1", 1_234_000, playing = true, activeTrackIds = emptyList()), CastErrorReport(detailedCode = 315)))
+        tv.status = ours(RemotePlayerState.Playing, 600_000, linksExpireAtMs = clock + 3_600_000)
+        assertEquals(CastRenewal.NotNeeded, loader.renewLinks(tv))
+        assertTrue(tv.loads.isEmpty())
+        assertTrue(tv.reloads.isEmpty())
     }
 
     @Test

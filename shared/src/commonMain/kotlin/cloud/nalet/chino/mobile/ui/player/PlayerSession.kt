@@ -1,5 +1,6 @@
 package cloud.nalet.chino.mobile.ui.player
 
+import cloud.nalet.chino.mobile.data.play.PLAY_OPEN_LIMIT_MS
 import cloud.nalet.chino.mobile.data.play.PlaySession
 import cloud.nalet.chino.mobile.data.play.SessionState
 import kotlinx.coroutines.Job
@@ -7,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** A player that stopped on a link refused as its session's end is loaded
  *  again this often in a row; then it gives up. */
@@ -57,7 +59,15 @@ internal class PlayerSession(
 
     /** The player is left, goes to a TV or plays from the phone: ends the
      *  session. The job is done once the server was told; null with none. */
-    fun end(): Job? = _session.getAndUpdate { null }?.close()
+    fun end(): Job? = _session.getAndUpdate { null }?.close()?.also { ending = it }
+
+    private var ending: Job? = null
+
+    /** Once the server was told of the last [end], or after a while without
+     *  an answer: a cast opens its session only then. */
+    suspend fun awaitEnded() {
+        withTimeoutOrNull(PLAY_OPEN_LIMIT_MS) { ending?.join() }
+    }
 
     /** For the next player screen, which plays on in it; this one no longer
      *  ends it. Null where there is no open session to hand on. */
