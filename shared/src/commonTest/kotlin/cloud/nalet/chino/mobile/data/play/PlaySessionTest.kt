@@ -145,6 +145,28 @@ class PlaySessionTest {
     }
 
     @Test
+    fun aBeatAnsweredAfterThePlayerWasLeftOpensNothing() = runTest {
+        val answer = CompletableDeferred<Unit>()
+        val s = session()
+        after(20_000)
+        port.onBeat = {
+            answer.await()
+            throw sessionEnded("timeout")
+        }
+        after(10_000)
+
+        // The viewer leaves while that beat is on its way.
+        s.close()
+        runCurrent()
+        answer.complete(Unit)
+        after(1_000)
+
+        assertEquals(1, port.opened.size)
+        assertEquals(listOf("s1"), port.ended)
+        assertEquals(SessionState.Closed, s.state.value)
+    }
+
+    @Test
     fun anOpeningSlowerThan5SecondsIsNotWaitedForAndEndedWhenItComes() = runTest {
         val answer = CompletableDeferred<OpenedPlaySession>()
         port.onOpen = { answer.await() }

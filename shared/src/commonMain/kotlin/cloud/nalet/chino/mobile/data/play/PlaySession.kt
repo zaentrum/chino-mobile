@@ -338,6 +338,7 @@ class PlaySession internal constructor(
      *  while the app is hidden: a first opening waits for it, and one in place
      *  of a lost session leaves the player on the stream token until then. */
     private suspend fun openNow(again: Boolean = false) {
+        if (closed) return
         if (away) {
             if (again) seeking = true else owed = true
             _state.value = if (again) SessionState.None else SessionState.Opening
@@ -350,7 +351,7 @@ class PlaySession internal constructor(
         opening = openings.next(screen.id)
         leftSinceAsked = away
         val body = OpenPlaySession(kind, wanted.itemId, wanted.extraId, screen, client)
-        val attempt = scope.async { runCatching { askAgain(mayAsk = { !away }) { port.open(body) } } }
+        val attempt = scope.async { runCatching { askAgain(mayAsk = { !away && !closed }) { port.open(body) } } }
         val outcome = withTimeoutOrNull(PLAY_OPEN_LIMIT_MS) { attempt.await() }
         if (outcome == null) {
             // Too slow to wait for: ended once it is there.
@@ -432,6 +433,9 @@ class PlaySession internal constructor(
                 height = report.height,
             )
             val refusal = runCatching { inTime { port.beat(open.id, body) } }.exceptionOrNull()
+            // Left while the beat was out: its answer is of a session that is
+            // no longer anyone's, and opens nothing.
+            if (closed) return@withLock
             val status = (refusal as? ApiStatusException)?.status
             when {
                 refusal == null -> {
