@@ -55,14 +55,56 @@ class PlayerSessionTest {
     private val openings = PlayOpenings()
 
     private fun TestScope.player(handed: PlaySession? = null) = PlayerSession(
-        open = { itemId, extraId ->
+        open = { itemId, extraId, hidden ->
             PlaySession(
                 port, "play", { PlayDevice("d", "Pocket", "phone") }, "c", backgroundScope, openings,
-                { testScheduler.currentTime }, itemId, extraId,
+                { testScheduler.currentTime }, itemId, extraId, hidden = hidden,
             )
         },
         handed = handed,
     )
+
+    @Test
+    fun aSessionFirstAskedForWhileHiddenIsNotOpenedAndSaysNothingUntilBack() = runTest {
+        val player = player()
+        // The title was still loading as the app was put away.
+        player.away(true)
+        val session = player.of("one", null)
+        runCurrent()
+        advanceTimeBy(300_000)
+        runCurrent()
+
+        assertEquals(emptyList(), calls)
+        assertEquals(SessionState.Opening, session.state.value)
+
+        player.away(false)
+        runCurrent()
+
+        assertEquals(listOf("open one"), calls)
+        assertEquals("pass-1", session.pass())
+    }
+
+    @Test
+    fun betweenTwoEpisodesNothingIsOpenedWhileHidden() = runTest {
+        val player = player()
+        val session = player.of("one", null)
+        runCurrent()
+        sessionUnknown = true
+        session.check()
+        sessionUnknown = false
+        calls.clear()
+
+        // The next episode of a lost session is an opening of its own.
+        player.away(true)
+        player.of("two", null)
+        advanceTimeBy(300_000)
+        runCurrent()
+        assertEquals(emptyList(), calls)
+
+        player.away(false)
+        runCurrent()
+        assertEquals(listOf("open two"), calls)
+    }
 
     @Test
     fun theNextEpisodeKeepsTheSessionAndNamesItself() = runTest {

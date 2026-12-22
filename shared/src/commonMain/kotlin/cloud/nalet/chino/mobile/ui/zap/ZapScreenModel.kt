@@ -85,7 +85,10 @@ class ZapScreenModel(
     private val caps: String = zapCodecCaps()
 
     /** The visit's play session: cards that stream open one. */
-    private val play = ZapPlay(PlayerSession(open = { itemId, _ -> container.playSessions.zap(itemId) }), { token })
+    private val play = ZapPlay(
+        PlayerSession(open = { itemId, _, hidden -> container.playSessions.zap(itemId, hidden) }),
+        { token },
+    )
     val playSession: StateFlow<PlaySession?> = play.session
 
     private val _refused = MutableStateFlow<PlaybackFailure?>(null)

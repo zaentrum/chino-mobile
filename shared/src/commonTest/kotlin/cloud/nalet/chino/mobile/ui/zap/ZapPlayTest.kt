@@ -51,10 +51,10 @@ class ZapPlayTest {
 
     private fun TestScope.zap() = ZapPlay(
         visit = PlayerSession(
-            open = { itemId, extraId ->
+            open = { itemId, extraId, hidden ->
                 PlaySession(
                     port, "zap", { PlayDevice("d", "Pocket", "phone") }, "c", backgroundScope, PlayOpenings(),
-                    { testScheduler.currentTime }, itemId, extraId,
+                    { testScheduler.currentTime }, itemId, extraId, hidden = hidden,
                 )
             },
         ),

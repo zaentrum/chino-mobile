@@ -103,7 +103,7 @@ actual class PlayerScreen actual constructor(
         // kept across the episodes, ended as the player is left.
         val play = remember {
             PlayerSession(
-                open = { id, extra -> container.playSessions.play(id, extra) },
+                open = { id, extra, hidden -> container.playSessions.play(id, extra, hidden) },
                 handed = handedSession.also { handedSession = null },
             )
         }

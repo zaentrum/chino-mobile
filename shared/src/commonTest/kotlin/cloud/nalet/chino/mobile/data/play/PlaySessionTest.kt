@@ -584,6 +584,43 @@ class PlaySessionTest {
     }
 
     @Test
+    fun aStreamStoppedFromTheDialogWhileHiddenIsFollowedByAnOpeningOnlyOnceBack() = runTest {
+        port.onOpen = { if (port.ended.isEmpty()) throw refused(409, "too_many_streams", twoStreams) else OpenedPlaySession("mine", "pass") }
+        val s = session()
+
+        s.away(true)
+        s.stopOther("a")
+        after(120_000)
+
+        assertEquals(1, port.opened.size)
+        assertEquals(SessionState.Opening, s.state.value)
+
+        s.away(false)
+        runCurrent()
+        assertEquals("pass", s.pass())
+    }
+
+    @Test
+    fun aSessionThatRanOutWhileHiddenIsOpenedAgainOnlyOnceBack() = runTest {
+        val s = session()
+        s.report(PlayReport(paused = false))
+        s.away(true)
+        port.onBeat = { throw sessionEnded("timeout") }
+
+        after(300_000)
+
+        // It plays on with the account's stream token.
+        assertEquals(1, port.opened.size)
+        assertNull(s.pass())
+        assertEquals(SessionState.None, s.state.value)
+
+        port.onBeat = {}
+        s.away(false)
+        runCurrent()
+        assertEquals("pass-2", s.pass())
+    }
+
+    @Test
     fun aPlayerThatLeftWhileItOpenedAsksAgainOnReturn() = runTest {
         val answer = CompletableDeferred<OpenedPlaySession>()
         port.onOpen = { if (port.opened.size == 1) answer.await() else OpenedPlaySession("s2", "pass-2") }

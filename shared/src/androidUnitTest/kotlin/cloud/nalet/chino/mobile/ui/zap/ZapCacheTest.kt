@@ -48,8 +48,8 @@ class ZapCacheTest {
     }
     private val play = ZapPlay(
         PlayerSession(
-            open = { itemId, extraId ->
-                PlaySession(port, "zap", { PlayDevice("d", "Pocket", "phone") }, "c", scope, PlayOpenings(), itemId = itemId, extraId = extraId)
+            open = { itemId, extraId, hidden ->
+                PlaySession(port, "zap", { PlayDevice("d", "Pocket", "phone") }, "c", scope, PlayOpenings(), itemId = itemId, extraId = extraId, hidden = hidden)
             },
         ),
         streamToken = { "tok" },

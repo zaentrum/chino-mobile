@@ -35,11 +35,13 @@ class PlaySessions internal constructor(
      *  token is. */
     fun holding(pass: String): PlaySession? = made.value.firstOrNull { it.pass() == pass }
 
-    /** A player's, of a title or one of its extras. */
-    fun play(itemId: String, extraId: String? = null): PlaySession = session("play", itemId, extraId, castTo = null)
+    /** A player's, of a title or one of its extras. [hidden]: the app is not
+     *  in front, and it opens once it is. */
+    fun play(itemId: String, extraId: String? = null, hidden: Boolean = false): PlaySession =
+        session("play", itemId, extraId, castTo = null, hidden = hidden)
 
     /** One visit to Zap's. */
-    fun zap(itemId: String): PlaySession = session("zap", itemId, null, castTo = null)
+    fun zap(itemId: String, hidden: Boolean = false): PlaySession = session("zap", itemId, null, castTo = null, hidden = hidden)
 
     /** A cast's: the screen [castTo] plays the stream by itself, a screen of
      *  its own beside this one. [takesOver]: in place of one of a title it
@@ -47,7 +49,14 @@ class PlaySessions internal constructor(
     fun cast(itemId: String, extraId: String?, castTo: String, takesOver: Boolean = false): PlaySession =
         session("play", itemId, extraId, castTo, takesOver)
 
-    private fun session(kind: String, itemId: String, extraId: String?, castTo: String?, takesOver: Boolean = false): PlaySession =
+    private fun session(
+        kind: String,
+        itemId: String,
+        extraId: String?,
+        castTo: String?,
+        takesOver: Boolean = false,
+        hidden: Boolean = false,
+    ): PlaySession =
         PlaySession(
             port = AccountSessions(api, accountNow(), accountNow, bearerOf),
             kind = kind,
@@ -67,6 +76,7 @@ class PlaySessions internal constructor(
             extraId = extraId,
             server = server,
             takesOver = takesOver,
+            hidden = hidden,
         ).also { session -> made.update { held -> held.filter { it.state.value != SessionState.Closed } + session } }
 }
 

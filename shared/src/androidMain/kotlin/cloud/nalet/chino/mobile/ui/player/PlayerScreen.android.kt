@@ -306,7 +306,7 @@ actual class PlayerScreen actual constructor(
         // the TV is the TV's.
         val play = remember {
             PlayerSession(
-                open = { id, extra -> container.playSessions.play(id, extra) },
+                open = { id, extra, hidden -> container.playSessions.play(id, extra, hidden) },
                 handed = handedSession.also { handedSession = null },
             )
         }

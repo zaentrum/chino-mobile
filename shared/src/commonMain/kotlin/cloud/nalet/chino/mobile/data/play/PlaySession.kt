@@ -129,6 +129,8 @@ class PlaySession internal constructor(
     /** It stands in for one of a title that plays already, so its first
      *  opening is no opening of the title: the limit is not asked about. */
     private val takesOver: Boolean = false,
+    /** The app is not in front as it is made. */
+    hidden: Boolean = false,
 ) {
     private val _state = MutableStateFlow<SessionState>(SessionState.Opening)
     val state: StateFlow<SessionState> = _state.asStateFlow()
@@ -160,7 +162,11 @@ class PlaySession internal constructor(
 
     /** The app is not in front. */
     @Volatile
-    private var away = false
+    private var away = hidden
+
+    /** A first opening held back while the app was hidden. */
+    @Volatile
+    private var owed = false
 
     /** It left since the last opening was asked. */
     @Volatile
@@ -183,13 +189,19 @@ class PlaySession internal constructor(
         }
     }
 
-    /** The next sign of life, or the next try for a lost session. */
+    /** The next sign of life, the next try for a lost session, or the opening
+     *  held back. */
     private suspend fun heard() {
-        if (seeking) reopen() else beat()
+        when {
+            owed -> openOwed()
+            seeking -> reopen()
+            else -> beat()
+        }
     }
 
     /** The app left the front, or is back. While it is away a player that
-     *  plays nothing says nothing; back, it is heard from at once. */
+     *  plays nothing says nothing, and none opens a session; back, it is
+     *  heard from at once. */
     fun away(isAway: Boolean) {
         if (away == isAway) return
         away = isAway
@@ -261,6 +273,15 @@ class PlaySession internal constructor(
         rescheduled.trySend(Unit)
     }
 
+    /** The opening held back, asked for now that the app is in front. */
+    private suspend fun openOwed() {
+        lock.withLock {
+            if (!owed || closed) return
+            openNow()
+        }
+        rescheduled.trySend(Unit)
+    }
+
     /** The next try for a lost session. */
     private suspend fun reopen() {
         lock.withLock {
@@ -307,15 +328,23 @@ class PlaySession internal constructor(
         checkNotNull(withTimeoutOrNull(PLAY_OPEN_LIMIT_MS) { ask() }) { "no answer" }
     }
 
-    /** Under [lock]. [again]: in place of one that was lost. */
+    /** Under [lock]. [again]: in place of one that was lost. Nothing is asked
+     *  while the app is hidden: a first opening waits for it, and one in place
+     *  of a lost session leaves the player on the stream token until then. */
     private suspend fun openNow(again: Boolean = false) {
+        if (away) {
+            if (again) seeking = true else owed = true
+            _state.value = if (again) SessionState.None else SessionState.Opening
+            return
+        }
+        owed = false
         val screen = device()
         val wanted = title.value
         deviceId = screen.id
         opening = openings.next(screen.id)
         leftSinceAsked = away
         val body = OpenPlaySession(kind, wanted.itemId, wanted.extraId, screen, client)
-        val attempt = scope.async { runCatching { askAgain { port.open(body) } } }
+        val attempt = scope.async { runCatching { askAgain(mayAsk = { !away }) { port.open(body) } } }
         val outcome = withTimeoutOrNull(PLAY_OPEN_LIMIT_MS) { attempt.await() }
         if (outcome == null) {
             // Too slow to wait for: ended once it is there.
@@ -419,12 +448,13 @@ class PlaySession internal constructor(
         (refusal as? ApiStatusException)?.retryAfter?.toLongOrNull()?.takeIf { it in 1..10 }?.let { it * 1000L }
 
     /** [ask], and once more after its Retry-After where the server couldn't
-     *  check (503 session_unchecked). */
-    private suspend fun <T> askAgain(ask: suspend () -> T): T = try {
+     *  check (503 session_unchecked), if it [mayAsk] still. */
+    private suspend fun <T> askAgain(mayAsk: () -> Boolean = { true }, ask: suspend () -> T): T = try {
         ask()
     } catch (e: ApiStatusException) {
         val wait = retryAfterMs(e)?.takeIf { e.status == 503 } ?: throw e
         delay(wait)
+        if (!mayAsk()) throw e
         ask()
     }
 

@@ -37,7 +37,8 @@ internal fun afterRefusal(state: SessionState, reloads: Int): AfterRefusal = whe
 /** The play session of one player screen. [handed]: the one of the player
  *  that went on to this one. */
 internal class PlayerSession(
-    private val open: (itemId: String, extraId: String?) -> PlaySession,
+    /** [hidden]: the app is not in front, and the session opens once it is. */
+    private val open: (itemId: String, extraId: String?, hidden: Boolean) -> PlaySession,
     handed: PlaySession? = null,
 ) {
     private val _session = MutableStateFlow(handed)
@@ -57,10 +58,7 @@ internal class PlayerSession(
             return held
         }
         held?.close()
-        return open(itemId, extraId).also {
-            if (away) it.away(true)
-            _session.value = it
-        }
+        return open(itemId, extraId, away).also { _session.value = it }
     }
 
     private fun PlaySession.lasts(itemId: String, extraId: String?): Boolean =
