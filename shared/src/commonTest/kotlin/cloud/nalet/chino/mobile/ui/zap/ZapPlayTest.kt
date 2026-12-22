@@ -107,6 +107,23 @@ class ZapPlayTest {
     }
 
     @Test
+    fun aVisitWhoseFirstCardIsGoneOpensForTheNextOne() = runTest {
+        openRefused = ApiStatusException(404, "/api/v1/play/sessions", "title_not_found")
+        val zap = zap()
+        assertEquals(SessionState.Missing, zap.open("gone"))
+        zap.show("gone")
+        runCurrent()
+        assertEquals(listOf("open zap gone"), calls)
+
+        openRefused = null
+        zap.show("m2")
+        runCurrent()
+
+        assertEquals(listOf("open zap gone", "open zap m2"), calls)
+        assertEquals(signed("pass-1"), zap.link(master))
+    }
+
+    @Test
     fun aCardPausedBeforeTheSessionWasThereIsSaidAsPaused() = runTest {
         val zap = zap()
         // The app paused while the feed was still loading.

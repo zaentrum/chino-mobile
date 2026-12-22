@@ -62,7 +62,14 @@ internal class ZapPlay(
 
     /** The card that plays now. */
     fun show(itemId: String) {
-        session.value?.show(itemId)
+        val held = session.value ?: return
+        // The card it was opened with is gone from the server: another card's
+        // is opened, so that the visit does not go on without one.
+        if (held.state.value == SessionState.Missing && !held.isOf(itemId, null)) {
+            visit.of(itemId, null).also { opened -> said?.let(opened::report) }
+        } else {
+            held.show(itemId)
+        }
     }
 
     fun report(positionSec: Int, paused: Boolean) {
