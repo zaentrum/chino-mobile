@@ -181,6 +181,10 @@ class PlaySession internal constructor(
     @Volatile
     private var leftSinceAsked = false
 
+    /** A newer opening of this device took the place of the last one asked. */
+    @Volatile
+    private var overtaken = false
+
     private var beatMs = PLAY_BEAT_SECONDS * 1000L
     private var waitMs = beatMs
     private var lostMs = PLAY_RETRY_MS
@@ -216,7 +220,9 @@ class PlaySession internal constructor(
     private suspend fun heard() {
         when {
             owed -> openOwed()
-            seeking -> reopen()
+            // Overtaken: asked again only while it plays and is in front,
+            // or two that both rest would take the place from each other.
+            seeking -> if (!overtaken || (!away && !reported.paused)) reopen()
             else -> beat()
         }
     }
@@ -423,12 +429,16 @@ class PlaySession internal constructor(
             waitMs = beatMs
             failedBeats = 0
             seeking = false
+            overtaken = false
             // Left meanwhile: close() ends it, under the same lock.
             _state.value = SessionState.Open(opened.id, opened.stream, now())
             learnt(true)
         }.onFailure { e ->
             val refusal = e as? ApiStatusException
+            overtaken = refusal?.status == 410 && playAnswer<SessionEnded>(refusal.body)?.by == "self"
             when {
+                // Shows nothing and ends nothing: asked again after a pause.
+                overtaken -> lose()
                 refusal?.status == 409 && refusal.serverMessage == "too_many_streams" -> {
                     learnt(true)
                     // The limit is asked about where a title is opened, never
