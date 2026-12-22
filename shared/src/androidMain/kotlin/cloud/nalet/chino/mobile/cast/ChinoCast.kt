@@ -652,8 +652,8 @@ internal object ChinoCast {
      */
     suspend fun leave(accountId: String, writeLast: Boolean): String? = withContext(Dispatchers.Main) {
         if (connectedSession() == null || activeAccountId != accountId) {
-            // A session kept of it is not taken up again.
-            if (activeAccountId == accountId) play.forget()
+            // The session kept of a TV that was lost ends with the sign-in.
+            if (activeAccountId == accountId) withTimeoutOrNull(LEAVE_WRITE_WAIT_MS) { play.endKept()?.join() }
             return@withContext null
         }
         val device = castDeviceInLine(_state.value.device)
@@ -664,7 +664,7 @@ internal object ChinoCast {
             reporter.letGoUnwritten(accountId)
         }
         // Its stream ends with the account's own sign-in, while it has one.
-        val ending = play.end()
+        val ending = play.endKept()
         stopCasting()
         withTimeoutOrNull(LEAVE_WRITE_WAIT_MS) { ending?.join() }
         device

@@ -153,6 +153,23 @@ class CastPlayTest {
     }
 
     @Test
+    fun aSignOutEndsAlsoTheSessionKeptOfATvThatWasLost() = runTest {
+        val cast = cast()
+        cast.pass(viewer(), "TV")
+        runCurrent()
+        cast.disconnected(7)
+        calls.clear()
+
+        cast.endKept()
+        runCurrent()
+
+        assertEquals(listOf("end s1"), calls)
+        calls.clear()
+        restarted()
+        assertEquals(emptyList(), calls)
+    }
+
+    @Test
     fun whatIsKeptStaysWhereTheTvWasLostByAnError() = runTest {
         val cast = cast()
         cast.pass(viewer(), "TV")

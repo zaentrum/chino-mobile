@@ -125,6 +125,13 @@ internal class CastPlay(
         kept.clear()
     }
 
+    /** The viewer's end, or the account leaves: the cast's session ends, also
+     *  one kept of a TV that was lost by an error. */
+    fun endKept(): Job? {
+        resume(url = null, itemId = "", extraId = null, linksExpireAtMs = 0, screen = "")
+        return end()
+    }
+
     /** How the cast's stream was stopped,where someone stopped it, also once
      *  the cast has ended: nothing plays it on by itself, on the phone either. */
     val stopped: SessionState.Stopped?
@@ -208,8 +215,8 @@ internal class CastPlay(
      */
     fun disconnected(error: Int) {
         if (error == 0) {
+            endKept()
             forget()
-            end()
         } else {
             letGo()?.drop()
         }
