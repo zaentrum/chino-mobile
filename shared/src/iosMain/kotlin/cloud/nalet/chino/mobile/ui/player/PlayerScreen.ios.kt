@@ -77,7 +77,7 @@ import platform.UIKit.UIDevice
  */
 /** The session of the player that went on to the next episode, for the
  *  screen that takes its place. */
-private var handedSession: PlaySession? = null
+private val handedSession = HandedSession()
 
 actual class PlayerScreen actual constructor(
     private val itemId: String,
@@ -104,7 +104,7 @@ actual class PlayerScreen actual constructor(
         val play = remember {
             PlayerSession(
                 open = { id, extra, hidden -> container.playSessions.play(id, extra, hidden) },
-                handed = handedSession.also { handedSession = null },
+                handed = handedSession.take(itemId),
             )
         }
         DisposableEffect(play) { onDispose { play.end() } }
@@ -204,7 +204,7 @@ actual class PlayerScreen actual constructor(
                 onHome = { nav.replaceAll(MainShellScreen()) },
                 // Replace, so back from the next episode does not walk the chain.
                 onSwitchItem = { id ->
-                    handedSession = play.handOn()
+                    handedSession.hand(id, play.handOn())
                     nav.replace(PlayerScreen(itemId = id, fromStart = true))
                 },
                 onExtraMissing = {

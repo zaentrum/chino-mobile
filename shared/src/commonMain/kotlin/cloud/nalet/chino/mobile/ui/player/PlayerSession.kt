@@ -34,6 +34,26 @@ internal fun afterRefusal(state: SessionState, reloads: Int): AfterRefusal = whe
     else -> AfterRefusal.Leave
 }
 
+/** A player's session on its way to the screen that takes its place, for the
+ *  title that screen plays. */
+internal class HandedSession {
+    private var held: Pair<String, PlaySession>? = null
+
+    fun hand(itemId: String, session: PlaySession?) {
+        held?.second?.close()
+        held = session?.let { itemId to it }
+    }
+
+    /** The one meant for [itemId]; one meant for another title ends here. */
+    fun take(itemId: String): PlaySession? {
+        val (meant, session) = held ?: return null
+        held = null
+        if (meant == itemId) return session
+        session.close()
+        return null
+    }
+}
+
 /** The play session of one player screen. [handed]: the one of the player
  *  that went on to this one. */
 internal class PlayerSession(

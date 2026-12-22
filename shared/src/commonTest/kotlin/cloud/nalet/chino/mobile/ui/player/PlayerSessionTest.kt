@@ -122,6 +122,25 @@ class PlayerSessionTest {
     }
 
     @Test
+    fun aHandedSessionIsTakenByItsOwnTitleAloneAndElseEnds() = runTest {
+        val handed = HandedSession()
+        val first = player()
+        val session = first.of("one", null)
+        runCurrent()
+
+        handed.hand("two", first.handOn())
+        assertSame(session, handed.take("two"))
+        assertNull(handed.take("two"))
+
+        // The screen it was meant for never came: another title's does.
+        handed.hand("two", session)
+        assertNull(handed.take("three"))
+        runCurrent()
+        assertNull(handed.take("two"))
+        assertEquals(listOf("open one", "end s1"), calls)
+    }
+
+    @Test
     fun leftItEndsTheSession() = runTest {
         val player = player()
         player.of("one", null)
