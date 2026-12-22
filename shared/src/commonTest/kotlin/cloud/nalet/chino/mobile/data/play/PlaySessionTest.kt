@@ -734,6 +734,33 @@ class PlaySessionTest {
     }
 
     @Test
+    fun aPausedPlayerInTheBackgroundOpensNothingEvenWhereALinkOfItsWasRefused() = runTest {
+        val s = session()
+        s.report(PlayReport(paused = true))
+        s.away(true)
+        port.onBeat = { throw sessionEnded("timeout") }
+
+        s.check()
+
+        assertEquals(1, port.opened.size)
+        port.onBeat = {}
+        s.away(false)
+        runCurrent()
+        assertEquals("pass-2", s.pass())
+    }
+
+    @Test
+    fun aRefusedPassIsRenewedAlsoWhereATitlePlaysInTheBackground() = runTest {
+        val s = session()
+        s.report(PlayReport(paused = false))
+        s.away(true)
+
+        s.renewPass()
+
+        assertEquals("pass-2", s.pass())
+    }
+
+    @Test
     fun aPassRenewalCancelledOnItsWayStillTakesTheNewSession() = runTest {
         val s = session()
         val answer = CompletableDeferred<Unit>()
