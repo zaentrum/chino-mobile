@@ -345,6 +345,8 @@ class LockStartAndReturnDrawnTest {
         val c = server.phone(app, "alex", "mia")
         server.codes = emptyMap()
         start(c)
+        // The server said of both that they have no code.
+        waitMovingTheClock { c.accountStore.snapshotBlocking().accounts.all { it.lockSet == false } }
         openAlex()
 
         away(AWAY_MS * 4)
@@ -617,6 +619,21 @@ class LockStartAndReturnDrawnTest {
         assertNull(c.open())
     }
 
+    @Test
+    fun change3_C16_aCodeHalfTypedForTheOneAccountLeftIsGoneAfterFifteenMinutesAway() {
+        start(miaLeft())
+        waitMovingTheClock { onWhosWatching() }
+        compose.onNode(hasText("Mia") and hasClickAction()).performClick()
+        waitMovingTheClock { shown(ENTER_CODE_TITLE) }
+        compose.onNode(hasSetTextAction() and inDialog).performTextInput("48")
+
+        away(AWAY_MS)
+
+        // Who's watching anew: the question and its digits are gone.
+        waitMovingTheClock { !shown(ENTER_CODE_TITLE) }
+        assertTrue(onWhosWatching())
+    }
+
     /** [name] removed on who's watching, its question answered. */
     private fun removeOnWhosWatching(name: String) {
         compose.onNode(hasContentDescription("remove account") and hasAnyAncestor(hasText(name))).performClick()
@@ -656,7 +673,7 @@ class LockStartAndReturnDrawnTest {
         val c = server.phone(app, "alex", "mia")
         server.codes = emptyMap()
         start(c)
-        waitMovingTheClock { onWhosWatching() && server.answersHad(c) }
+        waitMovingTheClock { onWhosWatching() && c.accountStore.snapshotBlocking().accounts.all { it.lockSet == false } }
         removeOnWhosWatching("Mia")
 
         val next = server.again(app)

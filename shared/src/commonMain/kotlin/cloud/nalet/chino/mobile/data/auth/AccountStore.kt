@@ -94,7 +94,11 @@ interface AccountStore {
         /** Who's watching stands alone before the active account: it is not
          *  open ([keepBehindWhosWatching]). */
         val behindWhosWatching: Boolean = false,
-    )
+    ) {
+        /** No account is open: none is active, or who's watching stands
+         *  alone before the one that is. */
+        val nobodyIsOpen: Boolean get() = activeAccount == null || behindWhosWatching
+    }
 
     /** Ktor `Auth` plugin loadTokens hook — runs on dispatcher threads,
      *  blocking IO on the storage is fine here. */

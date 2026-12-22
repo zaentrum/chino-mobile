@@ -145,7 +145,7 @@ fun App(
             // is open without its code where it has one (3.C16): the
             // server's next answer sends the app to who's watching.
             if (start == StartScreen.Downloads) keepOpenedWithoutTheServer(container)
-            BootState(start = start, lockHolds = lockHolds(accts.accounts))
+            BootState(start = start, lockHolds = lockHolds(accts.accounts, accts.nobodyIsOpen))
         }
     }
     // The player tells it how it closed; after it closed by itself, the

@@ -31,8 +31,8 @@ fun WhosWatchingAfterAWhile(navigator: Navigator) {
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         val away = container.awayClock.cameBack() ?: return@LifecycleEventEffect
         if (away < AWAY_MS) return@LifecycleEventEffect
-        val accounts = container.accountStore.snapshotBlocking().accounts
-        if (!lockHolds(accounts)) return@LifecycleEventEffect
+        val now = container.accountStore.snapshotBlocking()
+        if (!lockHolds(now.accounts, now.nobodyIsOpen)) return@LifecycleEventEffect
         if (alreadyAsks(navigator.items)) return@LifecycleEventEffect
         navigator.replaceAll(AccountPickerScreen())
     }
