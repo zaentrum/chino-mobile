@@ -52,6 +52,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -284,7 +285,12 @@ fun AddonProgress(progress: Progress, ago: Ago, modifier: Modifier = Modifier, n
                 if (look.loader) {
                     CircularProgressIndicator(modifier = Modifier.padding(top = 1.dp).size(12.dp), strokeWidth = 1.5.dp, color = ChinoCloudBlue)
                 }
-                if (line.isNotEmpty()) Text(line, color = ChinoFg, fontSize = 12.sp, lineHeight = 17.sp, style = ChinoMono)
+                // English words with numbers in the person's language: read
+                // from left to right whatever the numbers are, or an Arabic
+                // percent sign's mark turns the line round.
+                if (line.isNotEmpty()) {
+                    Text(line, color = ChinoFg, fontSize = 12.sp, lineHeight = 17.sp, style = ChinoMono.copy(textDirection = TextDirection.Ltr))
+                }
             }
         }
         if (facts.isNotEmpty()) {
