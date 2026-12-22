@@ -21,6 +21,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,7 +43,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cloud.nalet.chino.mobile.currentTimeMillis
+import cloud.nalet.chino.mobile.data.addons.actionId
 import cloud.nalet.chino.mobile.data.addons.Ago
+import cloud.nalet.chino.mobile.data.addons.rowKeys
 import cloud.nalet.chino.mobile.data.addons.Card
 import cloud.nalet.chino.mobile.data.addons.CardPlaces
 import cloud.nalet.chino.mobile.data.addons.CardRow
@@ -327,12 +330,15 @@ fun ListRow(item: ListItem, origin: String?, onOpen: OnOpen?, onAction: OnAction
     }
 }
 
-/** `list`: rows of one thing each, up to 50. */
+/** `list`: rows of one thing each, up to 50. Each row is drawn under a key
+ *  of its own ([rowKeys]), so that across a read its open menu and a screen
+ *  reader's place stay with it while rows before it come and go (19.8). */
 @Composable
 fun ListTemplate(items: List<ListItem>, origin: String?, onOpen: OnOpen?, onAction: OnAction?, busy: Busy?, now: Long = currentTimeMillis()) {
+    val keys = rowKeys(items)
     Column {
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(ChinoBorder))
-        items.forEach { ListRow(it, origin, onOpen, onAction, busy, now) }
+        items.forEachIndexed { i, item -> key(keys[i]) { ListRow(item, origin, onOpen, onAction, busy, now) } }
     }
 }
 
@@ -472,7 +478,8 @@ fun DetailTemplate(
         if (detail.actions.isNotEmpty()) {
             Column(modifier = Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 detail.actions.forEachIndexed { i, a ->
-                    AddonActionButton(a, buttonLook(a, i == 0), onAction, busy = busy?.invoke(a) == true)
+                    // Its own across a read, as a list's row is.
+                    key(actionId(a)) { AddonActionButton(a, buttonLook(a, i == 0), onAction, busy = busy?.invoke(a) == true) }
                 }
             }
         }

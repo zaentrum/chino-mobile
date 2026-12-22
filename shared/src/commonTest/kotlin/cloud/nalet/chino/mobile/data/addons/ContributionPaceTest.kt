@@ -93,6 +93,26 @@ class ContributionPaceTest {
     }
 
     @Test
+    fun issue80_aRowKeepsItsKeyWhileRowsBeforeItComeAndGo() {
+        fun row(title: String, fields: String = "") = """{"title": "$title"$fields}"""
+        fun keys(vararg rows: String): List<String> {
+            val body = """{"addon": "sample", "key": "kept", "template": "list", "items": [${rows.joinToString(",")}]}"""
+            return rowKeys((contentOf(Json.parseToJsonElement(body), kept) as ContributionContent.ListOf).items)
+        }
+        val opens = row("Opens", """, "open": {"item": "demo-opens"}""")
+        val acts = row("Acts", """, "actions": [{"key": "let-go", "label": "let go", "with": {"id": 8}}]""")
+        val both = keys(opens, acts)
+        assertEquals(2, both.toSet().size)
+        assertEquals(both[1], keys(row("New"), acts)[1])
+        assertEquals(listOf(both[1]), keys(acts))
+        // Where it leads is the row, whatever else changes.
+        assertEquals(both[0], keys(row("Renamed", """, "open": {"item": "demo-opens"}, "progress": {"share": 5}"""))[0])
+        // Two the same are told apart by their count.
+        assertEquals(2, keys(opens, opens).toSet().size)
+        assertEquals(both[0], keys(opens, opens)[0])
+    }
+
+    @Test
     fun issue80_aPageReadsAgainEveryFiveSecondsFromTheEndOfTheReadBefore() = runTest {
         val p = shown(list("active"))
         p.clock.advance(4_999)
