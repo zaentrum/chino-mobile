@@ -121,6 +121,16 @@ class PlayerSessionTest {
     }
 
     @Test
+    fun aPlayerRefusedAsItsSessionEndedLoadsAgainOrLeavesItToTheScreen() {
+        val open = SessionState.Open("s1", "pass-1", openedAtMs = 0)
+        assertEquals(AfterRefusal.Reload, afterRefusal(open, reloads = 0))
+        assertEquals(AfterRefusal.Reload, afterRefusal(SessionState.None, reloads = 1))
+        assertEquals(AfterRefusal.GiveUp, afterRefusal(open, reloads = SESSION_RELOADS))
+        assertEquals(AfterRefusal.Leave, afterRefusal(SessionState.Stopped("admin"), reloads = 0))
+        assertEquals(AfterRefusal.Leave, afterRefusal(SessionState.Busy(1, emptyList()), reloads = 0))
+    }
+
+    @Test
     fun aSessionThatPlaysNoMoreIsReplacedAndNotHandedOn() = runTest {
         openFails = true
         val player = player()

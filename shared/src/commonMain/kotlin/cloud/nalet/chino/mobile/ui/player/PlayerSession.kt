@@ -8,6 +8,30 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 
+/** A player that stopped on a link refused as its session's end is loaded
+ *  again this often in a row; then it gives up. */
+internal const val SESSION_RELOADS = 2
+
+/** What such a player does once its session was asked. */
+internal enum class AfterRefusal {
+    /** Loads again: its links are signed anew as they are asked for. */
+    Reload,
+
+    /** Says it couldn't play, as for any failed load. */
+    GiveUp,
+
+    /** Nothing: the screen says what became of the session, or the dialog
+     *  asks, and the player is loaded once a stream was stopped. */
+    Leave,
+}
+
+/** [state]: the session as it was found; [reloads]: how often the player was
+ *  loaded again for this since it last played. */
+internal fun afterRefusal(state: SessionState, reloads: Int): AfterRefusal = when (state) {
+    is SessionState.Open, SessionState.None -> if (reloads < SESSION_RELOADS) AfterRefusal.Reload else AfterRefusal.GiveUp
+    else -> AfterRefusal.Leave
+}
+
 /** The play session of one player screen. [handed]: the one of the player
  *  that went on to this one. */
 internal class PlayerSession(

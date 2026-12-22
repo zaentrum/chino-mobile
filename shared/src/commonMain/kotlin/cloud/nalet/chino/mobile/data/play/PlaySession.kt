@@ -155,8 +155,14 @@ class PlaySession internal constructor(
         scope.launch { beat() }
     }
 
-    /** Asks now whether it is still alive - the app is back in front, a link
-     *  was refused as ended - and says where it stands then. */
+    /** Asks now, waiting for no answer: from a thread that loads media, or
+     *  as the app comes back to the front. */
+    fun checkSoon() {
+        scope.launch { beat() }
+    }
+
+    /** Asks now whether it is still alive - a link was refused as ended -
+     *  and says where it stands then. */
     suspend fun check(): SessionState {
         scope.async { beat() }.await()
         return state.value

@@ -71,6 +71,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -130,6 +133,9 @@ import cloud.nalet.chino.mobile.cast.CastFailureStrip
 import cloud.nalet.chino.mobile.cast.CastHandoff
 import cloud.nalet.chino.mobile.cast.CastLoadResult
 import cloud.nalet.chino.mobile.data.downloads.playingHereToast
+import cloud.nalet.chino.mobile.data.play.PlayReport
+import cloud.nalet.chino.mobile.data.play.PlaySession
+import cloud.nalet.chino.mobile.data.play.SessionState
 import cloud.nalet.chino.mobile.ui.components.Toast
 import cloud.nalet.chino.mobile.ui.components.ToastKind
 import cloud.nalet.chino.mobile.cast.CastMediaInput
@@ -225,6 +231,11 @@ actual class PlayerScreen actual constructor(
     @Transient
     internal var startedFrom: PlayerStandHold? = null
 
+    /** The play session of the player that went on to this one - its next
+     *  episode - which this one plays on in ([PlayerSession.handOn]). */
+    @Transient
+    internal var handedSession: PlaySession? = null
+
     @Composable
     actual override fun Content() {
         val container = LocalAppContainer.current
@@ -286,6 +297,29 @@ actual class PlayerScreen actual constructor(
         // Casting: a load of the title on the TV under way, and where it
         // starts there (CastStarting). Null while the title plays here.
         var castStart: CastHandoff? by remember { mutableStateOf(null) }
+        // The play session of what this player streams (data/play): opened
+        // before anything of the title is streamed, kept across its episodes
+        // and while the app is in the background, ended as the player is
+        // left. A download opens none, and a title on the TV is the TV's.
+        val play = remember {
+            PlayerSession(
+                open = { id, extra -> container.playSessions.play(id, extra) },
+                handed = handedSession.also { handedSession = null },
+            )
+        }
+        DisposableEffect(play) { onDispose { play.end() } }
+        val session by play.session.collectAsState()
+        val sessionState = session?.let { held -> held.state.collectAsState().value }
+        // Back in front after a while: it asks at once whether it is still
+        // alive.
+        var wentAway by remember { mutableStateOf(false) }
+        LifecycleEventEffect(Lifecycle.Event.ON_STOP) { wentAway = true }
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+            if (wentAway) {
+                wentAway = false
+                session?.checkSoon()
+            }
+        }
         // A warning of the TV about another title is not this player's; one
         // about this title, shown here, goes with the player.
         DisposableEffect(itemId) {
@@ -323,7 +357,11 @@ actual class PlayerScreen actual constructor(
                     // stream asks them: a download's menu has the shape it
                     // has online.
                     val languagesAsk = async { subtitleLanguagesForDownload(container) }
-                    when (val local = cloud.nalet.chino.mobile.downloads.downloadedSession(appContext, container, itemId, fromStart, resumeSec)) {
+                    val local = cloud.nalet.chino.mobile.downloads.downloadedSession(appContext, container, itemId, fromStart, resumeSec)
+                    // Played from the phone, or not at all: no session, and
+                    // one handed on ends here.
+                    if (local != cloud.nalet.chino.mobile.downloads.LocalPlay.None) play.end()
+                    when (local) {
                         is cloud.nalet.chino.mobile.downloads.LocalPlay.Ready -> {
                             ready = downloadedPlayState(local.session, itemId, base, caps, container.settings.flow.first(), languagesAsk.await())
                             // A device is connected, and the server can't be
@@ -342,12 +380,24 @@ actual class PlayerScreen actual constructor(
                         cloud.nalet.chino.mobile.downloads.LocalPlay.None -> Unit
                     }
                 }
+                // This player's session, opened beside the title's asks and
+                // waited for before anything is streamed. A title that goes
+                // to the TV as it opens is the TV's session, not the phone's.
+                val opening = if (ChinoCast.connectedSession() == null) {
+                    play.of(itemId, extraId)
+                } else {
+                    play.end()
+                    null
+                }
                 // An extra: the title's detail and the extra's master, and
                 // nothing else of the server's (PlayerMode.Extra) — what
                 // /play/info says of a title is read off the master, signed
-                // with a token that outlives the extra.
+                // with a token that outlives the extra, or with the
+                // session's pass.
                 val extra = extraId?.let { id ->
-                    when (val e = loadExtraPlayback(container.chinoApi, base, container.streamTokenManager::validFor, caps, itemId, id)) {
+                    opening?.settled()
+                    val signed: suspend (Long) -> String = { lifeMs -> opening?.pass() ?: container.streamTokenManager.validFor(lifeMs) }
+                    when (val e = loadExtraPlayback(container.chinoApi, base, signed, caps, itemId, id)) {
                         is ExtraPlayback.Ready -> e
                         is ExtraPlayback.NotAvailable -> {
                             notAvailable = e
@@ -461,12 +511,22 @@ actual class PlayerScreen actual constructor(
                     handoffSec = if (handoff) resumeSec else -1,
                 )
                 val startMs = resumeStartSec(resume) * 1000L
+                // Waits for the session: at the limit of streams until one is
+                // stopped. Where it says the title may not play, the screen
+                // says why.
+                when (opening?.settled()) {
+                    is SessionState.Stopped, SessionState.Missing, SessionState.Closed -> return@LaunchedEffect
+                    else -> Unit
+                }
                 // The session's links - its master, sidecars, scrub previews -
                 // are built once, with a token that outlives what is left to
                 // play and half an hour (forSession): one with less life left
                 // is replaced first, so a film started late in a token's 6 h
                 // does not lose its segments halfway. An extra's came with it.
-                val token = extra?.streamToken
+                // The session's pass is written over it as each link is asked
+                // for (sessionSources), so a session that ends leaves links
+                // that still play.
+                val token = extra?.streamToken?.takeIf { opening?.pass() == null }
                     ?: container.streamTokenManager.forSession(item?.durationMs ?: info?.durationMs, startMs)
                 val sidecarSubs = subs
                     // Sidecar URLs from chino-api are `/api/v1/play/subs/{id}.vtt`.
@@ -520,7 +580,7 @@ actual class PlayerScreen actual constructor(
                     trickplayCues = emptyList(),
                     playerMode = playerMode,
                     extraId = extraId,
-                    extra = extra,
+                    extra = extra?.let { it.copy(masterUrl = resignedUrl(it.masterUrl, it.streamToken, token), streamToken = token) },
                     item = extra?.item ?: item,
                     seriesTitle = seriesTitle,
                     serverSubtitleLanguages = languagesAsk.await(),
@@ -532,6 +592,7 @@ actual class PlayerScreen actual constructor(
                 // this player closes once it does. Before the player is
                 // built, so it never starts here.
                 if (ChinoCast.connectedSession() != null) {
+                    play.end()
                     castStart = CastHandoff(
                         startMs = startMs,
                         playing = true,
@@ -546,7 +607,7 @@ actual class PlayerScreen actual constructor(
                 // timeout), and the player was not even built until it had
                 // answered. Until they land the scrubber shows the time alone.
                 if (wantsTrickplay) {
-                    val cues = runCatching { parseTrickplayVtt(container.chinoApi.trickplayVtt(itemId, token)) }
+                    val cues = runCatching { parseTrickplayVtt(container.chinoApi.trickplayVtt(itemId, opening?.pass() ?: token)) }
                         .getOrDefault(emptyList())
                     if (cues.isNotEmpty()) ready = ready?.copy(trickplayCues = cues)
                 }
@@ -588,6 +649,10 @@ actual class PlayerScreen actual constructor(
         val note = downloadNote
         val casting = castStart
         when {
+            // Stopped by an admin, or from another device: said, and nothing
+            // starts it again.
+            sessionState is SessionState.Stopped -> StreamStoppedScreen(stopped = sessionState, onBack = close)
+            sessionState == SessionState.Missing -> TitleGoneScreen(onBack = close)
             note != null -> DownloadNotPlaying(message = note, onBack = close)
             missing != null -> ExtraNotAvailable(title = missing.title, link = missing.link, onBack = close)
             // The server refuses the account's sign-in: no empty state, the
@@ -639,6 +704,8 @@ actual class PlayerScreen actual constructor(
                                 downloadedPlayState(here.session, itemId, streamed.base, streamed.caps, container.settings.flow.first(), streamed.serverSubtitleLanguages)
                                     .copy(resumeMs = again.startMs, autoPlay = again.autoplay)
                             } else {
+                                // The phone's session again, before it plays.
+                                play.of(itemId, extraId).settled()
                                 streamed.copy(resumeMs = again.startMs, autoPlay = again.autoplay)
                             }
                             castStart = null
@@ -650,13 +717,17 @@ actual class PlayerScreen actual constructor(
                             ChinoCast.dismissFailure()
                             container.toasts.tryEmit(Toast(playingHereToast(device), ToastKind.Information))
                         }
-                        ready = streamed?.copy(resumeMs = again.startMs, autoPlay = again.autoplay)
-                        castStart = null
+                        scope.launch {
+                            if (streamed != null && streamed.local == null) play.of(itemId, extraId).settled()
+                            ready = streamed?.copy(resumeMs = again.startMs, autoPlay = again.autoplay)
+                            castStart = null
+                        }
                     }
                 },
             )
             else -> PlaybackSurface(
                 state = ready!!,
+                session = session,
                 itemId = itemId,
                 openedFor = openedFor,
                 stand = stand,
@@ -669,7 +740,13 @@ actual class PlayerScreen actual constructor(
                     // Replace this player screen with the new one so back
                     // doesn't pile up sibling episodes in the stack. A title
                     // started from the player keeps the way it stands.
-                    nav.replace(PlayerScreen(itemId = newId, fromStart = true).also { it.startedFrom = stand.passOn() })
+                    nav.replace(
+                        PlayerScreen(itemId = newId, fromStart = true).also {
+                            it.startedFrom = stand.passOn()
+                            // One visit, one session: the episode is named in it.
+                            it.handedSession = play.handOn()
+                        },
+                    )
                 },
                 onPlaybackError = { stop = it },
                 // The stream token signed anew: the session's links with it,
@@ -680,8 +757,18 @@ actual class PlayerScreen actual constructor(
                     notAvailable = ExtraPlayback.NotAvailable(title = extra?.item?.title, link = extra?.link)
                 },
                 onEnded = closeByItself,
-                onCastStart = { castStart = it },
+                onCastStart = {
+                    // The TV plays it from here on: the phone's stream is over.
+                    play.end()
+                    castStart = it
+                },
             )
+        }
+        // As many streams play as the account may: over whatever is on the
+        // screen, the loading or the player paused.
+        val held = session
+        if (sessionState is SessionState.Busy && held != null) {
+            PlayingElsewhereDialog(busy = sessionState, stop = held::stopOther, onCancel = close)
         }
     }
 }
@@ -1164,6 +1251,9 @@ private fun ImmersiveFullscreenEffect(active: Boolean) {
 @Composable
 private fun PlaybackSurface(
     state: PlayState,
+    /** The play session it streams in: it signs each link as it is asked
+     *  for, and hears what plays. Null while the title has none. */
+    session: PlaySession?,
     itemId: String,
     /** The account the player opened for: its positions and watched mark
      *  are written for it alone, none once another account is signed in;
@@ -1250,9 +1340,18 @@ private fun PlaybackSurface(
     // The player's .sup sidecars on disk, its own until it is released
     // (SupFiles.kt).
     val sidecarFiles = remember(activeMasterUrl) { SupSidecarCache.of(context).session() }
+    // The session the loads ask: the screen's one now, whichever player was
+    // built under it.
+    val playing by rememberUpdatedState(session)
+    // How often the player was loaded again since it last played, for a link
+    // refused as its session's end (afterRefusal).
+    var sessionReloads by remember { mutableStateOf(0) }
     val player = remember(activeMasterUrl) {
-        val httpFactory = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(streamClient)
-            .setUserAgent("chino-mobile/0.2 (Android)")
+        // Each request signed with the session's pass as it goes out.
+        val httpFactory = sessionSources(
+            androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(streamClient)
+                .setUserAgent("chino-mobile/0.2 (Android)"),
+        ) { url -> playing?.link(url) ?: url }
         // Sidecar subs from /v1/items/{id}/subtitles attached as
         // side-loaded text tracks (TV pattern). ExoPlayer merges them
         // with any embedded text tracks from the HLS manifest, so
@@ -1285,7 +1384,8 @@ private fun PlaybackSurface(
         // What the master lists of subtitles is parsed as it loads, by the
         // parsers the sidecars are decoded with (SubtitleParsers). Which
         // load error is final: MediaLoadErrorPolicy.
-        val hlsFactory = titleSources(state.local?.mediaSources ?: httpFactory)
+        val sessionEnded: () -> Unit = { playing?.checkSoon() }
+        val hlsFactory = titleSources(state.local?.mediaSources ?: httpFactory, sessionEnded)
             .setSubtitleParserFactory(SubtitleParsers())
         // The 5.1 companions next to their stereo twins, in one group:
         // Media3 is told each rendition's codec, /play/info's, so it starts
@@ -1331,7 +1431,7 @@ private fun PlaybackSurface(
                 // tens of megabytes.
                 val files = state.local?.sidecarSources ?: httpFactory
                 val source = if (cfg.mimeType == MimeTypes.APPLICATION_PGS) SupSidecarDataSource.Factory(files, sidecarFiles) else files
-                subtitleSources(source).createMediaSource(cfg, C.TIME_UNSET)
+                subtitleSources(source, sessionEnded).createMediaSource(cfg, C.TIME_UNSET)
             }
             androidx.media3.exoplayer.source.MergingMediaSource(
                 hlsSource,
@@ -1448,6 +1548,7 @@ private fun PlaybackSurface(
             override fun onIsPlayingChanged(p: Boolean) {
                 isPlaying = p
                 if (p) skipSettling = false
+                if (p) sessionReloads = 0
                 // An extra's one trailer_play: the extra, and that it played
                 // from this server.
                 if (p && state.playerMode.trailerPlay && !trailerPlaySent) {
@@ -1543,6 +1644,25 @@ private fun PlaybackSurface(
                 // with the title's link — nothing to retry, nothing to report.
                 if (manifestMissing && state.extra != null) {
                     onExtraMissing()
+                    return
+                }
+                // Still refused as its session's end after being asked again:
+                // the session is asked once more, and the player loads again
+                // where it was, unless the screen has something to say.
+                val ended = playing
+                if (http?.responseCode == 410 && ended != null) {
+                    signScope.launch {
+                        when (afterRefusal(ended.check(), sessionReloads)) {
+                            AfterRefusal.Reload -> {
+                                sessionReloads += 1
+                                player.prepare()
+                            }
+                            AfterRefusal.GiveUp -> onPlaybackError(
+                                PlaybackStop(playbackFailureOf(e), "${e.errorCodeName} · HTTP 410", player.currentPosition.coerceAtLeast(0L)),
+                            )
+                            AfterRefusal.Leave -> Unit
+                        }
+                    }
                     return
                 }
                 // A refusal of the link itself is no quality that couldn't be
@@ -1697,6 +1817,14 @@ private fun PlaybackSurface(
             }
             durationMs = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L
             bufferedMs = player.bufferedPosition
+            // What the session's next beat says.
+            playing?.report(
+                PlayReport(
+                    paused = !player.playWhenReady || player.playbackState == Player.STATE_ENDED,
+                    positionSec = (player.currentPosition / 1000L).toInt(),
+                    height = player.videoSize.height.takeIf { it > 0 },
+                ),
+            )
             // Only a position the player reports while playing counts as
             // played; the guard drops one short of a seek still under way.
             if (player.isPlaying) {
@@ -1727,6 +1855,28 @@ private fun PlaybackSurface(
         }
     }
     PlayingIsNotAway(player)
+
+    // The session says the title may not play on: paused at once, in the
+    // background too, where nothing is drawn. At the limit of streams it
+    // waits, and plays on once one is stopped.
+    LaunchedEffect(player, session) {
+        var wasPlaying: Boolean? = null
+        session?.state?.collect { now ->
+            when (now) {
+                is SessionState.Busy -> {
+                    if (wasPlaying == null) wasPlaying = player.playWhenReady
+                    player.pause()
+                }
+                is SessionState.Stopped, SessionState.Missing -> player.pause()
+                is SessionState.Open, SessionState.None -> wasPlaying?.let { played ->
+                    if (player.playerError != null) player.prepare()
+                    player.playWhenReady = played
+                    wasPlaying = null
+                }
+                else -> Unit
+            }
+        }
+    }
 
     // Casting starts while this player plays (the Cast button in its top
     // bar): the TV continues where it is - playing or paused as it is, with
@@ -2163,6 +2313,9 @@ private fun PlaybackSurface(
         AnimatedVisibility(visible = chromeVisible, enter = fadeIn(), exit = fadeOut()) {
             Chrome(
                 state = state,
+                // The scrub pictures are asked for by their own addresses:
+                // signed here with the session's pass.
+                spriteToken = session?.pass() ?: state.streamToken,
                 positionMs = displayPositionMs,
                 // A drag the viewer makes tells where it goes, as the times do.
                 spokenPositionMs = if (scrubbing) scrubPreviewMs else spokenPositionMs,
@@ -2480,6 +2633,8 @@ private fun SkipSegmentButton(label: String, onClick: () -> Unit) {
 @Composable
 private fun Chrome(
     state: PlayState,
+    /** The `?stream=` the scrub previews are asked with. */
+    spriteToken: String,
     positionMs: Long,
     /** Where the seek bar tells a screen reader it is ([seekBarSpokenMs]). */
     spokenPositionMs: Long,
@@ -2644,7 +2799,7 @@ private fun Chrome(
                         segments = state.segments,
                         trickplayCues = state.trickplayCues,
                         trickplayBaseUrl = "${state.base}/v1/items/${state.itemId}/play/trickplay",
-                        streamToken = state.streamToken,
+                        streamToken = spriteToken,
                         onScrubStart = onScrubStart,
                         onScrubUpdate = onScrubUpdate,
                         onScrubCommit = onScrubCommit,

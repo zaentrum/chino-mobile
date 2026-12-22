@@ -40,6 +40,6 @@ fun sinceWords(startedAt: String?, state: String?, utcOffsetMillis: (Long) -> Lo
  *  or "self". */
 fun stoppedSentence(by: String, name: String?): String = when {
     by != "admin" -> "It was stopped from another device of this account."
-    name != null ->"$name, an admin of this server, stopped it."
+    name != null -> "$name, an admin of this server, stopped it."
     else -> "An admin of this server stopped it."
 }
