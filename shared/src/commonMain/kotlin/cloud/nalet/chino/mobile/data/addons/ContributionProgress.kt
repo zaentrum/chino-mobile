@@ -112,7 +112,8 @@ fun progressOf(v: JsonElement?): Progress? {
     }
     val ep = o["episodes"] as? JsonObject
     val epDone = ep?.let { count(it["done"]) }
-    val epOf = ep?.let { count(it["of"]) }
+    // Episodes of none are none (19.C21).
+    val epOf = ep?.let { count(it["of"])?.takeIf { n -> n >= 1 } }
     val episodes = if (epDone != null && epOf != null) Episodes(epDone, epOf) else null
     if (episodes != null) {
         done = null

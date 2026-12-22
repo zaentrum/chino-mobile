@@ -108,6 +108,15 @@ class ContributionProgressTest {
     }
 
     @Test
+    fun issue71_episodesOfNoneAreLeftOut() {
+        val none = progress(""""episodes": {"done": 0, "of": 0}""")
+        assertNull(none.episodes)
+        assertEquals("10%", valueLine(none))
+        // One to do, none done yet: that is said.
+        assertEquals("10% · 0 of 1 episode", valueLine(progress(""""episodes": {"done": 0, "of": 1}""")))
+    }
+
+    @Test
     fun issue71_theLastReportIsATimeSinceAsTheAppWritesOne() {
         fun at(t: String) = progressFacts(progress(""""lastReport": "$t""""), ago).single().value
         assertEquals("now", at("2026-12-15T13:59:40Z"))
