@@ -72,7 +72,10 @@ class OidcDeviceClient(
             },
         )
         if (response.status.value !in 200..299) {
-            error("Code exchange failed: HTTP ${response.status.value} — ${response.bodyAsText()}")
+            // The status and the OAuth error code, never the body: the
+            // sign-in screen shows these words and telemetry carries them.
+            val errorCode = oauthError(response.bodyAsText())?.takeIf { ERROR_CODE.matches(it) }
+            error(listOfNotNull("Code exchange failed: HTTP ${response.status.value}", errorCode).joinToString(" "))
         }
         val tok = json.decodeFromString(TokenResponse.serializer(), response.bodyAsText())
         return Tokens(
@@ -136,9 +139,13 @@ class OidcDeviceClient(
      *  another error, or a page of something on the way - refuses nothing. */
     private fun refusesTheGrant(status: Int, text: String): Boolean = when (status) {
         401 -> true
-        400 -> runCatching { json.decodeFromString(OauthError.serializer(), text) }.getOrNull()?.error == "invalid_grant"
+        400 -> oauthError(text) == "invalid_grant"
         else -> false
     }
+
+    /** The OAuth error [text] names, where it is such an answer. */
+    private fun oauthError(text: String): String? =
+        runCatching { json.decodeFromString(OauthError.serializer(), text) }.getOrNull()?.error
 
     /** Userinfo lookup — used to populate the Account row after a fresh
      *  sign-in (sub → account id, name → displayName, email → the
@@ -181,6 +188,10 @@ private data class TokenResponse(
     @SerialName("expires_in") val expiresIn: Long = 0L,
     @SerialName("token_type") val tokenType: String = "Bearer",
 )
+
+/** What an OAuth error code is written as (RFC 6749, section 5.2): anything
+ *  else in its place is not repeated. */
+private val ERROR_CODE = Regex("[a-z_]{1,64}")
 
 /** An OAuth error answer of the token endpoint (RFC 6749, section 5.2). */
 @Serializable
