@@ -2,27 +2,41 @@ package cloud.nalet.chino.mobile.downloads
 
 import android.content.Context
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.PowerManager
 import androidx.media3.exoplayer.offline.Download
 
 /**
- * Keeps Wi-Fi and the processor awake while a download is on its way. With
- * the screen off or the app in the background, Android otherwise lets Wi-Fi
- * save power and the processor sleep between packets, and a download goes on
- * at a fraction of its speed, though its service runs in the foreground. Held
- * only while the manager downloads ([shouldHold]) and let go the moment it
- * stops, waits or ends: a download waiting for Wi-Fi keeps nothing awake.
- * The processor's lock runs out by itself after [CPU_TIMEOUT_MS] unless
- * [keep] renews it, so a lock never outlives the downloads that wanted it.
+ * Keeps the processor awake while a download is on its way, and below
+ * Android 14 Wi-Fi too. With the screen off or the app in the background,
+ * Android otherwise lets Wi-Fi save power and the processor sleep between
+ * packets, and a download goes on at a fraction of its speed, though its
+ * service runs in the foreground. Held only while the manager downloads
+ * ([shouldHold]) and let go the moment it stops, waits or ends: a download
+ * waiting for Wi-Fi keeps nothing awake. The processor's lock runs out by
+ * itself after [CPU_TIMEOUT_MS] unless [keep] renews it, so a lock never
+ * outlives the downloads that wanted it.
+ *
+ * From Android 14 no lock keeps Wi-Fi up with the screen off: a request for
+ * the high-performance mode is given the low-latency one, which works only
+ * with the app in front and the screen on, and may lower throughput there
+ * (developer.android.com/reference/android/net/wifi/WifiManager). None is
+ * taken; the download's foreground service, or its user-initiated job, keeps
+ * the network.
  */
 internal class DownloadLocks(context: Context) {
     private val app = context.applicationContext
 
-    private val wifi: WifiManager.WifiLock? = runCatching {
-        (app.getSystemService(Context.WIFI_SERVICE) as? WifiManager)
-            ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, TAG)
-            ?.apply { setReferenceCounted(false) }
-    }.getOrNull()
+    private val wifi: WifiManager.WifiLock? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        null
+    } else {
+        runCatching {
+            @Suppress("DEPRECATION")
+            (app.getSystemService(Context.WIFI_SERVICE) as? WifiManager)
+                ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, TAG)
+                ?.apply { setReferenceCounted(false) }
+        }.getOrNull()
+    }
 
     private val cpu: PowerManager.WakeLock? = runCatching {
         (app.getSystemService(Context.POWER_SERVICE) as? PowerManager)

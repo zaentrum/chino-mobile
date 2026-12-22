@@ -207,7 +207,8 @@ internal class DownloadEngine private constructor(context: Context) {
     @Volatile
     private var ticking = false
 
-    /** Wi-Fi and the processor kept awake while a download is on its way. */
+    /** The processor, and below Android 14 Wi-Fi, kept awake while a
+     *  download is on its way. */
     private val locks = DownloadLocks(this.context)
 
     /** Holds the locks while the manager downloads, lets them go when it

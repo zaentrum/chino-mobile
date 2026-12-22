@@ -330,6 +330,16 @@ no download control yet: its host passes no `DownloadsPlatform`.
   below 12 by WorkManager. Android 15's six
   hours a day for data sync services pause them until the app is opened.
   Before the disk is full they stop, "Not enough space on this phone".
+- **Screen off** — while a title downloads, the processor is kept awake, and
+  below Android 14 Wi-Fi too, by a high-performance Wi-Fi lock. From Android 14
+  there is no lock for that: the one asked for becomes the low-latency lock,
+  which works only with the app in front and the screen on
+  ([`WifiManager`](https://developer.android.com/reference/android/net/wifi/WifiManager#WIFI_MODE_FULL_HIGH_PERF)),
+  so none is taken. The download has its `dataSync` foreground service, or its
+  user-initiated job, and an app running a foreground service keeps the network
+  ([resource limits](https://developer.android.com/topic/performance/power/power-details);
+  a phone in Doze restricts it). Its speed with the screen off is not checked
+  on a phone with Android 14 or later.
 - **The stream token** — never on the disk: each playlist is kept without
   the tokens chino-stream writes into it, each piece under its URL without
   one, and every request is signed as it goes out - only one to the

@@ -43,7 +43,17 @@ class DownloadLocksTest {
     }
 
     @Test
-    fun holdingTakesWifiAndTheProcessorAndLettingGoGivesBothBack() {
+    @Config(sdk = [33])
+    fun belowAndroid14HoldingTakesWifiAndTheProcessorAndLettingGoGivesBothBack() =
+        holdingAndLettingGo(wifiLocks = 1)
+
+    /** From Android 14 a high-performance Wi-Fi lock is given the
+     *  low-latency one, which works only in front with the screen on: none
+     *  is taken. */
+    @Test
+    fun fromAndroid14HoldingTakesTheProcessorAlone() = holdingAndLettingGo(wifiLocks = 0)
+
+    private fun holdingAndLettingGo(wifiLocks: Int) {
         val locks = DownloadLocks(context)
         val wifi = context.getSystemService(Context.WIFI_SERVICE) as WifiManager
         locks.hold(true)
@@ -51,13 +61,13 @@ class DownloadLocksTest {
         val wake = ShadowPowerManager.getLatestWakeLock()
         assertNotNull(wake)
         assertTrue(wake.isHeld, "the processor's lock")
-        assertEquals(1, shadowOf(wifi).activeLockCount, "the Wi-Fi lock")
+        assertEquals(wifiLocks, shadowOf(wifi).activeLockCount, "the Wi-Fi lock")
 
         // held again (each change while it downloads): still one of each
         locks.hold(true)
         locks.keep()
         assertTrue(wake.isHeld)
-        assertEquals(1, shadowOf(wifi).activeLockCount)
+        assertEquals(wifiLocks, shadowOf(wifi).activeLockCount)
 
         locks.hold(false)
         assertFalse(locks.held)
