@@ -1038,26 +1038,12 @@ fun MediaCard(
             if (episodeBadge != null) {
                 // Web: SxxExx in #58a6ff, · separator + episode title in
                 // #8b949e, 14px/20. MediaCard.tsx L205-215.
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = episodeCode(episodeBadge.season, episodeBadge.episode, episodeBadge.episodeEnd),
-                        color = ChinoCloudBlue,
-                        style = words.line,
-                    )
-                    episodeBadge.episodeTitle?.let { epTitle ->
-                        Text("·", color = ChinoMuted, style = words.line)
-                        Text(
-                            text = epTitle,
-                            color = ChinoMuted,
-                            style = words.line,
-                            maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+                EpisodeCodeAndTitle(
+                    code = episodeCode(episodeBadge.season, episodeBadge.episode, episodeBadge.episodeEnd),
+                    title = episodeBadge.episodeTitle,
+                    style = words.line,
+                    gap = 8.dp,
+                )
             } else {
                 val hasMeta = item.year != null || item.rating != null
                 if (hasMeta) {
