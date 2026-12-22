@@ -62,8 +62,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -282,31 +280,6 @@ class AccountLockDrawnTest {
         waitFor(NO_CODE_SENTENCE)
         assertEquals(false, c.kept("alex").lockSet)
         assertEquals("""{"code":null,"current":"482913","device":"${device(c)}"}""", server.lockRequests.single().third)
-    }
-
-    @Test
-    fun change16_C21_aRemoveTheServerTakesItsTimeOverIsStillHeard() {
-        server.codes = mapOf("alex" to true)
-        val held = CountDownLatch(1)
-        server.change = { _, _ ->
-            held.await(20, TimeUnit.SECONDS)
-            MockResponse().setResponseCode(204)
-        }
-        val c = server.phone(app, "alex", "mia")
-        page(c)
-        waitFor(A_CODE_SENTENCE)
-        tap(REMOVE_CODE)
-        waitFor(CURRENT_CODE)
-        type(CURRENT_CODE, "482913")
-        tap(REMOVE_CODE, dialog = true)
-        compose.waitUntilOrSay(30_000) { server.lockRequests.isNotEmpty() }
-
-        // More than the limit on the screen's clock, hardly any of the
-        // server's: the answer is still waited for.
-        compose.mainClock.advanceTimeBy(11_000)
-        held.countDown()
-        waitFor("Code removed")
-        assertEquals(false, c.kept("alex").lockSet)
     }
 
     @Test

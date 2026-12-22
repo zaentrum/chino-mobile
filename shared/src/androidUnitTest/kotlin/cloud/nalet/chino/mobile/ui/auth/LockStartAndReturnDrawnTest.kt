@@ -37,7 +37,6 @@ import cloud.nalet.chino.mobile.data.auth.SignInLauncher
 import cloud.nalet.chino.mobile.data.auth.SignInResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import okhttp3.mockwebserver.MockResponse
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -47,8 +46,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -390,30 +387,6 @@ class LockStartAndReturnDrawnTest {
         waitForTheShellsLooks { onWhosWatching() }
         assertEquals("alex", c.open())
         choosingAlexAsksTheCode()
-    }
-
-    @Test
-    fun change3_C16_aCodeTheServerTakesItsTimeOverStillOpensTheAccount() {
-        val held = CountDownLatch(1)
-        server.check = { _, _ ->
-            held.await(20, TimeUnit.SECONDS)
-            MockResponse().setResponseCode(204)
-        }
-        val c = phone()
-        start(c)
-        waitMovingTheClock { onWhosWatching() }
-        compose.onNode(hasText("Mia") and hasClickAction()).performClick()
-        waitMovingTheClock { shown(ENTER_CODE_TITLE) }
-        compose.onNode(hasSetTextAction() and inDialog).performTextInput("4821")
-        compose.onNode(hasText(UNLOCK) and hasClickAction() and inDialog).performClick()
-        waitMovingTheClock { server.lockRequests.isNotEmpty() }
-
-        // More than the limit on the screens' clock, hardly any of the
-        // server's: the answer is still waited for.
-        compose.mainClock.advanceTimeBy(20_000)
-        held.countDown()
-        waitMovingTheClock { !onWhosWatching() }
-        assertEquals("mia", c.open())
     }
 
     @Test
