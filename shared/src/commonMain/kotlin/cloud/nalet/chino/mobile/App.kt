@@ -149,10 +149,11 @@ fun App(
             if (start == StartScreen.Downloads && !keepOpenedWithoutTheServer(container)) {
                 start = StartScreen.AccountPickerThenDownloads
             }
-            // Known to have no code, nothing is asked for it any more, also
-            // once it sets one while open.
-            if (accts.behindWhosWatching && accts.activeAccount?.lockSet == false) {
-                keptOnThePhone { container.accountStore.forgetBehindWhosWatching() }
+            // Known to have no code, nothing is asked for it any more: not
+            // for one opened without the server, nor once it sets a code
+            // while open.
+            if (accts.activeAccount?.lockSet == false && (accts.behindWhosWatching || accts.openWithoutItsCode)) {
+                keptOnThePhone { container.accountStore.forgetNotOpen() }
             }
             // Chosen once in a process: a window made anew keeps it, and with
             // it the screens, whatever was opened meanwhile.

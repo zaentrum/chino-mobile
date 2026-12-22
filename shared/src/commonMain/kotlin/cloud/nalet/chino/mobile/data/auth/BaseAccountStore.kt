@@ -147,8 +147,8 @@ abstract class BaseAccountStore : AccountStore {
         writeBlob(blob.copy(behindWhosWatching = active))
     }
 
-    override suspend fun forgetBehindWhosWatching() = changing.withLock {
-        writeBlob(readBlobBlocking().copy(behindWhosWatching = null))
+    override suspend fun forgetNotOpen() = changing.withLock {
+        writeBlob(readBlobBlocking().copy(behindWhosWatching = null, openWithoutItsCode = null))
     }
 
     override suspend fun keepOpenWithoutItsCode(id: String) = changing.withLock {

@@ -61,9 +61,10 @@ interface AccountStore {
      *  opened ([setActive]). Nothing where nobody is active. */
     suspend fun keepBehindWhosWatching()
 
-    /** Takes [keepBehindWhosWatching] back, where the account is known to
-     *  have no code: nothing is asked for it. */
-    suspend fun forgetBehindWhosWatching()
+    /** Takes [keepBehindWhosWatching] and [keepOpenWithoutItsCode] back,
+     *  where the active account is known to have no code: nothing is asked
+     *  for it. */
+    suspend fun forgetNotOpen()
 
     /** Whether the account open now was opened without the server's word on
      *  its code ([setActive], [keepOpenWithoutItsCode]). */

@@ -783,6 +783,28 @@ class LockStartAndReturnDrawnTest {
     }
 
     @Test
+    fun change3_C16_anAccountOpenedWithoutTheServerThenKnownToHaveNoCodeStartsOnHome() {
+        connected()
+        server.codes = emptyMap()
+        val c = server.phone(app, "alex", downloads = true)
+        // Opened without the server before it ever said whether there is a
+        // code; it said none, and the app ended before a tap.
+        runBlocking {
+            c.accountStore.setActive("alex", withoutItsCode = true)
+            c.accountStore.keepLockAndCap("alex", lockSet = false, capped = false)
+        }
+        val next = server.again(app, downloads = true)
+        start(next)
+
+        waitForTheShellsLooks { onWhosWatching() || next.serverReach.answers.value > 0 && drawn(avatar) }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+
+        assertFalse(onWhosWatching())
+        assertFalse(next.accountStore.snapshotBlocking().openWithoutItsCode)
+    }
+
+    @Test
     fun change3_C16_aWindowMadeAnewAfterTheCodeKeepsTheScreens() {
         val restoration = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
         val c = miaLeft().also { processes += it }
