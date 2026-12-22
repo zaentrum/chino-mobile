@@ -17,6 +17,11 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.Lifecycle
 import cafe.adriel.voyager.navigator.CurrentScreen
 import cafe.adriel.voyager.navigator.Navigator
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import cloud.nalet.chino.mobile.data.addons.AddonRoute
 import cloud.nalet.chino.mobile.AppConfig
 import cloud.nalet.chino.mobile.AppGraphs
 import cloud.nalet.chino.mobile.LocalAppContainer
@@ -190,6 +195,47 @@ class AddonProgressReadsDrawnTest {
         advance(1)
         compose.waitUntil(10_000) { shows("70%") }
         assertEquals(2, reads.get())
+    }
+
+    /** A lifecycle in front that says so only when [say] is called. */
+    private class SaidLate : LifecycleOwner {
+        private val heard = mutableListOf<LifecycleEventObserver>()
+        override val lifecycle = object : Lifecycle() {
+            override val currentState = State.RESUMED
+            override fun addObserver(observer: LifecycleObserver) {
+                heard += observer as LifecycleEventObserver
+            }
+
+            override fun removeObserver(observer: LifecycleObserver) {
+                heard.removeAll { it === observer }
+            }
+        }
+
+        fun say() = heard.toList().forEach { it.onStateChanged(this, Lifecycle.Event.ON_START) }
+    }
+
+    /** The first answer can be in before the page heard that it is in front:
+     *  opened in front, it isn't read a second time for that. */
+    @Test
+    fun issue80_aPageOpenedInFrontIsReadOnceHoweverLateItHearsOfIt() {
+        val c = phone()
+        val owner = SaidLate()
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalAppContainer provides c,
+                LocalPageTimers provides clock,
+                LocalAddonGo provides AddonGo { },
+                LocalLifecycleOwner provides owner,
+            ) {
+                AddonPage(AddonRoute("sample", "kept"), onBack = {}, onTab = {})
+            }
+        }
+        compose.waitUntil(20_000) { shows("Pioneer One") }
+        compose.runOnIdle { owner.say() }
+        assertFalse(runCatching { compose.waitUntil(1_000) { reads.get() > 1 } }.isSuccess, "read ${reads.get()} times")
+        // The pace is on: the next read comes after five seconds.
+        nextRead()
+        compose.waitUntil(10_000) { reads.get() == 2 }
     }
 
     @Test

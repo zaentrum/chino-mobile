@@ -87,13 +87,17 @@ fun rememberContentPlace(
             },
         )
     }
-    DisposableEffect(reads) {
-        reads.open()
-        onDispose { reads.close() }
-    }
     // Front or behind is all the platform says; the place decides what is
     // read again, and when (19.8).
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(reads) {
+        // Opened in front: said before it asks. The lifecycle's own word
+        // comes a turn later, and a first answer already in by then would
+        // be read at once a second time, as on a return to the front.
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) reads.seen(true)
+        reads.open()
+        onDispose { reads.close() }
+    }
     LaunchedEffect(reads, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             reads.seen(true)
