@@ -2,17 +2,10 @@ package cloud.nalet.chino.mobile.feedback
 
 import cloud.nalet.chino.mobile.data.api.FakeServer
 import cloud.nalet.chino.mobile.data.api.respondJson
-import cloud.nalet.chino.mobile.data.auth.OidcDeviceClient
 import cloud.nalet.chino.mobile.data.telemetry.Telemetry
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.request.HttpRequestData
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
@@ -117,29 +110,13 @@ class ReportQuotedAnswerTest {
     }
 
     @Test
-    fun aSignInAnswerThatCouldNotBeReadIsNotQuotedToTelemetry() = runTest {
-        val signIn = OidcDeviceClient(
-            http = HttpClient(
-                MockEngine {
-                    respond(
-                        """{"access_token":"$secret","refresh_token":"$secret","expires_in":"soon"}""",
-                        HttpStatusCode.OK,
-                        headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
-                    )
-                },
-            ),
-            tokenEndpoint = "https://sign-in.example.org/token",
-            userinfoEndpoint = "https://sign-in.example.org/userinfo",
-            clientId = "chino",
-        )
-        val e = runCatching { signIn.exchangeAuthorizationCode("code", "verifier", "app:/callback") }.exceptionOrNull()
-        val words = e?.message.orEmpty()
-        assertTrue(secret in words, "the decoder quotes nothing")
+    fun anAnswerThatCouldNotBeReadIsNotQuotedToTelemetry() = runTest {
+        val words = unreadable(short).message.orEmpty()
 
         Telemetry(server.api, emptyMap(), this).event("auth_signin_failed", extra = mapOf("error" to words))
 
         val event = sent("/events")
         noSecret("the telemetry event", event)
-        assertTrue("expires_in" in event, "what could not be read is not said")
+        assertTrue("expires_at" in event, "what could not be read is not said")
     }
 }

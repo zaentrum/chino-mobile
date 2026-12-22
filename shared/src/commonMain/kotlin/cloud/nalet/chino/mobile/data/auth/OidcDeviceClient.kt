@@ -77,7 +77,11 @@ class OidcDeviceClient(
             val errorCode = oauthError(response.bodyAsText())?.takeIf { ERROR_CODE.matches(it) }
             error(listOfNotNull("Code exchange failed: HTTP ${response.status.value}", errorCode).joinToString(" "))
         }
-        val tok = json.decodeFromString(TokenResponse.serializer(), response.bodyAsText())
+        val text = response.bodyAsText()
+        // The decoder's own words quote the answer, the tokens in it with
+        // them: neither said nor kept as the cause.
+        val tok = runCatching { json.decodeFromString(TokenResponse.serializer(), text) }.getOrNull()
+            ?: error("Code exchange failed: HTTP ${response.status.value} without readable tokens")
         return Tokens(
             accessToken = tok.accessToken,
             refreshToken = tok.refreshToken,
