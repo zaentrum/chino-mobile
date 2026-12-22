@@ -72,6 +72,7 @@ import cloud.nalet.chino.mobile.formatDeviceDate
 import cloud.nalet.chino.mobile.timeZoneId
 import cloud.nalet.chino.mobile.ui.components.CouldntLoad
 import cloud.nalet.chino.mobile.ui.components.ListCouldntLoad
+import cloud.nalet.chino.mobile.ui.components.personPresses
 import cloud.nalet.chino.mobile.ui.components.QuestionDialog
 import cloud.nalet.chino.mobile.ui.detail.MarkWatchedQuestion
 import cloud.nalet.chino.mobile.todayCatalogDate
@@ -720,7 +721,8 @@ private fun ViewingMenu(busy: Boolean, onChangeDay: () -> Unit, onDelete: () -> 
                 Icon(imageVector = Lucide.EllipsisVertical, contentDescription = null, tint = ChinoMuted, modifier = Modifier.size(20.dp))
             }
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        // A window of its own: the app's root sees no tap on it.
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.personPresses()) {
             ViewingMenuItem(CHANGE_DAY, Lucide.Pencil) { open = false; onChangeDay() }
             ViewingMenuItem(DELETE_VIEWING, Lucide.Trash2) { open = false; onDelete() }
         }

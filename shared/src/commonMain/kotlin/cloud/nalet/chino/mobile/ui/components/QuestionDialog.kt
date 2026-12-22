@@ -114,6 +114,8 @@ fun QuestionDialog(
     ) {
         Column(
             modifier = Modifier
+                // A window of its own: the app's root sees no tap on it.
+                .personPresses()
                 .padding(horizontal = QUESTION_GUTTER)
                 .widthIn(max = QUESTION_MAX_WIDTH)
                 .fillMaxWidth()

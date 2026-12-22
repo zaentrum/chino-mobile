@@ -58,6 +58,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cloud.nalet.chino.mobile.data.auth.RenewalPauses
 import cloud.nalet.chino.mobile.data.addons.Ago
 import cloud.nalet.chino.mobile.data.addons.Badge
 import cloud.nalet.chino.mobile.data.addons.BadgePlace
@@ -530,7 +531,10 @@ fun AddonFailed(reason: String, onRetry: () -> Unit) {
                 .heightIn(min = 48.dp)
                 .border(1.dp, ChinoBorder2, RectangleShape)
                 .background(ChinoSurface)
-                .clickable(role = Role.Button, onClick = onRetry)
+                .clickable(role = Role.Button) {
+                    RenewalPauses.personPressed()
+                    onRetry()
+                }
                 .padding(horizontal = 24.dp),
             contentAlignment = Alignment.Center,
         ) {

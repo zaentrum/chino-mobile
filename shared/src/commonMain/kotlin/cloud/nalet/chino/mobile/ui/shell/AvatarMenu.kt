@@ -86,6 +86,7 @@ import androidx.compose.ui.window.PopupProperties
 import cloud.nalet.chino.mobile.data.addons.Contribution
 import cloud.nalet.chino.mobile.data.addons.menuItemName
 import cloud.nalet.chino.mobile.ui.components.Avatar
+import cloud.nalet.chino.mobile.ui.components.personPresses
 import cloud.nalet.chino.mobile.ui.slots.slotIcon
 import cloud.nalet.chino.mobile.ui.theme.ChinoBorder2
 import cloud.nalet.chino.mobile.ui.theme.ChinoCloudBlue
@@ -254,6 +255,8 @@ private fun MenuSheet(name: String, room: DpSize, onEsc: () -> Unit, content: @C
         border = BorderStroke(1.dp, ChinoBorder2),
         shadowElevation = 8.dp,
         modifier = Modifier
+            // A window of its own: the app's root sees no tap on it.
+            .personPresses()
             .semantics { paneTitle = name }
             .onPreviewKeyEvent { e ->
                 val does: (() -> Unit)? = when (e.key) {

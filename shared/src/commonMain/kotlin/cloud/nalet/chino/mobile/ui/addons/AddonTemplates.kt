@@ -1,6 +1,7 @@
 package cloud.nalet.chino.mobile.ui.addons
 
 import cloud.nalet.chino.mobile.ui.components.CardPlace
+import cloud.nalet.chino.mobile.ui.components.personPresses
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -233,7 +234,8 @@ fun AddonActionMenu(
         DropdownMenu(
             expanded = openedAt == closes && !busy,
             onDismissRequest = { openedAt = null },
-            modifier = Modifier.background(ChinoSurface).border(1.dp, ChinoBorder2, RectangleShape),
+            // A window of its own: the app's root sees no tap on it.
+            modifier = Modifier.personPresses().background(ChinoSurface).border(1.dp, ChinoBorder2, RectangleShape),
         ) {
             shown.forEach { a ->
                 DropdownMenuItem(

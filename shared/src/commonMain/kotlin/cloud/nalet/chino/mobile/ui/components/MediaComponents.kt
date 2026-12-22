@@ -660,6 +660,8 @@ internal fun CardMenu(
     Popup(popupPositionProvider = position, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
         // The menu's own surface, square as every shape of the design system.
         Surface(
+            // A window of its own: the app's root sees no tap on it.
+            modifier = Modifier.personPresses(),
             shape = RectangleShape,
             color = MenuDefaults.containerColor,
             tonalElevation = MenuDefaults.TonalElevation,

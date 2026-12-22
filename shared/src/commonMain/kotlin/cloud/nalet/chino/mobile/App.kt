@@ -34,6 +34,7 @@ import cloud.nalet.chino.mobile.ui.auth.WhosWatchingAfterAWhile
 import cloud.nalet.chino.mobile.ui.auth.WhosWatchingOnceTheServerAnswers
 import cloud.nalet.chino.mobile.ui.auth.keepOpenedWithoutTheServer
 import cloud.nalet.chino.mobile.ui.auth.lockHolds
+import cloud.nalet.chino.mobile.ui.components.personPresses
 import cloud.nalet.chino.mobile.ui.downloads.ProvideDeviceKind
 import cloud.nalet.chino.mobile.ui.shell.Section
 import cloud.nalet.chino.mobile.ui.notices.NoticesPolling
@@ -160,7 +161,8 @@ fun App(
         ChinoTheme {
           ProvideDeviceKind {
             val snapshot = boot
-            Box(modifier = Modifier.fillMaxSize()) {
+            // Every tap: a press never waits out a pause between renewals.
+            Box(modifier = Modifier.fillMaxSize().personPresses()) {
                 if (snapshot == null) {
                     BootSplash()
                 } else {

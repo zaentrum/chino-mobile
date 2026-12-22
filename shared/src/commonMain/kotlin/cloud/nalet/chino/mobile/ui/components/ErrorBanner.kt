@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cloud.nalet.chino.mobile.data.auth.RenewalPauses
 import cloud.nalet.chino.mobile.ui.theme.ChinoErrorBg
 import cloud.nalet.chino.mobile.ui.theme.ChinoErrorBorder
 import cloud.nalet.chino.mobile.ui.theme.ChinoFg
@@ -66,7 +67,11 @@ fun ErrorBanner(
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
                 )
                 if (action != null) {
-                    QuietButton(label = action, onClick = onAction, height = 32.dp, modifier = Modifier.align(Alignment.End))
+                    val press = {
+                        RenewalPauses.personPressed()
+                        onAction()
+                    }
+                    QuietButton(label = action, onClick = press, height = 32.dp, modifier = Modifier.align(Alignment.End))
                 }
             }
         }

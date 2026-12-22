@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cloud.nalet.chino.mobile.data.auth.RenewalPauses
 import cloud.nalet.chino.mobile.ui.theme.ChinoOnFill
 import cloud.nalet.chino.mobile.ui.theme.ChinoCloudBlue
 import cloud.nalet.chino.mobile.ui.theme.ChinoHeading
@@ -68,7 +69,10 @@ fun CouldntLoad(
             sentence?.let { Text(text = it, color = ChinoMuted, fontSize = 14.sp, textAlign = TextAlign.Center) }
             if (action != null) {
                 Button(
-                    onClick = onAction,
+                    onClick = {
+                        RenewalPauses.personPressed()
+                        onAction()
+                    },
                     shape = RectangleShape,
                     colors = ButtonDefaults.buttonColors(containerColor = ChinoCloudBlue, contentColor = ChinoOnFill),
                     modifier = Modifier.padding(top = 4.dp),
