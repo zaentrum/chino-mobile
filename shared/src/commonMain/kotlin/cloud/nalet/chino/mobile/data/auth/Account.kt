@@ -64,4 +64,9 @@ data class AccountStoreBlob(
      *  (change 3.C16), while it is the active one: kept on the device, so
      *  that a start of the app doesn't lose it. */
     @SerialName("open_without_its_code") val openWithoutItsCode: String? = null,
+    /** The account who's watching stands alone before, while it is the
+     *  active one: it stays that - a cast and a download go on - and is not
+     *  open until an account is opened. Kept on the device, as the next
+     *  start asks too. */
+    @SerialName("behind_whos_watching") val behindWhosWatching: String? = null,
 )

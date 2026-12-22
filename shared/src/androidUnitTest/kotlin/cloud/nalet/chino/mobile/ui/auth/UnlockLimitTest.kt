@@ -146,6 +146,31 @@ class UnlockLimitTest {
     }
 
     @Test
+    fun change3_C16_aTokenRenewedPastTheLimitSendsNoCode() {
+        // Mia's token has run out: it is renewed before the code is sent.
+        val c = phone()
+        runBlocking {
+            c.accountStore.addOrUpdate(
+                WhosWatchingServer.account("mia", lastUsedAt = 1).copy(refreshToken = "refresh-mia", expiresAtEpochMillis = 0),
+            )
+        }
+        val (renewal, answerRenewal) = holding(renewed)
+        val renewals = AtomicInteger()
+        server.renewal = { renewals.incrementAndGet(); answerRenewal() }
+        val asked = unlocking(c)
+        until { renewals.get() == 1 }
+        pass(15_000)
+        until { asked.isCompleted }
+        assertEquals(Unlock.NoAnswer, asked.getCompleted())
+
+        renewal.countDown()
+        until { c.tokenOfMia() == "tok-mia2" }
+        settle()
+        assertEquals(0, server.lockRequests.size)
+        assertEquals("alex", c.open())
+    }
+
+    @Test
     fun issue57_aBusyServerCountsAgainstTheSameLimit() {
         val c = phone()
         val (first, answerFirst) = holding(busy)

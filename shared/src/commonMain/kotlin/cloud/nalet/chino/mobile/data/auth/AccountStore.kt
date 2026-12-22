@@ -1,5 +1,6 @@
 package cloud.nalet.chino.mobile.data.auth
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -55,6 +56,16 @@ interface AccountStore {
      *  Nothing where [id] isn't the active account. */
     suspend fun keepOpenWithoutItsCode(id: String)
 
+    /** Keeps of the active account that who's watching stands alone before
+     *  it: it stays the active one and is not open, until an account is
+     *  opened ([setActive]). Nothing where nobody is active. */
+    suspend fun keepBehindWhosWatching()
+
+    /** Takes [keepBehindWhosWatching] and [keepOpenWithoutItsCode] back,
+     *  where the active account is known to have no code: nothing is asked
+     *  for it. */
+    suspend fun forgetNotOpen()
+
     /** Whether the account open now was opened without the server's word on
      *  its code ([setActive], [keepOpenWithoutItsCode]). */
     val openWithoutItsCode: Flow<Boolean>
@@ -86,7 +97,15 @@ interface AccountStore {
         /** The account open now was opened without the server's word on its
          *  code. */
         val openWithoutItsCode: Boolean = false,
-    )
+        /** Who's watching stands alone before the active account: it is not
+         *  open ([keepBehindWhosWatching]). */
+        val behindWhosWatching: Boolean = false,
+    ) {
+        /** No account is open with its code given or not needed: none is
+         *  active, who's watching stands alone before the one that is, or it
+         *  was opened without the server's word on its code. */
+        val nobodyIsOpen: Boolean get() = activeAccount == null || behindWhosWatching || openWithoutItsCode
+    }
 
     /** Ktor `Auth` plugin loadTokens hook — runs on dispatcher threads,
      *  blocking IO on the storage is fine here. */
@@ -110,6 +129,17 @@ interface AccountStore {
      *  Keycloak sub. Idempotent: a second call with an empty source store
      *  is a no-op. */
     suspend fun migrateFromTokenStoreIfPresent(legacy: TokenStore)
+}
+
+/** [write], a change to the store: false where the phone couldn't keep it -
+ *  its storage is full - and nothing changed. */
+internal suspend fun keptOnThePhone(write: suspend () -> Unit): Boolean = try {
+    write()
+    true
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    false
 }
 
 /** What [AccountStore.removeDeleted] removed: the account signed in, or

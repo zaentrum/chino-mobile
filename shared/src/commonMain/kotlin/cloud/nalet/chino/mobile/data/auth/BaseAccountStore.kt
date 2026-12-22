@@ -80,6 +80,7 @@ abstract class BaseAccountStore : AccountStore {
             accounts = updated,
             activeId = if (setActive) account.id else blob.activeId,
             openWithoutItsCode = if (setActive) null else blob.openWithoutItsCode,
+            behindWhosWatching = if (setActive) null else blob.behindWhosWatching,
         ))
     }
 
@@ -137,7 +138,17 @@ abstract class BaseAccountStore : AccountStore {
         val updated = blob.accounts.map { if (it.id == id) it.copy(lastUsedAt = now) else it }
         // Opened without its code, or not: what was kept of the account open
         // until now goes with it.
-        writeBlob(blob.copy(accounts = updated, activeId = id, openWithoutItsCode = id.takeIf { withoutItsCode }))
+        writeBlob(blob.copy(accounts = updated, activeId = id, openWithoutItsCode = id.takeIf { withoutItsCode }, behindWhosWatching = null))
+    }
+
+    override suspend fun keepBehindWhosWatching() = changing.withLock {
+        val blob = readBlobBlocking()
+        val active = blob.activeId ?: return@withLock
+        writeBlob(blob.copy(behindWhosWatching = active))
+    }
+
+    override suspend fun forgetNotOpen() = changing.withLock {
+        writeBlob(readBlobBlocking().copy(behindWhosWatching = null, openWithoutItsCode = null))
     }
 
     override suspend fun keepOpenWithoutItsCode(id: String) = changing.withLock {
@@ -149,7 +160,12 @@ abstract class BaseAccountStore : AccountStore {
     override fun snapshotBlocking(): AccountStore.Snapshot {
         val blob = readBlobBlocking()
         val active = blob.accounts.firstOrNull { it.id == blob.activeId }
-        return AccountStore.Snapshot(accounts = blob.accounts, activeAccount = active, openWithoutItsCode = blob.activeOpenWithoutItsCode())
+        return AccountStore.Snapshot(
+            accounts = blob.accounts,
+            activeAccount = active,
+            openWithoutItsCode = blob.activeOpenWithoutItsCode(),
+            behindWhosWatching = active != null && blob.behindWhosWatching == active.id,
+        )
     }
 
     override fun currentAccessTokenBlocking(): String? {

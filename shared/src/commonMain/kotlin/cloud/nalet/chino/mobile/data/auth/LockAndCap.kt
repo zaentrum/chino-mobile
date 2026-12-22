@@ -46,7 +46,8 @@ suspend fun AppContainer.learnLockAndCap(accountId: String): Learned {
     if (me.sub != accountId) return Learned.NoAnswer
     val learned = LockAndCap(lockSet = me.lock?.set == true, capped = me.rights?.let { it.maxRating != null }, keepsCodes = me.lock != null)
     val limited = me.rights?.let { it.libraries != null || it.downloads == false }
-    accountStore.keepLockAndCap(accountId, learned.lockSet, learned.capped, limited)
+    // A full disk keeps nothing: the answer stands all the same.
+    keptOnThePhone { accountStore.keepLockAndCap(accountId, learned.lockSet, learned.capped, limited) }
     return Learned.Answer(learned)
 }
 
