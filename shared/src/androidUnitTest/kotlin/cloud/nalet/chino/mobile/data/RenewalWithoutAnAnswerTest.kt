@@ -9,6 +9,7 @@ import cloud.nalet.chino.mobile.data.api.signInRefused
 import cloud.nalet.chino.mobile.data.auth.Account
 import cloud.nalet.chino.mobile.data.auth.PlatformAccountStoreFactory
 import cloud.nalet.chino.mobile.data.auth.PlatformTokenStoreFactory
+import cloud.nalet.chino.mobile.data.auth.RenewalPauses
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.isActive
@@ -187,7 +188,12 @@ class RenewalWithoutAnAnswerTest {
 
         // The sign-in service says nothing: the app's own timeout ends the
         // renewal, and the job, which caught nothing.
-        val job = jobThatAsksForTheToken(c)
+        val job = c.appScope.launch { c.tokenManager.validAccessToken() }
+        // A press while that renewal is out: the automatic report of its
+        // failure, which needs a token too, waits out no pause (issue 92).
+        waitFor { renewals.get() >= 1 }
+        RenewalPauses.personPressed()
+        runBlocking { withTimeout(WAIT_MS) { job.join() } }
 
         assertTrue(job.isCancelled, "the job failed")
         assertEquals(emptyList(), uncaught.filter { it.isIoFailure() }, "nothing reaches the uncaught-exception handler")
@@ -223,8 +229,10 @@ class RenewalWithoutAnAnswerTest {
         assertTrue(c.appScope.isActive, "the scope lives")
         assertEquals("refresh-viewer", c.accountStore.snapshotBlocking().activeAccount?.refreshToken)
 
-        // The sign-in service answers again: the job's next run renews.
+        // The sign-in service answers again: the job's next run renews, once
+        // the pause between renewals is over - here by a press (issue 92).
         signIn = SignIn.SilentOnce
+        RenewalPauses.personPressed()
         assertFalse(jobThatAsksForTheToken(c).isCancelled)
         assertEquals("tok-renewed", tokenNow(c))
     }

@@ -9,6 +9,7 @@ import cloud.nalet.chino.mobile.data.api.signInRefused
 import cloud.nalet.chino.mobile.data.auth.Account
 import cloud.nalet.chino.mobile.data.auth.PlatformAccountStoreFactory
 import cloud.nalet.chino.mobile.data.auth.PlatformTokenStoreFactory
+import cloud.nalet.chino.mobile.data.auth.RenewalPauses
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -156,10 +157,12 @@ class SignInServerErrorTest {
         assertEquals("refresh-viewer", account?.refreshToken)
     }
 
-    /** The sign-in service answers again: the next call renews, and the
-     *  renewal is kept. */
+    /** The sign-in service answers again: the next call a person makes
+     *  renews - no pause between renewals keeps it waiting (issue 92) -, and
+     *  the renewal is kept. */
     private fun assertALaterRenewalIsKept(c: AppContainer) {
         signIn = ::renewed
+        RenewalPauses.personPressed()
         assertEquals(emptyList(), runBlocking { c.chinoApi.listWatchlists() }.lists)
         assertTrue("GET /api/v1/me/watchlists tok-renewed" in seen, seen.toString())
         val account = c.accountStore.snapshotBlocking().activeAccount

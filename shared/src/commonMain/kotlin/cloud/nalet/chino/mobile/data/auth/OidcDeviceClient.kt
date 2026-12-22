@@ -6,11 +6,16 @@ import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
+import io.ktor.http.fromHttpToGmtDate
 import io.ktor.http.parameters
 import kotlinx.io.IOException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The OIDC token and userinfo calls the app makes itself: the Authorization
@@ -26,6 +31,8 @@ class OidcDeviceClient(
     private val tokenEndpoint: String,
     private val userinfoEndpoint: String,
     private val clientId: String,
+    /** Between renewals the sign-in service gives no answer to. */
+    private val pauses: RenewalPauses = RenewalPauses(),
 ) {
     /**
      * Builds the standard Keycloak openid-connect endpoint paths from a realm
@@ -106,12 +113,15 @@ class OidcDeviceClient(
      * another error among them (issue 92). None of them says anything of the
      * refresh token, which still holds once the sign-in service answers
      * again: the account stays signed in, the call that needed the renewal
-     * fails as one that did not reach the server, and the next call tries
-     * again (issue 20). A
+     * fails as one that did not reach the server, and it is tried again after
+     * pauses that grow ([RenewalPauses]) (issue 20). A
      * sign-out for them would cost the person a sign-in in the browser for an
      * outage that passes by itself.
      */
-    suspend fun refresh(refreshToken: String): Tokens? {
+    suspend fun refresh(refreshToken: String): Tokens? = pauses.renewal { send(refreshToken) }
+
+    /** One renewal with [refreshToken], sent now ([refresh]). */
+    private suspend fun send(refreshToken: String): Tokens? {
         val response = http.submitForm(
             url = tokenEndpoint,
             formParameters = parameters {
@@ -122,12 +132,13 @@ class OidcDeviceClient(
         )
         val status = response.status.value
         val text = response.bodyAsText()
+        val retryAfter = retryAfter(response.headers[HttpHeaders.RetryAfter])
         if (status !in 200..299) {
             if (refusesTheGrant(status, text)) return null
-            throw SignInNotAnswered("the sign-in service answered HTTP $status, which refuses no grant")
+            throw SignInNotAnswered("the sign-in service answered HTTP $status, which refuses no grant", retryAfter)
         }
         val tok = readableTokens(text)
-            ?: throw SignInNotAnswered("the sign-in service's HTTP $status carries no tokens")
+            ?: throw SignInNotAnswered("the sign-in service's HTTP $status carries no tokens", retryAfter)
         return Tokens(
             accessToken = tok.accessToken,
             // Keycloak omits refresh_token on renewal when refresh-rotation
@@ -136,6 +147,15 @@ class OidcDeviceClient(
             refreshToken = tok.refreshToken ?: refreshToken,
             expiresAtEpochMillis = currentTimeMillis() + tok.expiresIn * 1000L,
         )
+    }
+
+    /** The time a Retry-After header [value] names, from now: seconds or an
+     *  HTTP date (RFC 9110, section 10.2.3). Null where it names none. */
+    private fun retryAfter(value: String?): Duration? {
+        val named = value?.trim() ?: return null
+        named.toLongOrNull()?.let { return if (it >= 0) it.seconds else null }
+        val at = runCatching { named.fromHttpToGmtDate().timestamp }.getOrNull() ?: return null
+        return (at - currentTimeMillis()).coerceAtLeast(0).milliseconds
     }
 
     /** The tokens a success of the token endpoint carries: null where [text]
@@ -216,4 +236,8 @@ private data class OauthError(val error: String)
  * "Can't reach the server.", the app's background scopes take it as no
  * answer, and the account stays signed in.
  */
-class SignInNotAnswered(message: String) : IOException(message)
+class SignInNotAnswered(
+    message: String,
+    /** The time the sign-in service named before the next try (Retry-After). */
+    val retryAfter: Duration? = null,
+) : IOException(message)

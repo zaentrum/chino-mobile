@@ -1,6 +1,7 @@
 package cloud.nalet.chino.mobile.data.auth
 
 import cloud.nalet.chino.mobile.currentTimeMillis
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
@@ -51,7 +52,9 @@ class TokenManager(
      *  longer, refreshing under a mutex if the cached one is too close to
      *  expiry. Null when no account is active or no refresh token is
      *  available — caller falls back to picker / AUTH. An account that may
-     *  not be renewed ([mayRenew]) has the token it holds. */
+     *  not be renewed ([mayRenew]) has the token it holds, and so has one
+     *  whose renewal got no answer, as long as that token is still valid
+     *  ([renewedOrStillValid]). */
     suspend fun validAccessToken(): String? {
         val current = accounts.activeAccount.first() ?: return null
         if (currentTimeMillis() < current.expiresAtEpochMillis - REFRESH_SLACK_MS) {
@@ -68,7 +71,7 @@ class TokenManager(
                 return@renewing target.accessToken
             }
             if (!mayRenew(target.id)) return@renewing target.accessToken
-            renew(target)
+            renewedOrStillValid(target)
         }
     }
 
@@ -77,7 +80,7 @@ class TokenManager(
      *  another account's. Null where the account isn't on this device, has
      *  no refresh token, may not be renewed ([mayRenew]), or its renewal was
      *  refused; a renewal that got no
-     *  answer throws, as [validAccessToken]'s does. */
+     *  answer throws once the token has run out, as [validAccessToken]'s does. */
     suspend fun validAccessTokenOf(accountId: String): String? {
         val current = accounts.accounts.first().firstOrNull { it.id == accountId } ?: return null
         if (currentTimeMillis() < current.expiresAtEpochMillis - REFRESH_SLACK_MS) {
@@ -88,7 +91,7 @@ class TokenManager(
             if (currentTimeMillis() < target.expiresAtEpochMillis - REFRESH_SLACK_MS) {
                 return@renewing target.accessToken
             }
-            renew(target)
+            renewedOrStillValid(target)
         }
     }
 
@@ -117,6 +120,18 @@ class TokenManager(
     /** [block] under [mutex], one renewal at a time, run in [scope]: a
      *  caller that stops waiting leaves it running, the lock with it. */
     private suspend fun <T> renewing(block: suspend () -> T): T = scope.async { mutex.withLock { block() } }.await()
+
+    /** [target]'s token renewed ([renew]), ahead of its end: where the sign-in
+     *  service gives no answer - also while a pause runs ([RenewalPauses]) -,
+     *  the one it holds, while that one is still valid. */
+    private suspend fun renewedOrStillValid(target: Account): String? = try {
+        renew(target)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        if (currentTimeMillis() >= target.expiresAtEpochMillis) throw e
+        target.accessToken
+    }
 
     /** [target]'s token renewed and kept, under [mutex]; the one it replaces
      *  is remembered with its account ([accountOf]). Null where it may not be
