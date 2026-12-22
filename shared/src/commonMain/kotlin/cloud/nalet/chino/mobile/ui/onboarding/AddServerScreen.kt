@@ -69,6 +69,7 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.LocalAppRestart
 import cloud.nalet.chino.mobile.ui.auth.AuthScreen
+import cloud.nalet.chino.mobile.ui.auth.breakableHost
 import cloud.nalet.chino.mobile.ui.components.DefaultButton
 import cloud.nalet.chino.mobile.ui.components.InputField
 import cloud.nalet.chino.mobile.ui.components.PrimaryButton
@@ -236,7 +237,7 @@ class AddServerScreen(private val changeServer: Boolean = false) : Screen {
                             )
                             recents.forEach { r ->
                                 DefaultButton(
-                                    label = r.substringAfter("://"),
+                                    label = breakableHost(r.substringAfter("://")),
                                     enabled = !probing,
                                     onClick = { url = r; model.connect(r) },
                                     modifier = Modifier.fillMaxWidth(),

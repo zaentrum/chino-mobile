@@ -8,6 +8,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
@@ -30,6 +31,7 @@ import cloud.nalet.chino.mobile.data.auth.SignInLauncher
 import cloud.nalet.chino.mobile.data.auth.SignInResult
 import cloud.nalet.chino.mobile.drawnComposeRule
 import cloud.nalet.chino.mobile.ui.auth.AuthScreen
+import cloud.nalet.chino.mobile.ui.auth.breakableHost
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -186,10 +188,29 @@ class StartWordsDrawnTest {
         assertTrue(abs(width(hasText("connect") and button) - column) < 1f, "connect across the width")
         // recent, headed in lowercase, a standard button a server.
         assertEquals(1, count(hasText("recent") and isHeading()))
-        assertEquals(1, count(hasText("media.example.org") and button))
+        assertEquals(1, count(hasText(breakableHost("media.example.org")) and button))
         // Not from settings: no cancel.
         assertEquals(0, count(hasText("cancel")))
         for (old in listOf("Connect to your server", "Connect", "Recent", "Cancel")) assertEquals(0, count(hasText(old)), old)
+    }
+
+    /** A recent server's button, whose host does not fit on a line at the
+     *  largest text size: broken only after a dot, as sign in's heading
+     *  (issue 67). */
+    @Test
+    @Config(fontScale = 2f)
+    fun change3_C1_aRecentServersHostBreaksOnlyAfterADotAtTheLargestText() {
+        val host = "films.media.example.org"
+        runBlocking { PlatformServerConfigStoreFactory(app).create().addRecent("https://$host") }
+        phone(AddServerScreen(), server = null)
+        val l = layoutOf(hasText("films", substring = true) and hasParent(button))
+        val text = l.layoutInput.text.text
+        val lines = (0 until l.lineCount).map { i ->
+            text.substring(l.getLineStart(i), l.getLineEnd(i)).filter { it != '\u200B' && it != '\u2060' }
+        }
+        assertEquals(host, lines.joinToString(""), "$lines")
+        assertTrue(lines.size >= 2, "the host is broken at 360 dp: $lines")
+        lines.dropLast(1).forEach { assertTrue(it.endsWith("."), "a line ends after a dot: $lines") }
     }
 
     @Test
