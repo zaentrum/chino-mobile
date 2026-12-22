@@ -1,6 +1,7 @@
 package cloud.nalet.chino.mobile.data.api
 
 import cloud.nalet.chino.mobile.AppConfig
+import cloud.nalet.chino.mobile.data.play.withoutPasses
 import cloud.nalet.chino.mobile.data.auth.TokenManager
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
@@ -14,7 +15,9 @@ import io.ktor.client.plugins.auth.providers.bearer
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.defaultRequest
+import io.ktor.client.plugins.logging.DEFAULT
 import io.ktor.client.plugins.logging.LogLevel
+import io.ktor.client.plugins.logging.Logger
 import io.ktor.client.plugins.logging.Logging
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
@@ -156,6 +159,17 @@ internal fun HttpClient.forgetBearer() {
     authProvider<BearerAuthProvider>()?.clearToken()
 }
 
+/** What a client logs of its requests: nothing outside a beta build, and no
+ *  link's signature in one. */
+internal fun HttpClientConfig<*>.requestLog(beta: Boolean, sink: Logger = Logger.DEFAULT) {
+    install(Logging) {
+        logger = object : Logger {
+            override fun log(message: String) = sink.log(withoutPasses(message))
+        }
+        level = if (beta) LogLevel.INFO else LogLevel.NONE
+    }
+}
+
 object HttpClientFactory {
     /** Authenticated client used for every chino-api call. Auth plugin reads
      *  tokens through [TokenManager] which is multi-account aware — switching
@@ -177,9 +191,7 @@ object HttpClientFactory {
             onAnswered = onAnswered,
             onAccountDeleted = onAccountDeleted,
         )
-        install(Logging) {
-            level = if (config.isBeta) LogLevel.INFO else LogLevel.NONE
-        }
+        requestLog(config.isBeta)
     }
 
     /** Bare unauthenticated client for the first-run server probe
@@ -235,9 +247,7 @@ object HttpClientFactory {
         // one with no end - a name that doesn't resolve, an answer a byte at
         // a time - is given up here, or every later one would wait on it.
         install(HttpTimeout) { requestTimeoutMillis = SIGN_IN_ANSWER_MS }
-        install(Logging) {
-            level = if (config.isBeta) LogLevel.INFO else LogLevel.NONE
-        }
+        requestLog(config.isBeta)
     }
 }
 
