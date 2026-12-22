@@ -282,12 +282,16 @@ class PlaySession internal constructor(
      *  its place, once. Turned down again, the player says so; no more is
      *  opened for it. */
     suspend fun renewPass() {
-        lock.withLock {
-            if (closed || away || passRenewed || _state.value !is SessionState.Open) return
-            passRenewed = true
-            openNow(again = true)
-        }
-        rescheduled.trySend(Unit)
+        // Run in the session's own scope and only waited for: the old session
+        // ends as the new one opens, so its answer must not be lost.
+        scope.async {
+            lock.withLock {
+                if (closed || away || passRenewed || _state.value !is SessionState.Open) return@withLock
+                passRenewed = true
+                openNow(again = true)
+            }
+            rescheduled.trySend(Unit)
+        }.await()
     }
 
     /** Asks now, waiting for no answer: from a thread that loads media, or

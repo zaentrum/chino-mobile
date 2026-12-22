@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -701,23 +702,89 @@ class PlaySessionTest {
     }
 
     @Test
-    fun aSessionThatRanOutWhileHiddenIsOpenedAgainOnlyOnceBack() = runTest {
+    fun soundInTheBackgroundCountsAsPlayingAndTakesALostSessionBack() = runTest {
         val s = session()
         s.report(PlayReport(paused = false))
         s.away(true)
-        port.onBeat = { throw sessionEnded("timeout") }
+        after(20_000)
+        port.onBeat = { if (port.beats.last().first == "s1") throw sessionEnded("timeout") }
+
+        after(10_000)
+        after(600_000)
+
+        assertEquals("pass-2", s.pass())
+        assertEquals(2, port.opened.size)
+    }
+
+    @Test
+    fun aPausedPlayerThatLostItsSessionOpensAnotherOnlyOnceBack() = runTest {
+        val s = session()
+        port.onBeat = { throw refused(404) }
+        after(30_000)
+        s.report(PlayReport(paused = true))
+        s.away(true)
 
         after(300_000)
 
-        // It plays on with the account's stream token.
         assertEquals(1, port.opened.size)
-        assertNull(s.pass())
-        assertEquals(SessionState.None, s.state.value)
-
         port.onBeat = {}
         s.away(false)
         runCurrent()
         assertEquals("pass-2", s.pass())
+    }
+
+    @Test
+    fun aPassRenewalCancelledOnItsWayStillTakesTheNewSession() = runTest {
+        val s = session()
+        val answer = CompletableDeferred<Unit>()
+        port.onOpen = {
+            answer.await()
+            OpenedPlaySession("s2", "pass-2")
+        }
+        val renewing = backgroundScope.launch { s.renewPass() }
+        runCurrent()
+        // The player that asked for it goes on to something else.
+        renewing.cancel()
+        answer.complete(Unit)
+        runCurrent()
+        // The server ended the first one "self", in favour of the second.
+        port.onBeat = { if (port.beats.last().first == "s1") throw sessionEnded("self") }
+        after(30_000)
+
+        assertEquals("pass-2", s.pass())
+    }
+
+    @Test
+    fun anOpeningOvertakenByANewerOneShowsNothingAndIsAskedAgainOnlyWhilePlayingInFront() = runTest {
+        port.onOpen = { if (port.opened.size == 1) throw sessionEnded("self") else OpenedPlaySession("s2", "pass-2") }
+        val s = session()
+        assertEquals(SessionState.None, s.state.value)
+
+        s.report(PlayReport(paused = true))
+        after(300_000)
+        assertEquals(1, port.opened.size)
+
+        s.away(true)
+        s.report(PlayReport(paused = false))
+        after(300_000)
+        assertEquals(1, port.opened.size)
+
+        s.away(false)
+        runCurrent()
+        assertEquals("pass-2", s.pass())
+    }
+
+    @Test
+    fun anOvertakenOpeningIsAskedAgainAfterAGrowingPause() = runTest {
+        port.onOpen = { throw sessionEnded("self") }
+        session()
+
+        after(4_999)
+        assertEquals(1, port.opened.size)
+        after(1)
+        assertEquals(2, port.opened.size)
+        after(10_000)
+        assertEquals(3, port.opened.size)
     }
 
     @Test
