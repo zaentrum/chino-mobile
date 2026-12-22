@@ -1847,7 +1847,11 @@ private fun PlaybackSurface(
             // What the session's next beat says.
             playing?.report(
                 PlayReport(
-                    paused = !player.playWhenReady || player.playbackState == Player.STATE_ENDED,
+                    paused = saysPaused(
+                        playWhenReady = player.playWhenReady,
+                        ended = player.playbackState == Player.STATE_ENDED,
+                        failed = player.playerError != null,
+                    ),
                     positionSec = (player.currentPosition / 1000L).toInt(),
                     height = player.videoSize.height.takeIf { it > 0 },
                 ),

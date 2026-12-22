@@ -290,7 +290,8 @@ internal class IosPlaybackController(
         }
         subtitleText = if (cues.isEmpty()) "" else cueTextAt(cues, s.positionMs)
         val held = session()
-        held?.report(PlayReport(paused = !engine.wantsPlay, positionSec = (s.positionMs / 1000).toInt(), height = s.height.takeIf { it > 0 }))
+        // A player that says why it stopped plays nothing.
+        held?.report(PlayReport(paused = saysPaused(engine.wantsPlay, ended = false, failed = failure != null), positionSec = (s.positionMs / 1000).toInt(), height = s.height.takeIf { it > 0 }))
         if (started && s.playing) recovery.played()
         if (failure == null) {
             val failed = engine.failure()

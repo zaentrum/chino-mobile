@@ -7,9 +7,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** What a beat says of a player: paused where it is set not to play, or has
- *  reached the end. */
-internal fun saysPaused(playWhenReady: Boolean, ended: Boolean, failed: Boolean): Boolean = !playWhenReady || ended
+/** What a beat says of a player: paused where it is set not to play, has
+ *  reached the end, or has failed - with the screen not drawn, no panel is
+ *  there to say it. */
+internal fun saysPaused(playWhenReady: Boolean, ended: Boolean, failed: Boolean): Boolean =
+    !playWhenReady || ended || failed
 
 /**
  * What a player does by itself, at each look at it: with the phone locked, in

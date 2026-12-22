@@ -161,6 +161,9 @@ actual class PlayerScreen actual constructor(
                         is ExtraPlayback.Ready -> load
                         is ExtraPlayback.NotAvailable -> {
                             notAvailable = load
+                            // Its screen plays nothing, said also from the
+                            // background, where it isn't drawn.
+                            play.session.value?.rest()
                             return@LaunchedEffect
                         }
                     }
@@ -178,6 +181,7 @@ actual class PlayerScreen actual constructor(
                 throw e
             } catch (e: Exception) {
                 loadError = e.message ?: e::class.simpleName.orEmpty()
+                play.session.value?.rest()
             }
         }
 
