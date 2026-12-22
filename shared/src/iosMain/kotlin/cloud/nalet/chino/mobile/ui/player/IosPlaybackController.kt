@@ -7,7 +7,12 @@ import androidx.compose.runtime.setValue
 import cloud.nalet.chino.mobile.IosSystemChrome
 import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.AppContainer
+import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.api.ProgressBody
+import cloud.nalet.chino.mobile.data.auth.streamTokenOf
+import cloud.nalet.chino.mobile.data.auth.withStreamToken
+import cloud.nalet.chino.mobile.data.play.PlayReport
+import cloud.nalet.chino.mobile.data.play.PlaySession
 import cloud.nalet.chino.mobile.feedback.bugFingerprint
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
@@ -45,8 +50,39 @@ internal class IosPlaybackController(
      *  null, nobody was: none. */
     private val openedFor: String?,
     private val onSwitchItem: (String) -> Unit,
+    /** The play session it streams in; null without one. */
+    private val session: () -> PlaySession?,
 ) {
     val engine = IosVideoPlayer()
+
+    /** The stream token its links are signed with while no session is open. */
+    private var streamToken = state.streamToken
+
+    /** What the loaded item's links are signed with. */
+    var linkToken by mutableStateOf(session()?.pass() ?: state.streamToken)
+        private set
+
+    private val recovery = PlayerRecovery(::currentTimeMillis)
+
+    /** The item stopped, or a link of it was turned down: what [recover]
+     *  works through, one at a time. */
+    var broken by mutableStateOf<Broken?>(null)
+        private set
+
+    /** The item, and the new pass, [recover] was last asked about. */
+    private var recoveredFor = -1
+    private var recoveredPass: String? = null
+
+    /** Where the item stood, and what was seen of it: [failed] its own
+     *  failure, [status] the server's answer where it is known, [newPass] a
+     *  pass it was not loaded with. */
+    data class Broken(val load: Int, val status: Int?, val failed: PlayerFailure?, val newPass: String?)
+
+    /** [url] signed as this player streams now, where it is signed at all. */
+    fun signed(url: String): String {
+        if (streamTokenOf(url) == null) return url
+        return withStreamToken(url, session()?.pass() ?: streamToken)
+    }
     private val guard = ProgressGuard(state.writable)
     private val api = container.chinoApi
     private val telemetry = container.telemetry
@@ -217,7 +253,8 @@ internal class IosPlaybackController(
     /** (Re)builds the item for [loadKey]: master URL at the current rung, the
      *  start seek armed in the guard. */
     fun load() {
-        val url = state.masterUrl(quality)
+        linkToken = session()?.pass() ?: streamToken
+        val url = signed(state.masterUrl(quality))
         guard.expectSeek(resumeAtMs / 1000.0)
         engine.load(url, startAtSec = resumeAtMs / 1000.0, play = playIntent)
         engine.speed = speed
@@ -240,10 +277,21 @@ internal class IosPlaybackController(
             telemetry.event("trailer_play", itemId = itemId, extra = mapOf("extra_id" to state.extraId.orEmpty(), "local" to "true"))
         }
         subtitleText = if (cues.isEmpty()) "" else cueTextAt(cues, s.positionMs)
+        val held = session()
+        held?.report(PlayReport(paused = !engine.wantsPlay, positionSec = (s.positionMs / 1000).toInt(), height = s.height.takeIf { it > 0 }))
+        if (started && s.playing) recovery.played()
         if (failure == null) {
-            engine.failure()?.let { f ->
-                event("media_error", mapOf("signature" to f.signature, "message" to f.message, "not_found" to f.notFound.toString()))
-                giveUp(f)
+            val failed = engine.failure()
+            val status = engine.refusedStatus()
+            // A session opened anew has a new pass; the item still has the
+            // old one, which opens nothing.
+            val pass = held?.pass()?.takeIf { it != linkToken }
+            val newPass = pass != null && pass != recoveredPass
+            val stopped = recoveredFor != loadKey && (failed != null || status != null)
+            if (newPass || stopped) {
+                recoveredFor = loadKey
+                recoveredPass = pass
+                broken = Broken(loadKey, status, failed, pass)
             }
         }
         val dur = durationMs
@@ -264,6 +312,50 @@ internal class IosPlaybackController(
             lastPublishAt = now
             publishNowPlaying()
         }
+    }
+
+    /**
+     * What becomes of the item [broken] ([PlayerRecovery]): the session is
+     * asked first - one that timed out opens again, one that was stopped says
+     * so on the screen - and the item is loaded again where it was, or the
+     * panel says why it stopped.
+     */
+    suspend fun recover(broken: Broken) {
+        val held = session()
+        val standing = held?.check()
+        if (broken.load != loadKey || failure != null) return
+        when (val next = recovery.of(broken.status, standing, passChanged = held?.pass().let { it != null && it != linkToken })) {
+            Recovery.Reload -> loadAgain()
+            Recovery.SignAnew -> {
+                val tokens = container.streamTokenManager
+                tokens.invalidate()
+                streamToken = runCatching { tokens.forSession(durationMs.takeIf { it > 0 }, snapshot.positionMs) }.getOrDefault(streamToken)
+                loadAgain()
+            }
+            is Recovery.Stop -> giveUp(
+                PlayerFailure(
+                    notFound = false,
+                    title = next.failure.heading,
+                    message = next.failure.sentence(),
+                    tech = broken.failed?.tech ?: "HTTP ${broken.status}",
+                    signature = next.failure.name,
+                ),
+            )
+            Recovery.Fail -> broken.failed?.let { f ->
+                event("media_error", mapOf("signature" to f.signature, "message" to f.message, "not_found" to f.notFound.toString()))
+                giveUp(f)
+            }
+            // Stopped, or asked about at the limit: the item waits, and one
+            // that failed is loaded again once a stream was stopped.
+            Recovery.Wait -> Unit
+        }
+    }
+
+    /** The same title, from where it stood, playing or paused as it was. */
+    private fun loadAgain() {
+        if (snapshot.startSeekDone && snapshot.positionMs > 500) resumeAtMs = snapshot.positionMs
+        playIntent = engine.wantsPlay
+        loadKey += 1
     }
 
     /** Called every second until a frame shows: give up after 20 s. */
@@ -403,7 +495,19 @@ internal class IosPlaybackController(
         cues = emptyList()
         subtitleText = ""
         val choice = subtitleChoices.firstOrNull { it.id == activeSubtitleId && it.available && it.url.isNotEmpty() } ?: return
-        cues = runCatching { parseSubtitleCues(container.http.get(choice.url).bodyAsText()) }.getOrDefault(emptyList())
+        val load = loadKey
+        val file = runCatching { container.http.get(signed(choice.url)).bodyAsText() }
+        // The cue file's link is turned down as the item's are.
+        if ((file.exceptionOrNull() as? ApiStatusException)?.status == 401) turnedDown(load, 401)
+        cues = file.mapCatching(::parseSubtitleCues).getOrDefault(emptyList())
+    }
+
+    /** A link beside the item's own was answered [status] while item [load]
+     *  was on: recovered from once per item, as the item's are. */
+    private fun turnedDown(load: Int, status: Int) {
+        if (load != loadKey || recoveredFor == load || failure != null) return
+        recoveredFor = load
+        broken = Broken(load, status, null, null)
     }
 
     /** Now Playing's artwork: the poster. */
@@ -442,6 +546,7 @@ internal class IosPlaybackController(
     /** Try again: a fresh item and a fresh deadline, where the give-up was. */
     fun retry() {
         event("retry", mapOf("attempt" to (attempt + 1).toString()))
+        recovery.again()
         failure = null
         started = false
         foregroundWaitMs = 0

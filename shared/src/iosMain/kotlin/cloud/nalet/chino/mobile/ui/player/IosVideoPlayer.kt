@@ -37,6 +37,7 @@ import platform.AVFoundation.loadMediaSelectionGroupForMediaCharacteristic
 import platform.AVFoundation.loadedTimeRanges
 import platform.AVFoundation.muted
 import platform.AVFoundation.pause
+import platform.AVFoundation.presentationSize
 import platform.AVFoundation.rate
 import platform.AVFoundation.replaceCurrentItemWithPlayerItem
 import platform.AVFoundation.seekToTime
@@ -80,6 +81,8 @@ internal data class PlayerSnapshot(
     /** The layer has a frame to show. */
     val firstFrame: Boolean = false,
     val ended: Boolean = false,
+    /** The height of the picture that plays; 0 before there is one. */
+    val height: Int = 0,
 )
 
 /** Why playback cannot go on. */
@@ -245,7 +248,19 @@ internal class IosVideoPlayer {
             startSeekDone = startSeek == StartSeek.Done,
             firstFrame = playerLayer.readyForDisplay,
             ended = ended,
+            height = it.presentationSize.useContents { height.toInt() },
         )
+    }
+
+    /** The server turned a link of this item down: 401 for its token, 410
+     *  for the pass of a session that ended; null where it did not. */
+    fun refusedStatus(): Int? {
+        val it = item ?: return null
+        val events = it.errorLog()?.events.orEmpty().filterIsInstance<AVPlayerItemErrorLogEvent>()
+        val logged = events.lastOrNull { e -> e.errorStatusCode == 401L || e.errorStatusCode == 410L }
+        if (logged != null) return logged.errorStatusCode.toInt()
+        // CoreMedia's HTTP 401.
+        return if (errorChain(it.error).any { e -> e.domain == "CoreMediaErrorDomain" && e.code == -12937L }) 401 else null
     }
 
     private fun issueStartSeek(it: AVPlayerItem) {
