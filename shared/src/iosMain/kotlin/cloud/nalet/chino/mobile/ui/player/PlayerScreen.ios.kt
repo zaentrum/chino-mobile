@@ -40,6 +40,7 @@ import cloud.nalet.chino.mobile.data.api.PlayInfo
 import cloud.nalet.chino.mobile.data.api.Segment
 import cloud.nalet.chino.mobile.data.api.TrackInfo
 import cloud.nalet.chino.mobile.data.api.artworkUrl
+import cloud.nalet.chino.mobile.feedback.withoutQuotedAnswers
 import cloud.nalet.chino.mobile.ui.feedback.BugReportDialog
 import cloud.nalet.chino.mobile.ui.shell.MainShellScreen
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -145,7 +146,8 @@ actual class PlayerScreen actual constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                loadError = e.message ?: e::class.simpleName.orEmpty()
+                // The report dialog shows it: without an answer it quotes.
+                loadError = withoutQuotedAnswers(e.message ?: e::class.simpleName.orEmpty())
             }
         }
 

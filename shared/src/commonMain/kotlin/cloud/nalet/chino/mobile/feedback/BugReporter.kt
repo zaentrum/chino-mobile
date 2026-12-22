@@ -93,12 +93,20 @@ class BugReporter(
                         description = description,
                         fingerprint = fp,
                         context = staticContext + context,
-                    ),
+                    ).quotingNoAnswer(),
                     screenshot = screenshot?.takeIf { it.size <= MAX_SCREENSHOT_BYTES },
                 )
             }
         }
     }
+
+    /** No report carries an answer the decoder's words quote
+     *  ([withoutQuotedAnswers]). */
+    private fun FeedbackReport.quotingNoAnswer(): FeedbackReport = copy(
+        title = title?.let { withoutQuotedAnswers(it) },
+        description = withoutQuotedAnswers(description),
+        context = context.mapValues { withoutQuotedAnswers(it.value) },
+    )
 
     /**
      * A call that got no answer, which no job of [scope] caught - a scope
@@ -135,7 +143,7 @@ class BugReporter(
             kind = "manual",
             description = description,
             context = staticContext + context,
-        ),
+        ).quotingNoAnswer(),
         screenshot = screenshot?.takeIf { it.size <= MAX_SCREENSHOT_BYTES },
     )
 
@@ -171,7 +179,7 @@ class BugReporter(
                         description = pending.description,
                         fingerprint = pending.fingerprint?.takeIf { it.isNotBlank() },
                         context = pending.context,
-                    ),
+                    ).quotingNoAnswer(),
                 )
             }.isSuccess
             if (sent) {

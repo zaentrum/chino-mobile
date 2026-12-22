@@ -25,9 +25,10 @@ class FilePendingReportStore(private val dir: File) : PendingReportStore {
             dir.mkdirs()
             val report = PendingReport(
                 kind = "crash",
-                description = description,
+                // What an answer said stays off the disk too.
+                description = withoutQuotedAnswers(description),
                 fingerprint = fingerprint,
-                context = context,
+                context = context.mapValues { withoutQuotedAnswers(it.value) },
             )
             File(dir, "${System.currentTimeMillis()}.json")
                 .writeText(pendingReportJson.encodeToString(PendingReport.serializer(), report))

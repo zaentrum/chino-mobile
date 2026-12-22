@@ -4,6 +4,7 @@ import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.api.ChinoApi
 import cloud.nalet.chino.mobile.data.api.TelemetryBatch
 import cloud.nalet.chino.mobile.data.api.TelemetryEvent
+import cloud.nalet.chino.mobile.feedback.withoutQuotedAnswers
 import kotlin.concurrent.Volatile
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
@@ -47,13 +48,14 @@ class Telemetry(
 
     /** Fire an event. Doesn't block — schedules a fire-and-forget POST that
      *  swallows failures (chino-api's /v1/play/events is best-effort
-     *  logging). */
+     *  logging). No event carries an answer the decoder's words quote
+     *  ([withoutQuotedAnswers]). */
     fun event(kind: String, itemId: String? = null, extra: Map<String, String> = emptyMap()) {
         val payload = buildMap<String, String> {
             putAll(staticContext)
             put("session_uptime_ms", (currentTimeMillis() - sessionStartMs).toString())
             accountIdSnapshot?.let { put("account_id", it) }
-            putAll(extra)
+            extra.forEach { (key, value) -> put(key, withoutQuotedAnswers(value)) }
         }
         val ev = TelemetryEvent(
             ts = currentTimeMillis(),
