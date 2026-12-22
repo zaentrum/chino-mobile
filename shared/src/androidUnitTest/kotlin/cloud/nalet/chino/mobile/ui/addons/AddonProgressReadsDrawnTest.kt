@@ -279,14 +279,19 @@ class AddonProgressReadsDrawnTest {
         val bravo = rowOf("Bravo", "demo-x", button("let go of Bravo", 1))
         body = list(first, alpha, bravo)
         open("First")
-        menuOf("Alpha")
+        val said = "Bravo, on its way, 10%"
+        val place = nodeOf(said)
+        menuOf("Bravo")
 
         // Both still there: the menu stays with its row.
         readNow(alpha, bravo, gone = "First")
-        assertTrue(shows("let go of Alpha"))
-        // One of them left: neither keeps it.
+        assertTrue(shows("let go of Bravo"))
+        // One of them left: the other stays where a screen reader was, its menu closed.
         readNow(bravo, gone = "Alpha")
         assertFalse(shows("let go of Bravo"))
+        assertEquals(place, nodeOf(said))
+        // Opened again, it is that row's.
+        menuOf("Bravo")
     }
 
     @Test
@@ -312,27 +317,45 @@ class AddonProgressReadsDrawnTest {
     }
 
     @Test
-    fun issue80_aPressForARowThatIsGoneSendsNothing() =
-        aPressForAGoneRow(rowOf("Bravo", "demo-bravo", button("let go of Bravo", 2)))
+    fun issue80_theQuestionOfARowThatLeftClosesAndSendsNothing() =
+        theQuestionOfAGoneRow(rowOf("Bravo", "demo-bravo", button("let go of Bravo", 2)))
 
     /** With no row left the list isn't drawn at all. */
     @Test
-    fun issue80_aPressForTheLastRowOnceItIsGoneSendsNothing() = aPressForAGoneRow()
+    fun issue80_theQuestionOfTheLastRowClosesOnceItIsGone() = theQuestionOfAGoneRow()
 
-    private fun aPressForAGoneRow(vararg others: String) {
-        body = list(rowOf("Alpha", "demo-alpha", button("let go of Alpha", 1, confirm = "Let go of Alpha?")), *others)
+    private fun asked(vararg rows: String) {
+        body = list(*rows)
         open("Alpha")
         menuOf("Alpha")
         press("let go of Alpha")
         compose.waitUntil(10_000) { shows("Let go of Alpha?") }
+    }
+
+    private val asking = rowOf("Alpha", "demo-alpha", button("let go of Alpha", 1, confirm = "Let go of Alpha?"))
+
+    private fun theQuestionOfAGoneRow(vararg others: String) {
+        asked(asking, *others)
 
         // The row leaves while its question shows.
         body = list(*others)
         nextRead()
-        compose.waitUntil(10_000) { compose.onAllNodes(hasContentDescription("actions for Alpha"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
-        press("let go of Alpha")
         compose.waitUntil(10_000) { !shows("Let go of Alpha?") }
         assertFalse(runCatching { compose.waitUntil(1_000) { sent() } }.isSuccess)
+    }
+
+    @Test
+    fun issue80_theQuestionOfARowThatStaysIsKeptAndSendsWhatWasPressed() {
+        val bravo = rowOf("Bravo", "demo-bravo", button("let go of Bravo", 2))
+        asked(bravo, asking)
+
+        body = list(asking)
+        nextRead()
+        compose.waitUntil(10_000) { !shows("Bravo") }
+        assertTrue(shows("Let go of Alpha?"))
+        press("let go of Alpha")
+        compose.waitUntil(10_000) { sent() }
+        assertEquals(listOf("""{"id":1}"""), posted.toList())
     }
 
     @Test

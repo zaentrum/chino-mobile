@@ -117,15 +117,19 @@ class ContributionPaceTest {
     }
 
     @Test
-    fun issue80_rowsAlikeArePairedOnlyWhileNoneOfThemLeft() {
+    fun issue80_rowsAlikeAreToldApartByTheirTitles() {
         val alpha = item("Alpha", "demo-x", 1)
         val bravo = item("Bravo", "demo-x", 1)
         assertEquals(listOf<Int?>(1, 0), matches(listOf(alpha, bravo), bravo, alpha))
         assertEquals(listOf<Int?>(0, 1, null), matches(listOf(alpha, bravo), alpha, bravo, item("Third", "demo-x", 1)))
-        // One left: neither is a row from before, whatever its title.
-        assertEquals(listOf<Int?>(null), matches(listOf(alpha, bravo), bravo))
-        assertEquals(listOf<Int?>(null, null), matches(listOf(alpha, bravo), bravo, item("Third", "demo-x", 1)))
-        // Two of one title: paired while both are there, never once one left.
+        // One left: the other is the one of its title, and no menu of theirs stays.
+        val gone = followRows(listOf(alpha, bravo), listOf(bravo))
+        assertEquals(listOf<Int?>(1), gone.from)
+        assertEquals(setOf(0, 1), gone.parted)
+        assertEquals(listOf<Int?>(1, null), matches(listOf(alpha, bravo), bravo, item("Third", "demo-x", 1)))
+        // Nothing left: no menu closes.
+        assertEquals(emptySet(), followRows(listOf(alpha, bravo), listOf(bravo, alpha)).parted)
+        // Alike in title too: paired while both are there; once one left, which one can't be told.
         assertEquals(listOf<Int?>(0, 1), matches(listOf(alpha, alpha), alpha, alpha))
         assertEquals(listOf<Int?>(null), matches(listOf(alpha, alpha), alpha))
     }
@@ -136,8 +140,9 @@ class ContributionPaceTest {
         assertEquals(listOf<Int?>(0), matches(listOf(item("Sintel", null, 8)), item("Sintel", null, 8, 9)))
         assertEquals(listOf<Int?>(0), matches(listOf(item("Sintel", "demo-s", 8)), item("Sintel", "demo-s", 9)))
         assertEquals(listOf<Int?>(0), matches(listOf(item("Sintel")), item("Sintel", null, 9)))
-        // Not to another place, and not where two have the title.
-        assertEquals(listOf<Int?>(null), matches(listOf(item("Sintel", "demo-s", 8)), item("Sintel", "demo-t", 9)))
+        // Wherever it leads now; not where two have the title.
+        assertEquals(listOf<Int?>(0), matches(listOf(item("Sintel", "demo-s", 8)), item("Sintel", "demo-t", 9)))
+        assertEquals(listOf<Int?>(0), matches(listOf(item("Sintel", null, 8)), item("Sintel", "demo-s", 9)))
         assertEquals(listOf<Int?>(null, null), matches(listOf(item("Sintel", null, 8)), item("Sintel", null, 9), item("Sintel", null, 7)))
         assertEquals(listOf<Int?>(null), matches(listOf(item("Sintel", null, 8), item("Sintel", null, 7)), item("Sintel", null, 9)))
     }
@@ -157,6 +162,15 @@ class ContributionPaceTest {
         assertEquals(false, again == a || again == b)
         rows.clear()
         assertEquals(false, rows.has(b))
+        // Of two rows alike one left: the other's menu closes at that read, and only then.
+        val first = item("First", "demo-x", 1)
+        val second = item("Second", "demo-x", 1)
+        val (_, stays) = rows.of(listOf(first, second))
+        assertEquals(0, rows.closes(stays))
+        assertEquals(listOf(stays), rows.of(listOf(second)))
+        assertEquals(1, rows.closes(stays))
+        rows.of(listOf(second, alpha))
+        assertEquals(1, rows.closes(stays))
     }
 
     @Test
@@ -407,6 +421,13 @@ class ContributionPaceTest {
     fun issue80_aRowThatLeftDoesNotHandItsNewsToOneThatOpensTheSameThing() = runTest {
         val bravo = rowSaying("Bravo", "demo-x", "waiting", 2)
         assertEquals(null, saidOf(answered(rowSaying("Alpha", "demo-x", "on its way", 1), bravo), answered(bravo)))
+    }
+
+    @Test
+    fun issue80_theRowLeftOfTwoAlikeIsStillToldItsNewStatus() = runTest {
+        val alpha = rowSaying("Alpha", "demo-x", "on its way", 1)
+        val bravo = rowSaying("Bravo", "demo-x", "on its way", 1)
+        assertEquals("Bravo, ready", saidOf(answered(alpha, bravo), answered(rowSaying("Bravo", "demo-x", "ready", 1))))
     }
 
     @Test

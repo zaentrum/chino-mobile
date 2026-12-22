@@ -169,6 +169,12 @@ class PageActions(
         if (askedOn()) sendNow(a)
     }
 
+    /** What the page shows was read again: the question of what has gone
+     *  goes with it, and nothing is sent. */
+    fun closeGoneQuestion() {
+        if (asking != null && !askedOn()) asking = null
+    }
+
     /** The question's cancel, its close or Back. */
     fun cancel() {
         asking = null

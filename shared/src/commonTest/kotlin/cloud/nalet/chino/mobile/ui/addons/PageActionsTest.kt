@@ -134,6 +134,34 @@ class PageActionsTest {
     }
 
     @Test
+    fun nothingIsSentForWhatHasGoneAndItsQuestionGoesWithIt() = runTest {
+        val p = page()
+        p.answer(ActionOutcome.Done(""))
+        var there = true
+        val asked = action(confirm = "Sure?")
+        // Gone between the read and the answer to the question.
+        p.actions.onAction(asked) { there }
+        there = false
+        p.actions.confirm()
+        runCurrent()
+        assertNull(p.actions.asking)
+        // Once the read is drawn the question goes by itself.
+        there = true
+        p.actions.onAction(asked) { there }
+        p.actions.closeGoneQuestion()
+        assertEquals(asked, p.actions.asking)
+        there = false
+        p.actions.closeGoneQuestion()
+        assertNull(p.actions.asking)
+        // A press on what has gone asks and sends nothing.
+        p.actions.onAction(action()) { there }
+        p.actions.onAction(asked) { there }
+        runCurrent()
+        assertNull(p.actions.asking)
+        assertEquals(emptyList(), p.sent)
+    }
+
+    @Test
     fun aButtonRestsWhileItIsSentSoASecondPressSendsNothing() = runTest {
         val p = page()
         val answer = CompletableDeferred<ActionOutcome>()

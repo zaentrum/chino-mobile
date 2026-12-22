@@ -192,11 +192,20 @@ fun actionsFor(title: String): String = "actions for $title"
  * addon marks as a danger in the design system's danger colour. While one of
  * the row's actions is sent ([busy]) it rests: no menu opens. Opened, it
  * shows the actions there were then, whatever a read brings, and a press
- * sends the one shown - unless the row has gone ([there]).
+ * sends the one shown - unless the row has gone ([there]). An open menu
+ * closes when [closes] changes (RowKeys).
  */
 @Composable
-fun AddonActionMenu(title: String, actions: List<ContentAction>, onAction: OnAction?, busy: Boolean, there: () -> Boolean = { true }) {
-    var open by remember { mutableStateOf(false) }
+fun AddonActionMenu(
+    title: String,
+    actions: List<ContentAction>,
+    onAction: OnAction?,
+    busy: Boolean,
+    closes: Int = 0,
+    there: () -> Boolean = { true },
+) {
+    // Open while [closes] is what it was when the menu was opened.
+    var openedAt by remember { mutableStateOf<Int?>(null) }
     var shown by remember { mutableStateOf(actions) }
     Box {
         Box(
@@ -204,7 +213,7 @@ fun AddonActionMenu(title: String, actions: List<ContentAction>, onAction: OnAct
                 .size(48.dp)
                 .clickable(enabled = !busy, role = Role.Button) {
                     shown = actions
-                    open = true
+                    openedAt = closes
                 }
                 .semantics {
                     contentDescription = actionsFor(title)
@@ -219,8 +228,8 @@ fun AddonActionMenu(title: String, actions: List<ContentAction>, onAction: OnAct
             }
         }
         DropdownMenu(
-            expanded = open && !busy,
-            onDismissRequest = { open = false },
+            expanded = openedAt == closes && !busy,
+            onDismissRequest = { openedAt = null },
             modifier = Modifier.background(ChinoSurface).border(1.dp, ChinoBorder2, RectangleShape),
         ) {
             shown.forEach { a ->
@@ -229,7 +238,7 @@ fun AddonActionMenu(title: String, actions: List<ContentAction>, onAction: OnAct
                         Text(a.label, color = if (a.danger) ChinoWarning else ChinoFg2, fontSize = 13.sp, style = ChinoMono)
                     },
                     onClick = {
-                        open = false
+                        openedAt = null
                         onAction?.invoke(a, there)
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
@@ -246,7 +255,16 @@ fun AddonActionMenu(title: String, actions: List<ContentAction>, onAction: OnAct
  * described by the rest.
  */
 @Composable
-fun ListRow(item: ListItem, origin: String?, onOpen: OnOpen?, onAction: OnAction?, busy: Busy?, now: Long, there: () -> Boolean = { true }) {
+fun ListRow(
+    item: ListItem,
+    origin: String?,
+    onOpen: OnOpen?,
+    onAction: OnAction?,
+    busy: Busy?,
+    now: Long,
+    closes: Int = 0,
+    there: () -> Boolean = { true },
+) {
     val ago = if (item.time.isNotEmpty()) agoText(item.time, now, ::utcOffsetMillis) else ""
     val since: Ago = { agoText(it, now, ::utcOffsetMillis) }
     val numbers = phoneNumbers()
@@ -328,7 +346,7 @@ fun ListRow(item: ListItem, origin: String?, onOpen: OnOpen?, onAction: OnAction
             }
             if (item.actions.isNotEmpty()) {
                 Box(modifier = Modifier.padding(top = 8.dp)) {
-                    AddonActionMenu(item.title, item.actions, onAction, busy = busy != null && item.actions.any(busy), there = there)
+                    AddonActionMenu(item.title, item.actions, onAction, busy = busy != null && item.actions.any(busy), closes, there)
                 }
             } else {
                 Box(modifier = Modifier.width(48.dp))
@@ -351,7 +369,7 @@ fun ListTemplate(items: List<ListItem>, origin: String?, onOpen: OnOpen?, onActi
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(ChinoBorder))
         items.forEachIndexed { i, item ->
             val row = keys[i]
-            key(row) { ListRow(item, origin, onOpen, onAction, busy, now, there = { rows.has(row) }) }
+            key(row) { ListRow(item, origin, onOpen, onAction, busy, now, rows.closes(row), there = { rows.has(row) }) }
         }
     }
 }

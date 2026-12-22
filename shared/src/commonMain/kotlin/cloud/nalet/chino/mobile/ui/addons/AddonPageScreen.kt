@@ -195,6 +195,8 @@ private fun PageShown(c: Contribution, values: Map<String, String>, onGone: () -
     val told by reads.told.collectAsState()
     LaunchedEffect(shown is Shown.Gone) { if (shown is Shown.Gone) onGone() }
     val actions = rememberPageActions(c, reads, timers)
+    // Runs once the read is drawn: the list knows its rows by then.
+    LaunchedEffect(shown) { actions.closeGoneQuestion() }
     // A page for one thing has the banner under its name, in the template;
     // any other page, and one for one thing not drawn yet, at its head.
     val within = (shown as? Shown.Drawn)?.content is ContributionContent.OneThing
