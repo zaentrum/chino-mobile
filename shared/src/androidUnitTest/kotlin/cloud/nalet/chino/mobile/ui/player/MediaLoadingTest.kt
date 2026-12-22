@@ -69,8 +69,23 @@ class MediaLoadingTest {
         start()
     }
 
+    /** The sources and periods a test opened, given back as it ends, the
+     *  last opened first: their loader threads end with them. */
+    private val opened = ArrayDeque<() -> Unit>()
+
     @After
-    fun tearDown() = server.shutdown()
+    fun tearDown() {
+        while (opened.isNotEmpty()) opened.removeLast()()
+        idle(100)
+        server.shutdown()
+    }
+
+    /** [source] prepared, [timeline] told its timeline. */
+    private fun prepare(source: MediaSource, timeline: (Timeline) -> Unit) {
+        val caller = MediaSource.MediaSourceCaller { _, t -> timeline(t) }
+        source.prepareSource(caller, null, PlayerId.UNSET)
+        opened.add { source.releaseSource(caller) }
+    }
 
     private val data = OkHttpDataSource.Factory(OkHttpClient())
 
@@ -104,7 +119,7 @@ class MediaLoadingTest {
             MediaItem.Builder().setUri(url("/master.m3u8")).setMimeType(MimeTypes.APPLICATION_M3U8).build(),
         )
         var timeline: Timeline? = null
-        source.prepareSource({ _, t -> timeline = t }, null, PlayerId.UNSET)
+        prepare(source) { timeline = it }
         return source to { timeline }
     }
 
@@ -114,6 +129,7 @@ class MediaLoadingTest {
         val until = System.nanoTime() + 20_000_000_000L
         while (timeline() == null && System.nanoTime() < until) idle(10)
         val period = source.createPeriod(MediaSource.MediaPeriodId(timeline()!!.getUidOfPeriod(0)), DefaultAllocator(true, 64 * 1024), 0)
+        opened.add { source.releasePeriod(period) }
         var prepared = false
         period.prepare(
             object : MediaPeriod.Callback {
@@ -164,7 +180,7 @@ class MediaLoadingTest {
         val config = MediaItem.SubtitleConfiguration.Builder(url("/subs.vtt")).setMimeType(MimeTypes.TEXT_VTT).setLanguage("en").build()
         val source = subtitleSources(data).createMediaSource(config, C.TIME_UNSET)
         var timeline: Timeline? = null
-        source.prepareSource({ _, t -> timeline = t }, null, PlayerId.UNSET)
+        prepare(source) { timeline = it }
         val stream = loading(source) { timeline }
         val until = System.nanoTime() + 20_000_000_000L
         while (asked.isEmpty() && System.nanoTime() < until) idle(100)
