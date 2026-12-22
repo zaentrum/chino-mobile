@@ -55,15 +55,117 @@ class CastPlayTest {
 
     private val server = SessionsKeptInMemory()
 
-    private fun TestScope.cast() = CastPlay(
-        open = { itemId, extraId, screen, takesOver ->
+    /** What the phone keeps of the cast over a restart. */
+    private val prefs = mutableMapOf<String, String>()
+    private var account: String? = "a1"
+
+    private fun TestScope.cast(): CastPlay {
+        fun session(itemId: String, extraId: String?, screen: String, takesOver: Boolean, was: SessionState.Open? = null) =
             PlaySession(
                 port, "play", { PlayDevice("d/cast", screen, "tv") }, "c", backgroundScope, openings,
-                { testScheduler.currentTime }, itemId, extraId, server, takesOver,
+                { testScheduler.currentTime }, itemId, extraId, server, takesOver, was = was,
             )
-        },
-        now = { testScheduler.currentTime },
-    )
+        val cast = CastPlay(
+            open = { itemId, extraId, screen, takesOver -> session(itemId, extraId, screen, takesOver) },
+            now = { testScheduler.currentTime },
+            takeUp = { was, itemId, extraId, screen -> session(itemId, extraId, screen, true, was) },
+            kept = CastSessionKept(
+                object : CastOwnerStore {
+                    override fun read(key: String): String? = prefs[key]
+                    override fun write(key: String, value: String) {
+                        prefs[key] = value
+                    }
+                },
+            ),
+            account = { account },
+        )
+        backgroundScope.launch { cast.keepIds() }
+        return cast
+    }
+
+    /** The app started again while the TV plays on with [pass]. */
+    private fun TestScope.restarted(pass: String = "pass-1"): CastPlay = cast().also {
+        it.resume("http://tv/master.m3u8?stream=$pass", "m1", null, testScheduler.currentTime + LIFE_MS, "TV")
+        runCurrent()
+    }
+
+    @Test
+    fun afterARestartTheSessionKeptIsBeatenAgain() = runTest {
+        cast().pass(viewer(), "TV")
+        runCurrent()
+        calls.clear()
+
+        val again = restarted()
+
+        assertEquals(listOf("beat s1 m1 playing null"), calls)
+        assertEquals("pass-1", again.pass(byItself(), "TV")?.token)
+    }
+
+    @Test
+    fun anAdminsStopIsHeardAfterARestartAndStays() = runTest {
+        cast().pass(viewer(), "TV")
+        runCurrent()
+        beatRefused = stoppedByAnAdmin()
+        calls.clear()
+
+        val again = restarted()
+        val stops = mutableListOf<SessionState.Stopped>()
+        backgroundScope.launch { again.stops.collect { stops += it } }
+        runCurrent()
+
+        assertEquals(listOf(SessionState.Stopped("admin")), stops)
+        assertTrue(again.foundStopped())
+        assertFailsWith<CastGivenUp> { again.pass(byItself(fresh = true), "TV") }
+        assertEquals(listOf("beat s1 m1 playing null"), calls)
+    }
+
+    @Test
+    fun aStopToldByAnotherWayStopsAlsoWithNoSession() = runTest {
+        val cast = cast()
+        val stops = mutableListOf<SessionState.Stopped>()
+        backgroundScope.launch { cast.stops.collect { stops += it } }
+        runCurrent()
+
+        cast.stoppedBy("admin", "n")
+        runCurrent()
+
+        assertEquals(listOf(SessionState.Stopped("admin", "n")), stops)
+        assertEquals(SessionState.Stopped("admin", "n"), cast.stopped)
+    }
+
+    @Test
+    fun whatIsKeptIsOfOneAccountAndGoesWithTheViewersEnd() = runTest {
+        val cast = cast()
+        cast.pass(viewer(), "TV")
+        runCurrent()
+
+        account = "a2"
+        calls.clear()
+        restarted()
+        assertEquals(emptyList(), calls)
+
+        account = "a1"
+        cast.disconnected(0)
+        runCurrent()
+        calls.clear()
+        restarted()
+        assertEquals(emptyList(), calls)
+    }
+
+    @Test
+    fun whatIsKeptStaysWhereTheTvWasLostByAnError() = runTest {
+        val cast = cast()
+        cast.pass(viewer(), "TV")
+        runCurrent()
+
+        cast.disconnected(7)
+        // Nothing held here: an end that is asked for now forgets nothing.
+        cast.end()
+        calls.clear()
+        restarted()
+
+        assertEquals(listOf("beat s1 m1 playing null"), calls)
+    }
 
     private fun viewer(itemId: String = "m1", fresh: Boolean = false) = CastAsk(itemId, null, fresh, byViewer = true)
     private fun byItself(itemId: String = "m1", fresh: Boolean = false) = CastAsk(itemId, null, fresh, byViewer = false)

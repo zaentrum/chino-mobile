@@ -116,7 +116,48 @@ class CastLoaderTest {
             floors += floorMs
         },
         superseded = { tv.hold?.complete(CastAnswer.Ended) },
+        stopped = { name -> stops += name },
     )
+
+    /** Each time the server said an admin stopped the stream, with the name. */
+    private val stops = mutableListOf<String?>()
+
+    private fun ended(by: String) = MasterFetch.Answered(410, """{"error":"session_ended","by":"$by","name":"n"}""")
+
+    @Test
+    fun aTitleAnAdminStoppedIsNotLoadedAgainOnTheTv() = runTest {
+        tv.content = "https://media.example.com/api/v1/items/m1/play/master.m3u8?stream=t0&caps=avc:1080,aac"
+        server = { ended("admin") }
+
+        assertNull(loader.recover(tv, CastStoppedAt("m1", 1_234_000, playing = true, activeTrackIds = emptyList()), CastErrorReport(detailedCode = 905)))
+
+        assertTrue(tv.reloads.isEmpty())
+        assertTrue(tv.loads.isEmpty())
+        assertEquals(listOf<String?>("n"), stops)
+    }
+
+    @Test
+    fun aStreamAnAdminStoppedAsTheTvWasToBeToldIsNotLoaded() = runTest {
+        server = { ended("admin") }
+
+        assertEquals(CastLoadResult.Ended, loader.load(tv, input()))
+
+        assertTrue(tv.loads.isEmpty())
+        assertEquals(listOf<String?>("n"), stops)
+    }
+
+    @Test
+    fun whereTheTvIsNotLoadedAgainItIsStillAskedWhetherAnAdminStoppedIt() = runTest {
+        tv.content = "https://media.example.com/api/v1/items/m1/play/master.m3u8?stream=t0&caps=avc:1080,aac"
+        assertEquals(false, loader.foundStopped(tv))
+        server = { ended("timeout") }
+        assertEquals(false, loader.foundStopped(tv))
+        assertTrue(stops.isEmpty())
+
+        server = { ended("admin") }
+        assertEquals(true, loader.foundStopped(tv))
+        assertEquals(listOf<String?>("n"), stops)
+    }
 
     private fun input(
         autoplay: Boolean = true,

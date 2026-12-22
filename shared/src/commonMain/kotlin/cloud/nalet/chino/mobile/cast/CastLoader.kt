@@ -2,6 +2,8 @@ package cloud.nalet.chino.mobile.cast
 
 import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.auth.withStreamToken
+import cloud.nalet.chino.mobile.data.play.SessionEnded
+import cloud.nalet.chino.mobile.data.play.playAnswer
 import cloud.nalet.chino.mobile.ui.player.HlsMaster
 import cloud.nalet.chino.mobile.ui.player.UNCHECKED_RETRY_MS
 import cloud.nalet.chino.mobile.ui.player.parseHlsMaster
@@ -146,6 +148,9 @@ internal class CastLoader(
     private val superseded: () -> Unit = {},
     /** What the phone is called in a failure's reason: "phone", "tablet". */
     private val thisDevice: () -> String = { "phone" },
+    /** The server said that an admin, [name] where it says who, stopped the
+     *  stream the TV's links are of. */
+    private val stopped: (name: String?) -> Unit = {},
 ) {
     /** One load at a time: the viewer's, a reload for the links, a retry. */
     private val mutex = Mutex()
@@ -219,6 +224,7 @@ internal class CastLoader(
         val ask = CastAsk(input.itemId, input.extraId, fresh = false, byViewer = true)
         var tok = tokenOrFail(ask)
         var fetched = fetchMaster(receiverMasterUrl(input, tok.token))
+        giveUpWhereAnAdminStopped(fetched)
         if (fetched is MasterFetch.Answered && linkRefused(fetched.status)) {
             tok = tokenOrFail(ask.copy(fresh = true))
             fetched = fetchMaster(receiverMasterUrl(input, tok.token))
@@ -228,6 +234,7 @@ internal class CastLoader(
             delay(UNCHECKED_RETRY_MS)
             fetched = fetchMaster(receiverMasterUrl(input, tok.token))
         }
+        giveUpWhereAnAdminStopped(fetched)
         if (fetched is MasterFetch.Answered && fetched.status >= 400) {
             // The server refuses it to the phone already: the TV is not asked.
             return CastLoadResult.Failed(failure(tv, input.itemId, CastErrorReport(probe = CastProbe.Answered(fetched.status))), endsCasting = false)
@@ -385,6 +392,7 @@ internal class CastLoader(
             delay(UNCHECKED_RETRY_MS)
             probe = url?.let { fetchMaster(it) }
         }
+        giveUpWhereAnAdminStopped(probe)
         when (probe) {
             is MasterFetch.Answered -> if (probe.status >= 400 && !linkRefused(probe.status) && !sessionUnchecked(probe)) {
                 return CastAnswer.Failed(report.copy(probe = CastProbe.Answered(probe.status)))
@@ -395,12 +403,33 @@ internal class CastLoader(
         val tok = tokenOrFail(ask.copy(fresh = probe is MasterFetch.Answered && linkRefused(probe.status)))
         val second = again(tok)
         if (second !is CastAnswer.Failed) return second
-        val seen = when (val p = urlFor(tok)?.let { fetchMaster(it) }) {
+        val seen = when (val p = urlFor(tok)?.let { fetchMaster(it) }.also(::giveUpWhereAnAdminStopped)) {
             is MasterFetch.Answered -> p.status.takeIf { it >= 400 }?.let { CastProbe.Answered(it) }
             MasterFetch.NoAnswer -> CastProbe.NoAnswer
             null -> null
         }
         return CastAnswer.Failed(second.report.copy(probe = seen))
+    }
+
+    /** A 410 that says an admin ended the session stops it here: nothing is
+     *  loaded again. */
+    private fun giveUpWhereAnAdminStopped(fetched: MasterFetch?) {
+        val answer = (fetched as? MasterFetch.Answered)?.takeIf { it.status == 410 } ?: return
+        val ended = playAnswer<SessionEnded>(answer.body)?.takeIf { it.by == "admin" } ?: return
+        stopped(ended.name?.takeIf { it.isNotBlank() })
+        throw CastGivenUp()
+    }
+
+    /** Whether the server says an admin stopped the stream of what [tv] was
+     *  given: asked where the TV failed and is not loaded again. */
+    suspend fun foundStopped(tv: CastTv): Boolean {
+        val fetched = tv.contentUrl()?.let { fetchMaster(it) }
+        return try {
+            giveUpWhereAnAdminStopped(fetched)
+            false
+        } catch (e: CastGivenUp) {
+            true
+        }
     }
 
     private fun sessionUnchecked(fetched: MasterFetch?): Boolean =

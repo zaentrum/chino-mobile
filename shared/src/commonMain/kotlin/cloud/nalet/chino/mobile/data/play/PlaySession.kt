@@ -131,8 +131,11 @@ class PlaySession internal constructor(
     private val takesOver: Boolean = false,
     /** The app is not in front as it is made. */
     hidden: Boolean = false,
+    /** It was opened before the app was started again, as this: taken up and
+     *  beaten, not opened. */
+    private val was: SessionState.Open? = null,
 ) {
-    private val _state = MutableStateFlow<SessionState>(SessionState.Opening)
+    private val _state = MutableStateFlow<SessionState>(was ?: SessionState.Opening)
     val state: StateFlow<SessionState> = _state.asStateFlow()
 
     /** One opening or beat at a time. */
@@ -181,12 +184,25 @@ class PlaySession internal constructor(
     private var opening = 0
 
     private val beating: Job = scope.launch {
-        lock.withLock { openNow() }
+        lock.withLock { if (was == null) openNow() else takeUp() }
+        if (was != null) beat()
         while (true) {
             if (withTimeoutOrNull(waitMs) { rescheduled.receive() } != null) continue
             // A player in the background that plays nothing is not heard from.
             if (!(away && reported.paused)) heard()
         }
+    }
+
+    /** Under [lock]: the session that was there counts as this process's
+     *  latest of its device, so that another's opening in its place is told. */
+    private suspend fun takeUp() {
+        deviceId = device().id
+        opening = openings.latest(deviceId)
+    }
+
+    /** The server said, by another way than a beat, that it was stopped. */
+    fun stoppedBy(stopped: SessionState.Stopped) {
+        if (!closed) _state.value = stopped
     }
 
     /** The next sign of life, the next try for a lost session, or the opening

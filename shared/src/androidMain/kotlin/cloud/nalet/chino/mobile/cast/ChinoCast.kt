@@ -166,12 +166,27 @@ internal object ChinoCast {
         write = ::write,
         askStatus = ::askStatus,
     )
+    /** The phone's own store of what names it to the TV. */
+    private var castStore: CastOwnerStore? = null
+
     /** The cast's play session: the TV's, opened by the phone. */
     private val play = CastPlay(
         open = { itemId, extraId, screen, takesOver ->
             (container ?: error("casting is not attached")).playSessions.cast(itemId, extraId, screen, takesOver)
         },
         now = ::currentTimeMillis,
+        takeUp = { was, itemId, extraId, screen ->
+            (container ?: error("casting is not attached")).playSessions.castResume(was, itemId, extraId, screen)
+        },
+        kept = CastSessionKept(
+            object : CastOwnerStore {
+                override fun read(key: String): String? = castStore?.read(key)
+                override fun write(key: String, value: String) {
+                    castStore?.write(key, value)
+                }
+            },
+        ),
+        account = { writer.value?.accountId },
     )
     private var playWatch: Job? = null
 
@@ -202,6 +217,7 @@ internal object ChinoCast {
         loading = { load, itemId, startMs, floorMs -> loading(load, itemId, startMs, floorMs) },
         superseded = { pending?.result?.complete(CastAnswer.Ended) },
         thisDevice = ::thisDevice,
+        stopped = { name -> play.stoppedBy("admin", name) },
     )
 
     /** The TV's master fetched as the TV fetches it: no sign-in, no shared
@@ -241,6 +257,7 @@ internal object ChinoCast {
             this.container = container
             ownerWatch?.cancel()
             val store = PrefsOwnerStore(context.applicationContext)
+            castStore = store
             ownerWatch = container.appScope.launch {
                 val base = container.config.apiBaseUrl
                 container.accountStore.activeAccountId.distinctUntilChanged().collect { id ->
@@ -262,13 +279,13 @@ internal object ChinoCast {
         // Opened anew by itself: the TV's links carry the pass of before.
         scope.launch { play.newPasses.collect { renew(newPass = true) } }
         playWatch = scope.launch {
-            play.session.collectLatest { held ->
-                val stopped = held?.state?.first { it is SessionState.Stopped } as? SessionState.Stopped
-                    ?: return@collectLatest
+            play.stops.collect { stopped ->
                 container?.toasts?.tryEmit(Toast(stoppedSentence(stopped.by, stopped.name), ToastKind.Information))
                 stopCasting()
             }
         }
+        // Written down, to be heard from again after the app was restarted.
+        scope.launch { play.keepIds() }
     }
 
     /** The app comes to the front with a title of this phone's on the TV and
@@ -516,6 +533,11 @@ internal object ChinoCast {
         val on = status.state == RemotePlayerState.Playing || status.state == RemotePlayerState.Paused ||
             status.state == RemotePlayerState.Buffering
         oursOnTv = ours && (on || status.state == RemotePlayerState.Loading)
+        // A title of this phone's with no session here - the app was started
+        // again - takes up the one kept, also where the TV failed meanwhile.
+        if (ours && tag != null && load == null && busy == 0) {
+            play.resume(Tv.contentUrl(), tag.itemId, tag.extraId, tag.linksExpireAtMs, _state.value.device ?: UNNAMED_CAST_DEVICE)
+        }
         if (ours && tag != null && on) {
             lastOurs = OursOnTv(
                 load = tag.load,
@@ -565,7 +587,16 @@ internal object ChinoCast {
         // (its ticks) and its last status - never an older one.
         val atMs = castRecoveryAtMs(reporter.lastConfirmedMs(tag.load), base?.positionMs)
         if (atMs == null || tag.load == recoveryLoad) {
-            fail(failureOf(report, tag.itemId))
+            // Not loaded again: a stream that was stopped says so, not that
+            // the TV failed at it.
+            recovering = true
+            scope.launch {
+                try {
+                    if (!play.foundStopped() && !loader.foundStopped(Tv)) fail(failureOf(report, tag.itemId))
+                } finally {
+                    recovering = false
+                }
+            }
             return
         }
         val at = CastStoppedAt(
@@ -620,7 +651,11 @@ internal object ChinoCast {
      * it stopped casting on; null where the account cast nothing.
      */
     suspend fun leave(accountId: String, writeLast: Boolean): String? = withContext(Dispatchers.Main) {
-        if (connectedSession() == null || activeAccountId != accountId) return@withContext null
+        if (connectedSession() == null || activeAccountId != accountId) {
+            // A session kept of it is not taken up again.
+            if (activeAccountId == accountId) play.forget()
+            return@withContext null
+        }
         val device = castDeviceInLine(_state.value.device)
         if (writeLast) {
             bridge.sessionEnding()

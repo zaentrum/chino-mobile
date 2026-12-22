@@ -49,6 +49,10 @@ class PlaySessions internal constructor(
     fun cast(itemId: String, extraId: String?, castTo: String, takesOver: Boolean = false): PlaySession =
         session("play", itemId, extraId, castTo, takesOver)
 
+    /** A cast's that was opened before the app was started again, as [was]. */
+    fun castResume(was: SessionState.Open, itemId: String, extraId: String?, castTo: String): PlaySession =
+        session("play", itemId, extraId, castTo, takesOver = true, was = was)
+
     private fun session(
         kind: String,
         itemId: String,
@@ -56,6 +60,7 @@ class PlaySessions internal constructor(
         castTo: String?,
         takesOver: Boolean = false,
         hidden: Boolean = false,
+        was: SessionState.Open? = null,
     ): PlaySession =
         PlaySession(
             port = AccountSessions(api, accountNow(), accountNow, bearerOf),
@@ -77,6 +82,7 @@ class PlaySessions internal constructor(
             server = server,
             takesOver = takesOver,
             hidden = hidden,
+            was = was,
         ).also { session -> made.update { held -> held.filter { it.state.value != SessionState.Closed } + session } }
 }
 
