@@ -418,7 +418,7 @@ class DetailScreenModel(
         val episodesBefore = _episodeWatched.value
         refreshJob = screenModelScope.launch {
             val fresh = try {
-                fetch(similar = shown.similar)
+                fetch(similar = shown.similar, keptSeasons = shown.seasons)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -427,7 +427,11 @@ class DetailScreenModel(
             _state.value = fresh
             loadViewings()
             if (_watchedOverride.value == watchedBefore) _watchedOverride.value = null
-            _episodeWatched.value = _episodeWatched.value.filter { (id, watched) -> episodesBefore[id] != watched }
+            // Where the episodes couldn't be read, the rows kept are the old
+            // answer's: the marks made here stay on them.
+            if (fresh.seasons !== shown.seasons) {
+                _episodeWatched.value = _episodeWatched.value.filter { (id, watched) -> episodesBefore[id] != watched }
+            }
         }
     }
 
@@ -449,8 +453,12 @@ class DetailScreenModel(
     }
 
     /** The page's detail as the server has it now. [similar]: the titles
-     *  "More like this" shows already, kept rather than asked for again. */
-    private suspend fun fetch(similar: List<Item>? = null): DetailUiState.Ready = coroutineScope {
+     *  "More like this" shows already, kept rather than asked for again.
+     *  [keptSeasons]: the episodes it shows, kept where they can't be read. */
+    private suspend fun fetch(
+        similar: List<Item>? = null,
+        keptSeasons: List<cloud.nalet.chino.mobile.data.api.Season> = emptyList(),
+    ): DetailUiState.Ready = coroutineScope {
         val tokenDef = async { container.streamTokenManager.valid() }
         val requested = container.chinoApi.getItem(itemId)
         // Episode redirect: if the target is an episode, render the
@@ -491,7 +499,7 @@ class DetailScreenModel(
         }
         val seasons = if (item.kind == "series") {
             runCatching { container.chinoApi.seriesEpisodes(item.id).seasons }
-                .getOrDefault(emptyList())
+                .getOrDefault(keptSeasons)
         } else emptyList()
         // A row shows "Resume" where the player resumes it
         // (resumesAt): barely started and finished rows have

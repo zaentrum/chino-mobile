@@ -65,6 +65,12 @@ class MarkShowDrawnTest {
     /** While set, a mark is answered as with the catalog down: nothing is written. */
     @Volatile private var catalogDown = false
 
+    /** While set, the episodes can't be read once a mark is written. */
+    @Volatile private var episodesDown = false
+
+    /** The episode reads it has refused. */
+    private val refused = AtomicInteger()
+
     /** The writes of a mark it has answered. */
     private val writes = AtomicInteger()
 
@@ -79,7 +85,10 @@ class MarkShowDrawnTest {
                     "/api/config" -> json("""{"product":"chino","features":{}}""")
                     "/api/v1/me/stream-token" -> json("""{"stream_token":"tok","expires_at":"2099-01-01T00:00:00Z"}""")
                     "/api/v1/items/show" -> json("""{"id":"show","title":"Demo Show","type":"series"${watchedAt()}}""")
-                    "/api/v1/series/show/episodes" -> json(
+                    "/api/v1/series/show/episodes" -> if (episodesDown && writes.get() > 0) {
+                        refused.incrementAndGet()
+                        MockResponse().setResponseCode(502)
+                    } else json(
                         """{"seasons":[{"season":1,"episodes":[""" +
                             """{"id":"ep1","title":"First Episode","season_number":1,"episode_number":1,"duration_ms":2460000${watchedAt()}},""" +
                             """{"id":"ep2","title":"Second Episode","season_number":1,"episode_number":2,"duration_ms":2460000${if (added) "" else watchedAt()}}]}]}""",
@@ -191,6 +200,18 @@ class MarkShowDrawnTest {
         assertEquals(2, checks())
         markShow("mark again")
         waitUntil { checks() == 3 }
+    }
+
+    @Test
+    fun change6C28_episodesThatCantBeReadAfterAMarkStayOnThePageAsMarked() {
+        episodesDown = true
+        page()
+        markShow()
+        // The first button has the new state: the page's read has landed.
+        waitUntil { refused.get() == 1 && shownText("play S01E01") }
+        compose.waitForIdle()
+        assertEquals(true, shownText("Second Episode"))
+        assertEquals(3, checks())
     }
 
     @Test
