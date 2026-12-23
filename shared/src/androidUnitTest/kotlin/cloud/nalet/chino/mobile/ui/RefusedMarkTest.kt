@@ -77,7 +77,8 @@ class RefusedMarkTest {
                     val id = path.removeSuffix("/watched").substringAfterLast('/')
                     val name = "${request.method} $id"
                     writes += "$name ${request.getHeader("Authorization")?.removePrefix("Bearer ")}"
-                    gates[name]?.await(WAIT_MS, TimeUnit.MILLISECONDS)
+                    // Longer than a test waits: a held write never answers by itself.
+                    gates[name]?.await(3 * WAIT_MS, TimeUnit.MILLISECONDS)
                     if (name in refused) return MockResponse().setResponseCode(502)
                     val ids = if (id == "show") listOf("show", "ep1", "ep2") else listOf(id)
                     if (request.method == "POST") marked += ids else marked -= ids.toSet()
@@ -344,6 +345,81 @@ class RefusedMarkTest {
         gates.getValue("POST film").countDown()
         waitFor { writes.size == 2 }
         assertEquals(listOf("POST film tok-anna", "DELETE film tok-anna"), writes.toList())
+    }
+
+    @Test
+    fun issue108_aPressOnTheNextScreenFollowsTheOneStillWaiting() {
+        marked += "film"
+        hold("DELETE film")
+        val page = title("film")
+        page.pressTitle()
+        page.pressTitle()
+        page.leave()
+        val model = grid()
+        model.toggleWatched("film")
+        gates.getValue("DELETE film").countDown()
+        waitFor { writes.size == 3 && model.working() <= 1 }
+        assertEquals(listOf("DELETE", "POST", "DELETE"), writes.map { it.substringBefore(' ') })
+        assertEquals(false, "film" in marked)
+    }
+
+    @Test
+    fun issue108_aMarkDoesNotWaitForAnotherRowsWrite() {
+        marked += "ep1"
+        hold("DELETE ep1")
+        val model = title("show")
+        model.pressRow("ep1")
+        model.pressRow("ep2")
+        waitFor { "ep2" in marked && model.markAsk.value == null }
+        // The first row's write is still out: it shows its press.
+        assertEquals(false, model.rowMarked("ep1"))
+    }
+
+    @Test
+    fun issue108_aPageReadAfterAWriteWasTakenCountsForTheNextRefused() {
+        marked += "film"
+        refused = setOf("POST film")
+        hold("DELETE film", "POST film")
+        val model = title("film")
+        model.pressTitle()
+        model.pressTitle()
+        model.answer("DELETE film")
+        // Marked again from another device.
+        marked += "film"
+        model.refresh()
+        waitFor { model.working() == 1 }
+        model.answer("POST film")
+        assertEquals(true, model.titleMarked())
+    }
+
+    @Test
+    fun issue108_aGridReadAfterAWriteWasTakenCountsForTheNextRefused() {
+        marked += "film"
+        refused = setOf("POST film")
+        hold("DELETE film", "POST film")
+        val model = grid()
+        model.toggleWatched("film")
+        model.toggleWatched("film")
+        model.answer("DELETE film")
+        marked += "film"
+        model.refresh()
+        waitFor { !model.state.value.loading }
+        model.answer("POST film")
+        assertEquals(true, model.cardMarked())
+        assertEquals(true, keptMarked())
+    }
+
+    @Test
+    fun issue108_nothingGoesOnForAScreenThatWasLeft() {
+        hold("POST film")
+        val model = title("film")
+        model.pressTitle()
+        waitFor { writes.size == 1 }
+        model.leave()
+        gates.getValue("POST film").countDown()
+        waitFor { model.screenModelScope.coroutineContext.job.children.none() }
+        // Answered, the question would have been put away.
+        assertEquals(true, model.markAsk.value?.busy)
     }
 
     private companion object {

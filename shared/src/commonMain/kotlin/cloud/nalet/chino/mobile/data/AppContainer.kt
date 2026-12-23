@@ -335,6 +335,9 @@ class AppContainer(
         return Owner(serverBase, id).takeIf { accountStore.snapshotBlocking().accounts.any { it.id == id } }
     }
 
+    /** The order watched marks are written in, across screens. */
+    val markOrder = MarkOrder()
+
     /** The likes and watchlist flag; what a press writes goes for the
      *  account of the press, with its own token, and nothing once another
      *  account is signed in ([bearerWhileActive]). */

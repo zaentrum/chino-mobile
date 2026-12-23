@@ -15,6 +15,7 @@ import cloud.nalet.chino.mobile.data.downloads.DownloadStatus
 import cloud.nalet.chino.mobile.data.model.Item
 import cloud.nalet.chino.mobile.data.model.TitleViewings
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -24,8 +25,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 sealed interface DetailUiState {
@@ -115,17 +114,18 @@ class DetailScreenModel(
 
     /** A title or a row with mark writes not yet answered. [confirmed] is the
      *  override for what the server last had (null: as the page read it),
-     *  shown once they all are; [written]: one of them has been taken. */
+     *  shown once they all are. */
     private class MarkWrites(var confirmed: Boolean?) {
         var pending = 0
-        var written = false
     }
 
     /** By title or episode id; none without a write on its way. */
     private val markWrites = mutableMapOf<String, MarkWrites>()
 
-    /** The page's mark writes go one at a time, in the order pressed. */
-    private val markOrder = Mutex()
+    /** The writes taken so far, and each id's last: a read asked before it
+     *  is no news of that id. */
+    private var taken = 0
+    private val takenAt = mutableMapOf<String, Int>()
 
     /** The viewings of the title the page shows, and of a show's episodes
      *  (6.C27); null until chino-api has said, and where it has no answer. */
@@ -271,8 +271,8 @@ class DetailScreenModel(
     }
 
     /**
-     * Shows [id] as [watched] at once and sends [write] after the marks
-     * pressed before it, for the account signed in as it is pressed; then
+     * Shows [id] as [watched] at once and sends [write] after those it has to
+     * follow ([cloud.nalet.chino.mobile.data.MarkOrder]), for the account signed in as it is pressed; then
      * [answered]. Once [id] has no write left, it shows what the server has:
      * a write that failed is taken back. A press is sent though the screen is
      * left while it waits; [answered] is not called then.
@@ -289,13 +289,16 @@ class DetailScreenModel(
         writes.pending++
         setWatched(id, watched)
         val account = container.accountNow()
-        screenModelScope.launch {
+        val item = (_state.value as? DetailUiState.Ready)?.item
+        val turn = container.markOrder.take(id, show = if (id == displayItemId) item?.parentId else displayItemId)
+        // Started at once, so the turn taken is always given back.
+        screenModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             val result = withContext(NonCancellable + callsOf(account)) {
-                markOrder.withLock { runCatching { write() } }
+                turn.run { runCatching { write() } }
             }
             if (result.isSuccess) {
                 writes.confirmed = watched
-                writes.written = true
+                takenAt[id] = ++taken
             }
             if (--writes.pending == 0) {
                 markWrites.remove(id)
@@ -328,7 +331,7 @@ class DetailScreenModel(
         episodes.forEach { episode ->
             markWrites[episode]?.let {
                 it.confirmed = watched
-                it.written = true
+                takenAt[episode] = ++taken
             }
         }
         _episodeWatched.value = _episodeWatched.value +
@@ -464,6 +467,7 @@ class DetailScreenModel(
         if (refreshJob?.isActive == true) return
         val watchedBefore = _watchedOverride.value
         val episodesBefore = _episodeWatched.value
+        val takenBefore = taken
         refreshJob = screenModelScope.launch {
             val fresh = try {
                 fetch(similar = shown.similar, keptSeasons = shown.seasons)
@@ -475,9 +479,10 @@ class DetailScreenModel(
             _state.value = fresh
             loadViewings()
             // A write still out goes back to what was just read, unless one
-            // before it has been taken since.
+            // has been taken since it was asked for.
             markWrites.forEach { (id, writes) ->
-                if (!writes.written && (id == displayItemId || fresh.seasons !== shown.seasons)) writes.confirmed = null
+                val read = id == displayItemId || fresh.seasons !== shown.seasons
+                if (read && (takenAt[id] ?: 0) <= takenBefore) writes.confirmed = null
             }
             if (displayItemId !in markWrites && _watchedOverride.value == watchedBefore) _watchedOverride.value = null
             // Where the episodes couldn't be read, the rows kept are the old
