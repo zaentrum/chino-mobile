@@ -203,7 +203,7 @@ class DetailScreenModel(
             val result = runCatching { container.chinoApi.deleteWatched(displayItemId) }
             // Roll back the optimistic flip if the write didn't land, so the
             // UI doesn't lie about server state.
-            if (result.isFailure) _watchedOverride.value = true else loadViewings()
+            if (result.isFailure) _watchedOverride.value = true else marked(displayItemId, watched = false)
         }
     }
 
@@ -254,7 +254,7 @@ class DetailScreenModel(
             when {
                 failure == null -> {
                     _markAsk.value = null
-                    loadViewings()
+                    marked(id, watched = true)
                 }
                 failure is CancellationException -> throw failure
                 failure.refusesTheDay() -> {
@@ -272,6 +272,24 @@ class DetailScreenModel(
     /** "cancel" on the question: nothing is marked. */
     fun cancelMark() {
         if (_markAsk.value?.busy == false) _markAsk.value = null
+    }
+
+    /**
+     * chino-api has written a mark, or taken one off, for [id]. A show's is
+     * its episodes' too (6.C28): their rows take it at once, and the page is
+     * asked for again, for the checks, where the rows and the first button
+     * resume, and the viewings. A refresh already under way may have been
+     * answered before the write, so it is dropped.
+     */
+    private fun marked(id: String, watched: Boolean) {
+        loadViewings()
+        val shown = _state.value as? DetailUiState.Ready ?: return
+        if (id != displayItemId || shown.item.kind != "series") return
+        _episodeWatched.value = _episodeWatched.value +
+            shown.seasons.flatMap { it.episodes }.associate { it.id to watched }
+        refreshJob?.cancel()
+        refreshJob = null
+        refresh()
     }
 
     private fun setWatched(id: String, watched: Boolean) {
