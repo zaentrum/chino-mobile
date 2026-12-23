@@ -11,9 +11,15 @@ import cloud.nalet.chino.mobile.data.ServerConfig
 import cloud.nalet.chino.mobile.data.auth.Account
 import cloud.nalet.chino.mobile.data.auth.PlatformAccountStoreFactory
 import cloud.nalet.chino.mobile.data.auth.PlatformTokenStoreFactory
+import cloud.nalet.chino.mobile.data.downloads.DownloadFailure
+import cloud.nalet.chino.mobile.data.downloads.DownloadedTitle
+import cloud.nalet.chino.mobile.data.downloads.Owner
+import cloud.nalet.chino.mobile.data.downloads.OwnerClaim
 import cloud.nalet.chino.mobile.data.downloads.STOP_OWNER_AWAY
 import cloud.nalet.chino.mobile.data.downloads.downloadKey
+import cloud.nalet.chino.mobile.data.model.Item
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -132,6 +138,14 @@ class DownloadKeepsItsAccountTest {
     /** Anna, signed in, and Ben on the phone; Anna has asked for the title,
      *  and the server has the request. */
     private fun annaAsks(): AppContainer {
+        val c = phone()
+        c.downloadStarts.start("film")
+        assertTrue(asked.await(WAIT_MS, TimeUnit.MILLISECONDS), "asked for the title")
+        return c
+    }
+
+    /** Anna, signed in, and Ben on the phone. */
+    private fun phone(): AppContainer {
         // Room for the title: 40 GB.
         ShadowStatFs.registerStats(app.filesDir, 10_000_000, 10_000_000, 10_000_000)
         // No connection for the media: the download waits.
@@ -160,9 +174,48 @@ class DownloadKeepsItsAccountTest {
         app.container = c
         graph = c
         c.downloads
-        c.downloadStarts.start("film")
-        assertTrue(asked.await(WAIT_MS, TimeUnit.MILLISECONDS), "asked for the title")
         return c
+    }
+
+    /** The title on the phone, for [who], none of its media there. */
+    private fun titleOf(c: AppContainer, who: String): DownloadEngine {
+        val engine = DownloadEngine.get(app)
+        runBlocking { engine.titles.awaitReady() }
+        engine.titles.put(
+            DownloadedTitle(
+                itemId = "film", item = Item(id = "film", title = "A Film", kind = "movie"), quality = "720p", server = c.serverBase,
+                owners = listOf(OwnerClaim(who, addedAtMs = 1, checkedAtMs = 1)), failure = DownloadFailure.NoSpace,
+            ),
+        )
+        return engine
+    }
+
+    @Test
+    fun issue102_aDownloadTriedAgainIsWorkedOutAsTheAccountThatPressed() {
+        val c = phone()
+        val engine = titleOf(c, "anna")
+        settleUntil { c.activeOwner.value?.subject == "anna" }
+        c.downloads?.retry("film")
+        assertTrue(asked.await(WAIT_MS, TimeUnit.MILLISECONDS), "asked for the title")
+        runBlocking { c.accountStore.setActive("ben") }
+        answer.countDown()
+        settleUntil { engine.starting.value.isEmpty() }
+
+        assertTrue(engine.starting.value.isEmpty(), "worked out")
+        assertTrue(seen.any { it.endsWith("/items/film tok-anna-renewed") }, "seen: $seen")
+        assertTrue(seen.none { "tok-ben" in it }, "seen: $seen")
+        assertEquals(listOf("anna"), engine.titles[downloadKey(c.serverBase, "film")]?.owners?.map { it.subject })
+    }
+
+    @Test
+    fun issue102_aDownloadsMediaIsSignedAsTheAccountItIsForThoughAnotherIsSignedInByThen() {
+        val c = phone()
+        val engine = titleOf(c, "anna")
+        // Hers as the request begins; his by the time its token is minted.
+        runBlocking { c.accountStore.setActive("ben") }
+        val media = "${c.serverBase}/v1/items/film/play/v1/seg-1.m4s".toHttpUrl()
+        assertEquals("stream", engine.tokenFor(media, Owner(c.serverBase, "anna")))
+        assertEquals(listOf("/api/v1/me/stream-token tok-anna", "/api/v1/me/stream-token tok-anna-renewed"), seen.toList())
     }
 
     @Test
@@ -171,7 +224,7 @@ class DownloadKeepsItsAccountTest {
         runBlocking { c.accountStore.setActive("ben") }
         settleUntil { c.activeOwner.value?.subject == "ben" }
         answer.countDown()
-        settleUntil { c.downloadStarts.working.value.isEmpty() }
+        settleUntil { c.downloadStarts.workingFor("anna").isEmpty() }
 
         val engine = DownloadEngine.get(app)
         val key = downloadKey(c.serverBase, "film")
@@ -192,7 +245,7 @@ class DownloadKeepsItsAccountTest {
             c.accountStore.setActive("ben")
         }
         answer.countDown()
-        settleUntil { c.downloadStarts.working.value.isEmpty() }
+        settleUntil { c.downloadStarts.workingFor("anna").isEmpty() }
 
         assertNull(DownloadEngine.get(app).titles[downloadKey(c.serverBase, "film")])
         assertEquals(1, seen.count { "/items/film" in it }, "seen: $seen")

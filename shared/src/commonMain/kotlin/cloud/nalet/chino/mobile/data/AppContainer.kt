@@ -322,6 +322,10 @@ class AppContainer(
     /** The account signed in now: the one a press made now is for. */
     internal fun accountNow(): String? = accountStore.snapshotBlocking().activeAccount?.id
 
+    /** [accountNow] as a state, for what is kept per account: never behind
+     *  the store. */
+    private val accountSignedIn: StateFlow<String?> by lazy { ValueNow(::accountNow, accountStore.activeAccountId) }
+
     /** Who a download worked out here is for: the account it was asked for
      *  ([cloud.nalet.chino.mobile.data.api.callsOf]), else the one signed in
      *  now, on the connected server. Null for nobody, or for an account that
@@ -702,7 +706,7 @@ class AppContainer(
     /** Downloads asked for on a page: worked out and started in the app's
      *  scope, so leaving the page stops none of them. */
     val downloadStarts: DownloadStarts by lazy {
-        DownloadStarts(appScope, ::accountNow) { itemId ->
+        DownloadStarts(appScope, accountSignedIn) { itemId ->
             val d = downloads ?: return@DownloadStarts null
             val prefs = settings.flow.first()
             when (

@@ -383,6 +383,10 @@ internal object ChinoCast {
     fun connectedSession(): CastSession? =
         (session ?: sharedContext()?.sessionManager?.currentCastSession)?.takeIf { it.isConnected }
 
+    /** Whether there is a session to load into; a test, which has no TV,
+     *  says so itself. */
+    internal var hasSession: () -> Boolean = { connectedSession() != null }
+
     /** Whether a device is connected now, from any thread: on the main
      *  thread the framework's own word ([connectedSession]), elsewhere what
      *  it last reported. */
@@ -408,7 +412,7 @@ internal object ChinoCast {
      * service first: the TV may take long, and the phone be locked meanwhile.
      */
     suspend fun load(input: CastMediaInput): CastLoadResult = scope.async(callsOf(activeAccountId)) {
-        if (connectedSession() == null) return@async CastLoadResult.Ended
+        if (!hasSession()) return@async CastLoadResult.Ended
         _failure.value = null
         failing = false
         recoveryLoad = null

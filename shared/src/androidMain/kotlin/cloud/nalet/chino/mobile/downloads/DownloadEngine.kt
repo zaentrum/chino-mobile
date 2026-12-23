@@ -34,6 +34,7 @@ import cloud.nalet.chino.mobile.data.auth.withoutStreamToken
 import cloud.nalet.chino.mobile.data.downloads.DEFAULT_DOWNLOAD_QUALITY
 import cloud.nalet.chino.mobile.data.downloads.DownloadFailure
 import cloud.nalet.chino.mobile.data.downloads.DownloadPreferences
+import cloud.nalet.chino.mobile.data.downloads.Owner
 import cloud.nalet.chino.mobile.data.downloads.downloadKey
 import cloud.nalet.chino.mobile.data.downloads.pieceKey
 import cloud.nalet.chino.mobile.data.downloads.withoutStreamTokens
@@ -114,7 +115,7 @@ internal class DownloadEngine private constructor(context: Context) {
     private val http: OkHttpClient = SharedConnections.client.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
-        .addInterceptor(SigningInterceptor(::tokenFor))
+        .addInterceptor(SigningInterceptor { tokenFor(it) })
         .build()
 
     /** The client the downloads' artwork and subtitles are fetched with -
@@ -418,12 +419,12 @@ internal class DownloadEngine private constructor(context: Context) {
 
     /**
      * The stream token a request gets: one only for the connected server's
-     * media of a title of the account signed in now - a request to another
-     * origin, or for a title of another account or server, goes without one.
+     * media of a title of the account signed in now ([owner]) - a request to
+     * another origin, or for a title of another account or server, goes
+     * without one. Minted as that account's, whoever is signed in by then.
      */
-    private fun tokenFor(url: HttpUrl): String? {
+    internal fun tokenFor(url: HttpUrl, owner: Owner? = app?.activeOwner?.value): String? {
         val graph = app ?: return null
-        val owner = graph.activeOwner.value
         return streamTokenFor(url, graph.serverBase, owner, titles.titles.value) {
             runCatching { runBlocking(callsOf(owner?.subject)) { withTimeoutOrNull(TOKEN_WAIT_MS) { graph.streamTokenManager.valid() } } }.getOrNull()
         }

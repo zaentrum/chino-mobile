@@ -14,7 +14,10 @@ import io.ktor.http.HttpHeaders
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -167,20 +170,42 @@ class AnswerForAnEarlierAccountTest {
         val planner = DownloadPlanner(
             api = server.api, streamToken = { "T" }, apiBase = { "https://media.example.com/api" }, caps = { "" }, account = { account },
         )
-        val starts = DownloadStarts(this, { account }) { id ->
+        val signedIn = MutableStateFlow(account)
+        val starts = DownloadStarts(this, signedIn) { id ->
             planner.offer(id, 720, null)
             DownloadFailure.StreamOnly
         }
         starts.start("film")
         account = "second"
+        signedIn.value = "second"
         // The planner reads in a scope of its own.
-        starts.working.first { it.isEmpty() }
+        coroutineContext.job.children.toList().joinAll()
 
         assertEquals(listOf<String?>("first"), bearers(server))
         // Why it could not start is said to the one that asked alone.
+        assertEquals(emptySet(), starts.workingFor("first"))
         assertTrue(starts.failed.value.isEmpty(), "${starts.failed.value}")
         // What was read for the first answers nothing the second asks.
         assertEquals(DownloadOffer.StreamOnly, planner.offer("film", 720, null))
         assertEquals(listOf<String?>("first", "second"), bearers(server))
+    }
+
+    @Test
+    fun aCountThatWaitedItsTurnIsAskedAndKeptAsTheAccountItWasMadeFor() = runTest(dispatcher) {
+        val planner = DownloadPlanner(
+            api = server.api, streamToken = { "T" }, apiBase = { "https://media.example.com/api" }, caps = { "" }, account = { account },
+        )
+        held = CompletableDeferred()
+        // Two at a time: the third waits for its turn.
+        val counts = listOf("e1", "e2", "e3").map { async { planner.canCome(it) } }
+        runCurrent()
+        assertEquals(2, server.requests.size)
+        switchThenAnswer()
+        counts.awaitAll()
+        assertEquals(listOf<String?>("first", "first", "first"), bearers())
+        // The second's own count of it is asked for.
+        planner.canCome("e3")
+        assertEquals("second", bearers().last())
+        assertEquals(4, server.requests.size)
     }
 }
