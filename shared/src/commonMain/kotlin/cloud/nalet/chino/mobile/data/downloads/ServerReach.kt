@@ -40,6 +40,10 @@ data class ServerFeatures(
      *  offers the group home (change 16.C28); off where the server doesn't
      *  say: no group, and home shows every row. */
     @SerialName("home_rows") val homeRows: Boolean = false,
+    /** The server orders movies and shows by how often they were watched and
+     *  says the number (change 5.C23): without it the two sorts aren't
+     *  offered. Off where the server doesn't say. */
+    @SerialName("most_watched") val mostWatched: Boolean = false,
 )
 
 @Serializable

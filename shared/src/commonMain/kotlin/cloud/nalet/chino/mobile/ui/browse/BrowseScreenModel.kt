@@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -90,6 +91,15 @@ class BrowseScreenModel(
             _state.update { it.copy(genres = genres, baseUrl = baseUrl, streamToken = streamToken) }
         }
         reload(_state.value.filter, rows = initialRows)
+        // A kept sort by how often watched falls back to "title" on a server
+        // that doesn't offer it (5.C23), as soon as the server has said.
+        screenModelScope.launch {
+            if (container.serverReach.features.value == null) attempt { container.serverReach.check() }
+            container.serverReach.features.filterNotNull().collect { features ->
+                val filter = _state.value.filter
+                if (!features.mostWatched && isMostWatched(filter.sort)) reload(filter.copy(sort = "title"))
+            }
+        }
     }
 
     /** The grids' lists are kept per server and account ([KnownBrowse]). */
