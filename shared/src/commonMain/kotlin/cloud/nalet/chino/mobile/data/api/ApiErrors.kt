@@ -38,6 +38,10 @@ class ApiStatusException(
     val values: Map<String, String> = emptyMap(),
     /** The answer's `Retry-After` header, where it has one. */
     val retryAfter: String? = null,
+    /** False for the app's own 401 to a request it did not send - its
+     *  account has left the device ([bearerOfTheCallsAccount]): it says
+     *  nothing of the server. */
+    val answered: Boolean = true,
 ) : Exception(
     buildString {
         append(path).append(": HTTP ").append(status)

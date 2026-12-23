@@ -9,6 +9,10 @@ import cloud.nalet.chino.mobile.data.auth.BaseAccountStore
 import cloud.nalet.chino.mobile.data.auth.OidcDeviceClient
 import cloud.nalet.chino.mobile.data.auth.RenewalPauses
 import cloud.nalet.chino.mobile.data.auth.TokenManager
+import cloud.nalet.chino.mobile.data.downloads.MemoryProgressBookStore
+import cloud.nalet.chino.mobile.data.downloads.ProgressQueue
+import cloud.nalet.chino.mobile.data.downloads.ProgressSync
+import cloud.nalet.chino.mobile.data.downloads.SendOutcome
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -22,6 +26,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -29,10 +34,13 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.TestTimeSource
 
 /**
@@ -65,6 +73,10 @@ class CallKeepsItsAccountTest {
     private val sent = mutableListOf<String?>()
     private var refused = emptySet<String?>()
     private var serverHeld: CompletableDeferred<Unit>? = null
+    private var noServer = false
+
+    /** What the pauses between renewals are measured on. */
+    private val pauseClock = TestTimeSource()
 
     private fun formOf(body: OutgoingContent): String = when (body) {
         is TextContent -> body.text
@@ -89,7 +101,7 @@ class CallKeepsItsAccountTest {
             tokenEndpoint = "https://sign-in.example.org/token",
             userinfoEndpoint = "https://sign-in.example.org/userinfo",
             clientId = "chino",
-            pauses = RenewalPauses(TestTimeSource()),
+            pauses = RenewalPauses(pauseClock),
         ),
         CoroutineScope(StandardTestDispatcher(scope.testScheduler) + SupervisorJob()),
     )
@@ -99,6 +111,7 @@ class CallKeepsItsAccountTest {
             engine {
                 dispatcher = StandardTestDispatcher(scope.testScheduler)
                 addHandler { request ->
+                    if (noServer) throw IOException("no route to the server")
                     val bearer = request.headers[HttpHeaders.Authorization]?.removePrefix("Bearer ")
                     sent += bearer
                     serverHeld?.await()
@@ -110,6 +123,7 @@ class CallKeepsItsAccountTest {
                 account = { store.snapshotBlocking().activeAccount?.id },
                 tokenOf = tokens::validAccessTokenOf,
                 renewedAfter = tokens::renewedAfter,
+                onTheDevice = tokens::holds,
             )
         },
     )
@@ -222,6 +236,165 @@ class CallKeepsItsAccountTest {
             assertEquals(listOf("mia", "leo"), renewals, "after $status")
             assertEquals("leo-2", sent.last())
         }
+    }
+
+    @Test
+    fun issue102_manyCallsRefusedAtOnceShareOneRenewal() = runTest {
+        onThePhone("mia")
+        refused = setOf("mia-1")
+        val api = api(this)
+        val calls = List(10) { async { runCatching { api.listWatchlists() } } }
+        assertTrue(calls.awaitAll().all { it.isSuccess })
+        assertEquals(listOf("mia"), renewals)
+        assertEquals(10, sent.count { it == "mia-2" })
+    }
+
+    @Test
+    fun issue102_aRefusedSignInIsAskedAboutOnceUntilTheNextOne() = runTest {
+        for (runOut in listOf(false, true)) {
+            renewals.clear()
+            onThePhone("mia", runOut = runOut)
+            refused = setOf("mia-1", null)
+            signInStatus = 400
+            signInBody = { """{"error":"invalid_grant"}""" }
+            val api = api(this)
+            val calls = List(10) { async { runCatching { api.listWatchlists() } } }
+            calls.forEach { assertEndsAsWithoutASignIn(it) }
+            assertEquals(listOf("mia"), renewals, "run out: $runOut")
+
+            // Signed in again: that sign-in is renewed as any other.
+            signInStatus = 200
+            signInBody = { """{"access_token":"$it-3","refresh_token":"refresh-$it-3","expires_in":300}""" }
+            store.addOrUpdate(store.snapshotBlocking().accounts.single { it.id == "mia" }.copy(refreshToken = "refresh-mia-new"))
+            api.listWatchlists()
+            assertEquals(listOf("mia", "mia"), renewals, "run out: $runOut")
+            assertEquals("mia-3", sent.last())
+        }
+    }
+
+    @Test
+    fun issue102_aRefusedSignInWaitsForNoOtherAccountsRenewal() = runTest {
+        onThePhone("mia", runOut = true)
+        onThePhone("leo", runOut = true)
+        val tokens = tokens(this)
+        signInStatus = 400
+        signInBody = { """{"error":"invalid_grant"}""" }
+        assertNull(tokens.validAccessTokenOf("mia"))
+        // Leo's renewal is under way, and long.
+        signInHeld = CompletableDeferred()
+        val leos = async { tokens.validAccessTokenOf("leo") }
+        runCurrent()
+        val hers = listOf(async { tokens.validAccessTokenOf("mia") }, async { tokens.renewedAfter("mia", "mia-1") })
+        runCurrent()
+        assertTrue(hers.all { it.isCompleted })
+        assertEquals(listOf(null, null), hers.awaitAll())
+        signInHeld?.complete(Unit)
+        leos.await()
+    }
+
+    @Test
+    fun issue102_aRenewalWithoutAnAnswerIsAskedForAgain() = runTest {
+        onThePhone("mia", runOut = true)
+        val tokens = tokens(this)
+        // A no to this one request, about the account alone; no refusal.
+        signInStatus = 400
+        signInBody = { """{"error":"temporarily"}""" }
+        assertTrue(runCatching { tokens.validAccessTokenOf("mia") }.isFailure)
+        pauseClock += 1.hours
+        signInStatus = 200
+        signInBody = { """{"access_token":"$it-2","refresh_token":"refresh-$it-2","expires_in":300}""" }
+        assertEquals("mia-2", tokens.validAccessTokenOf("mia"))
+        assertEquals(listOf("mia", "mia"), renewals)
+    }
+
+    @Test
+    fun issue102_withNoServerAnAccountWithoutATokenHasNoAnswerNotASignInRefused() = runTest {
+        // Its token run out and no refresh token; and a renewal refused.
+        for (refreshToken in listOf(null, "refresh-mia")) {
+            onThePhone("mia", runOut = true)
+            store.blob.value = store.blob.value.let { b -> b.copy(accounts = b.accounts.map { it.copy(refreshToken = refreshToken) }) }
+            signInStatus = 400
+            signInBody = { """{"error":"invalid_grant"}""" }
+            noServer = true
+            val api = api(this)
+            val reach = mutableListOf<Boolean>()
+            val sync = ProgressSync(
+                queue = ProgressQueue(MemoryProgressBookStore()),
+                post = { id, body, bearer -> api.postProgress(id, body, bearer) },
+                account = { "mia" },
+                server = { FAKE_API_BASE },
+                scope = this,
+                onReach = { reach += it },
+            )
+            assertIs<IOException>(runCatching { api.listWatchlists() }.exceptionOrNull())
+            assertEquals(SendOutcome.Wait, sync.saveNow("film", 600, 1_800))
+            assertEquals(listOf(false), reach)
+
+            // The server there: its own answer, and never another's token.
+            noServer = false
+            refused = setOf(null)
+            sent.clear()
+            assertEndsAsWithoutASignIn(async { runCatching { api.listWatchlists() } })
+            assertEquals(listOf<String?>(null), sent)
+        }
+    }
+
+    @Test
+    fun issue102_aPositionThatWasNotSentSaysNothingOfTheServer() = runTest {
+        onThePhone("leo")
+        store.setActive("leo")
+        val api = api(this)
+        val reach = mutableListOf<Boolean>()
+        val sync = ProgressSync(
+            queue = ProgressQueue(MemoryProgressBookStore()),
+            post = { id, body, bearer -> api.postProgress(id, body, bearer) },
+            postWatched = { id, bearer, _ -> api.postWatched(id, bearer) },
+            // Mia as the player saves, gone from the phone as it goes out.
+            account = { "mia" },
+            server = { FAKE_API_BASE },
+            scope = this,
+            onReach = { reach += it },
+        )
+        assertEquals(SendOutcome.Wait, sync.saveNow("film", 600, 1_800))
+        assertEquals(SendOutcome.Wait, sync.markWatchedNow("film"))
+        assertEquals(emptyList(), sent)
+        assertEquals(emptyList(), reach)
+
+        // On the phone, though Leo is the one signed in: as her.
+        onThePhone("mia")
+        store.setActive("leo")
+        assertEquals(SendOutcome.Sent, sync.saveNow("film", 600, 1_800))
+        assertEquals(SendOutcome.Sent, sync.markWatchedNow("film"))
+        assertEquals(listOf<String?>("mia-1", "mia-1"), sent)
+    }
+
+    @Test
+    fun issue102_aRedirectToAnotherHostCarriesNoTokenEither() = runTest {
+        onThePhone("mia")
+        val tokens = tokens(this)
+        val asked = mutableListOf<Pair<String, String?>>()
+        val http = HttpClient(MockEngine) {
+            engine {
+                dispatcher = StandardTestDispatcher(testScheduler)
+                addHandler { request ->
+                    asked += request.url.host to request.headers[HttpHeaders.Authorization]
+                    if (request.url.host == "other.example.org") {
+                        respondText("who are you", HttpStatusCode.Unauthorized)
+                    } else {
+                        respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://other.example.org/lists"))
+                    }
+                }
+            }
+            chinoApiClient(
+                FAKE_API_BASE,
+                account = { "mia" },
+                tokenOf = tokens::validAccessTokenOf,
+                renewedAfter = tokens::renewedAfter,
+            )
+        }
+        assertEndsAsWithoutASignIn(async { runCatching { ChinoApi(http).listWatchlists() } })
+        assertEquals(listOf("media.example.com" to "Bearer mia-1", "other.example.org" to null), asked)
+        assertEquals(emptyList(), renewals)
     }
 
     @Test

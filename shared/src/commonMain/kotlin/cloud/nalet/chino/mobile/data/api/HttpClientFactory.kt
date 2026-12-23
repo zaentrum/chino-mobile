@@ -33,8 +33,8 @@ internal val ChinoJson: Json = Json { ignoreUnknownKeys = true; explicitNulls = 
  * alike: JSON as chino-api writes it ([ChinoJson]), the bearer of the
  * account each request was made for, through a renewal and its retry
  * ([bearerOfTheCallsAccount]: [account] the one signed in now, [tokenOf] and
- * [renewedAfter] an account's own tokens), requests relative to
- * [apiBaseUrl], and every non-2xx answer an [ApiStatusException] with the
+ * [renewedAfter] an account's own tokens, [onTheDevice] whether it is still
+ * on this device), requests relative to [apiBaseUrl], and every non-2xx answer an [ApiStatusException] with the
  * server's message. Ktor installs the response check before that bearer's
  * plugin, so it sees the answer after a renewed token's retry: a 401 the
  * renewal fixes is no error. Every 2xx answer is the server reached
@@ -47,12 +47,13 @@ internal fun HttpClientConfig<*>.chinoApiClient(
     account: () -> String? = { null },
     tokenOf: suspend (accountId: String) -> String? = { null },
     renewedAfter: suspend (accountId: String, refused: String) -> String? = { _, _ -> null },
+    onTheDevice: (accountId: String) -> Boolean = { true },
     onAnswered: () -> Unit = {},
     onAccountDeleted: (bearer: String) -> Unit = {},
 ) {
     install(ContentNegotiation) { json(ChinoJson) }
     apiTimeouts()
-    bearerOfTheCallsAccount(account, tokenOf, renewedAfter)
+    bearerOfTheCallsAccount(account, tokenOf, renewedAfter, onTheDevice)
     HttpResponseValidator {
         validateResponse { response ->
             if (!response.status.isSuccess()) {
@@ -154,6 +155,7 @@ object HttpClientFactory {
             account = account,
             tokenOf = tokenManager::validAccessTokenOf,
             renewedAfter = tokenManager::renewedAfter,
+            onTheDevice = tokenManager::holds,
             onAnswered = onAnswered,
             onAccountDeleted = onAccountDeleted,
         )

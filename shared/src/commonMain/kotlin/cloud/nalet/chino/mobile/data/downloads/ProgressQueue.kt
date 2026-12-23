@@ -526,8 +526,9 @@ class ProgressSync(
     private fun Exception.isNotThere(): Boolean = this is ApiStatusException && (status == 404 || status == 410)
 
     /** An answer, even a refusal, is the server reached; a proxy's word that
-     *  the server behind it is down is not. */
+     *  the server behind it is down is not. A request not sent says neither. */
     private fun reachOf(e: Exception) {
+        if (e is ApiStatusException && !e.answered) return
         onReach(e is ApiStatusException && e.status !in SERVER_DOWN)
     }
 }

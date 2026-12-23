@@ -43,17 +43,20 @@ private val RequestAccount = AttributeKey<String>("chino-request-account")
  * [callAccountOr] names as the request begins, before anything waits. Its
  * token - renewed first where it must be - comes from [tokenOf], and after a
  * 401 the next one from [renewedAfter], once; both name the account, so a
- * switch meanwhile changes nothing. Where the account has no token any more -
- * it left the device, its sign-in was refused - the request is not sent, and
- * ends as one the server answered 401; but for a link that carries its own
- * stream token, which needs no bearer. A request made with nobody signed in
- * goes without one, and one that carries an account's own bearer
- * ([asAccount]) keeps it, its 401 the answer.
+ * switch meanwhile changes nothing. Where the account on the device has no
+ * token any more - run out with nothing to renew it by, its sign-in refused -
+ * the request goes without one, as with nobody signed in: the server says
+ * no, or does not answer. Where the account has left the device
+ * ([onTheDevice]) it is not sent, and ends as one the server answered 401
+ * ([ApiStatusException.answered] says it did not); but for a link that
+ * carries its own stream token, which needs no bearer. One that carries an
+ * account's own bearer ([asAccount]) keeps it, its 401 the answer.
  */
 internal fun HttpClientConfig<*>.bearerOfTheCallsAccount(
     account: () -> String?,
     tokenOf: suspend (accountId: String) -> String?,
     renewedAfter: suspend (accountId: String, refused: String) -> String?,
+    onTheDevice: (accountId: String) -> Boolean,
 ) {
     install(
         createClientPlugin("BearerOfTheCallsAccount") {
@@ -64,8 +67,8 @@ internal fun HttpClientConfig<*>.bearerOfTheCallsAccount(
                 val token = tokenOf(accountId)
                 when {
                     token != null -> request.setBearer(token)
-                    request.url.parameters.contains("stream") -> Unit
-                    else -> throw ApiStatusException(HttpStatusCode.Unauthorized.value, request.url.build().encodedPath)
+                    onTheDevice(accountId) || request.url.parameters.contains("stream") -> Unit
+                    else -> throw ApiStatusException(HttpStatusCode.Unauthorized.value, request.url.build().encodedPath, answered = false)
                 }
             }
             on(Send) { request ->
