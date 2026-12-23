@@ -37,6 +37,17 @@ class TokenManager(
     @Volatile
     private var renewedFrom: Map<String, String> = emptyMap()
 
+    /** The refresh tokens the sign-in service refused for good
+     *  (`invalid_grant`), the last [KEPT_REFUSED]: none is asked about again
+     *  - many calls whose sign-in is over would each wait for the same no,
+     *  and hold up another account's renewal meanwhile. A new sign-in brings
+     *  a new one. Written under [mutex]. */
+    @Volatile
+    private var refusedForGood: Set<String> = emptySet()
+
+    /** Whether [accountId] is on this device. */
+    fun holds(accountId: String): Boolean = accounts.snapshotBlocking().accounts.any { it.id == accountId }
+
     /** The account on this device whose token [token] is, or was until it
      *  was renewed here: an answer to a request sent with a token renewed
      *  meanwhile still names its account. Null for none. */
@@ -55,6 +66,7 @@ class TokenManager(
         if (currentTimeMillis() < current.expiresAtEpochMillis - REFRESH_SLACK_MS) {
             return current.accessToken
         }
+        if (current.refreshToken in refusedForGood) return null
         return renewing {
             val target = accounts.accounts.first().firstOrNull { it.id == accountId } ?: return@renewing null
             if (currentTimeMillis() < target.expiresAtEpochMillis - REFRESH_SLACK_MS) {
@@ -71,10 +83,14 @@ class TokenManager(
      *  refresh token, may not be renewed ([mayRenew]) or the renewal was
      *  refused; a renewal that got no answer - a server error of the sign-in
      *  service among them - throws. */
-    suspend fun renewedAfter(accountId: String, refused: String): String? = renewing {
-        val target = accounts.accounts.first().firstOrNull { it.id == accountId } ?: return@renewing null
-        if (target.accessToken != refused) return@renewing target.accessToken
-        renew(target)
+    suspend fun renewedAfter(accountId: String, refused: String): String? {
+        val current = accounts.accounts.first().firstOrNull { it.id == accountId } ?: return null
+        if (current.accessToken == refused && current.refreshToken in refusedForGood) return null
+        return renewing {
+            val target = accounts.accounts.first().firstOrNull { it.id == accountId } ?: return@renewing null
+            if (target.accessToken != refused) return@renewing target.accessToken
+            renew(target)
+        }
     }
 
     /** [block] under [mutex], one renewal at a time, run in [scope]: a
@@ -106,8 +122,12 @@ class TokenManager(
     private suspend fun renew(target: Account): String? {
         if (!mayRenew(target.id)) return null
         val rt = target.refreshToken ?: return null
+        if (rt in refusedForGood) return null
         val refreshed = oidc.refresh(rt)
-            ?: return accounts.accounts.first().firstOrNull { it.id == target.id && it.refreshToken != rt }?.accessToken
+        if (refreshed == null) {
+            refusedForGood = (refusedForGood - rt + rt).toList().takeLast(KEPT_REFUSED).toSet()
+            return accounts.accounts.first().firstOrNull { it.id == target.id && it.refreshToken != rt }?.accessToken
+        }
         renewedFrom = (renewedFrom - target.accessToken + (target.accessToken to target.id))
             .entries.toList().takeLast(KEPT_RENEWED).associate { it.key to it.value }
         accounts.updateTokensForBlocking(target.id, refreshed, replacing = rt)
@@ -122,5 +142,9 @@ class TokenManager(
         /** How many renewed tokens [accountOf] still knows: those of the
          *  requests that can be on their way as a token is renewed. */
         private const val KEPT_RENEWED = 16
+
+        /** How many refused refresh tokens are remembered: more than there
+         *  are accounts on a device. */
+        private const val KEPT_REFUSED = 16
     }
 }
