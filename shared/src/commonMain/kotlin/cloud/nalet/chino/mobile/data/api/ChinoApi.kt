@@ -4,6 +4,7 @@ import cloud.nalet.chino.mobile.data.model.FileMember
 import cloud.nalet.chino.mobile.data.model.Item
 import cloud.nalet.chino.mobile.data.model.ItemsPage
 import cloud.nalet.chino.mobile.data.model.Me
+import cloud.nalet.chino.mobile.data.model.TitleViewings
 import cloud.nalet.chino.mobile.data.model.ViewingMonths
 import cloud.nalet.chino.mobile.data.model.ViewingsPage
 import io.ktor.client.HttpClient
@@ -160,6 +161,12 @@ class ChinoApi(private val http: HttpClient) {
             parameter("limit", limit)
             parameter("offset", offset)
         }.body()
+
+    /** GET /v1/me/items/{id}/viewings?tz= (6.C27): how many times the account
+     *  watched the title and on which days in the zone [tz]; a show's full
+     *  run-throughs and its episodes' viewings. 404 from a server without it. */
+    suspend fun titleViewings(id: String, tz: String): TitleViewings =
+        http.get("v1/me/items/$id/viewings") { parameter("tz", tz) }.body()
 
     /** PATCH /v1/me/viewings/{viewing_id}?tz= (16.C31): moves one viewing of the
      *  watch history to the day [watchedOn] (YYYY-MM-DD, the viewer's, today or
