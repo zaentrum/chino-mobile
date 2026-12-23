@@ -3,6 +3,7 @@ package cloud.nalet.chino.mobile.ui.browse
 import android.app.Application
 import android.os.Looper
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
@@ -37,6 +38,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.Collections
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * 5.C23: the sorts "most watched by me" and "most watched here" on Movies,
@@ -196,6 +198,21 @@ class MostWatchedSortTest {
     }
 
     @Test
+    fun aKeptSortShowsAsChosenBeforeTheServerHasSaid_5C23() {
+        val c = container()
+        compose.setContent {
+            CompositionLocalProvider(LocalAppContainer provides c) {
+                BrowseContent(
+                    state = BrowseUiState(filter = BrowseQuery(sort = "watched_here"), loading = false),
+                    pageTitle = "Movies", banner = null, gridState = rememberLazyGridState(),
+                    onFilter = {}, onRetry = {}, onRetryLoadMore = {}, onItemSelected = {}, onToggleWatched = {}, onPlay = null,
+                )
+            }
+        }
+        compose.onNodeWithText("most watched here").assertExists()
+    }
+
+    @Test
     fun aKeptSortOnAServerWithoutItFallsBackToTitle_5C23() {
         offers = false
         val c = container()
@@ -206,6 +223,7 @@ class MostWatchedSortTest {
             Thread.sleep(10)
         }
         assertEquals("title", model.state.value.filter.sort)
-        assertEquals("title", sorts.last())
+        // The first ask, cancelled, may reach the server after this one.
+        assertTrue("title" in sorts)
     }
 }

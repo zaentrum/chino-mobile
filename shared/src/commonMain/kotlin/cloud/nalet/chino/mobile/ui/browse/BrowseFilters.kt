@@ -202,7 +202,9 @@ fun BrowseFilters(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
         ) {
             FilterLabel("Sort")
-            (if (mostWatched) SORTS + MOST_WATCHED_SORTS else SORTS).forEach { (label, sortValue) ->
+            // A sort kept from before shows as chosen while the server hasn't
+            // said yet; where it says no, the grid falls back to "title".
+            (if (mostWatched || isMostWatched(value.sort)) SORTS + MOST_WATCHED_SORTS else SORTS).forEach { (label, sortValue) ->
                 val active = (value.sort ?: "title") == sortValue
                 Chip(
                     label = label,
