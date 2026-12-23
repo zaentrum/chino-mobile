@@ -203,7 +203,7 @@ class DetailScreenModel(
             val result = runCatching { container.chinoApi.deleteWatched(displayItemId) }
             // Roll back the optimistic flip if the write didn't land, so the
             // UI doesn't lie about server state.
-            if (result.isFailure) _watchedOverride.value = true else loadViewings()
+            if (result.isFailure) _watchedOverride.value = true else marked(displayItemId, watched = false)
         }
     }
 
@@ -254,7 +254,7 @@ class DetailScreenModel(
             when {
                 failure == null -> {
                     _markAsk.value = null
-                    loadViewings()
+                    marked(id, watched = true)
                 }
                 failure is CancellationException -> throw failure
                 failure.refusesTheDay() -> {
@@ -272,6 +272,24 @@ class DetailScreenModel(
     /** "cancel" on the question: nothing is marked. */
     fun cancelMark() {
         if (_markAsk.value?.busy == false) _markAsk.value = null
+    }
+
+    /**
+     * chino-api has written a mark, or taken one off, for [id]. A show's is
+     * its episodes' too (6.C28): their rows take it at once, and the page is
+     * asked for again, for the checks, where the rows and the first button
+     * resume, and the viewings. A refresh already under way may have been
+     * answered before the write, so it is dropped.
+     */
+    private fun marked(id: String, watched: Boolean) {
+        loadViewings()
+        val shown = _state.value as? DetailUiState.Ready ?: return
+        if (id != displayItemId || shown.item.kind != "series") return
+        _episodeWatched.value = _episodeWatched.value +
+            shown.seasons.flatMap { it.episodes }.associate { it.id to watched }
+        refreshJob?.cancel()
+        refreshJob = null
+        refresh()
     }
 
     private fun setWatched(id: String, watched: Boolean) {
@@ -400,7 +418,7 @@ class DetailScreenModel(
         val episodesBefore = _episodeWatched.value
         refreshJob = screenModelScope.launch {
             val fresh = try {
-                fetch(similar = shown.similar)
+                fetch(similar = shown.similar, keptSeasons = shown.seasons)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -409,7 +427,11 @@ class DetailScreenModel(
             _state.value = fresh
             loadViewings()
             if (_watchedOverride.value == watchedBefore) _watchedOverride.value = null
-            _episodeWatched.value = _episodeWatched.value.filter { (id, watched) -> episodesBefore[id] != watched }
+            // Where the episodes couldn't be read, the rows kept are the old
+            // answer's: the marks made here stay on them.
+            if (fresh.seasons !== shown.seasons) {
+                _episodeWatched.value = _episodeWatched.value.filter { (id, watched) -> episodesBefore[id] != watched }
+            }
         }
     }
 
@@ -431,8 +453,12 @@ class DetailScreenModel(
     }
 
     /** The page's detail as the server has it now. [similar]: the titles
-     *  "More like this" shows already, kept rather than asked for again. */
-    private suspend fun fetch(similar: List<Item>? = null): DetailUiState.Ready = coroutineScope {
+     *  "More like this" shows already, kept rather than asked for again.
+     *  [keptSeasons]: the episodes it shows, kept where they can't be read. */
+    private suspend fun fetch(
+        similar: List<Item>? = null,
+        keptSeasons: List<cloud.nalet.chino.mobile.data.api.Season> = emptyList(),
+    ): DetailUiState.Ready = coroutineScope {
         val tokenDef = async { container.streamTokenManager.valid() }
         val requested = container.chinoApi.getItem(itemId)
         // Episode redirect: if the target is an episode, render the
@@ -473,7 +499,7 @@ class DetailScreenModel(
         }
         val seasons = if (item.kind == "series") {
             runCatching { container.chinoApi.seriesEpisodes(item.id).seasons }
-                .getOrDefault(emptyList())
+                .getOrDefault(keptSeasons)
         } else emptyList()
         // A row shows "Resume" where the player resumes it
         // (resumesAt): barely started and finished rows have
