@@ -126,6 +126,10 @@ fun BrowseSection(
         BrowseScreenModel(container, type, initialFilter = filter, initialRows = loadedRows)
     }
     val state by model.state.collectAsState()
+    // The model's filters are the ones kept: it falls back to "title" where
+    // the server doesn't offer the sort the person left (5.C23).
+    LaunchedEffect(state.filter) { filter = state.filter }
+    val features by container.serverReach.features.collectAsState()
     LaunchedEffect(state.items.size) { if (state.items.isNotEmpty()) loadedRows = state.items.size }
     // Saveable: the shell keeps it, as the filters, while another tab or
     // the search results show (MainShellScreen).
@@ -171,6 +175,7 @@ fun BrowseSection(
 
     BrowseContent(
         state = state,
+        mostWatched = features?.mostWatched == true,
         pageTitle = pageTitle,
         banner = unreachableBanner(container, offline),
         gridState = gridState,
@@ -219,6 +224,8 @@ internal fun BrowseContent(
     onItemSelected: (String) -> Unit,
     onToggleWatched: (String) -> Unit,
     onPlay: ((itemId: String) -> Unit)?,
+    /** The server offers the sorts by how often watched. */
+    mostWatched: Boolean = false,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
     banner?.let { InformationBanner(it, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)) }
@@ -266,6 +273,7 @@ internal fun BrowseContent(
                 value = state.filter,
                 genres = state.genres,
                 onChange = onFilter,
+                mostWatched = mostWatched,
             )
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -310,6 +318,8 @@ internal fun BrowseContent(
                         item = item,
                         baseUrl = state.baseUrl,
                         streamToken = state.streamToken,
+                        // The number only while the grid is ordered by it.
+                        timesWatched = item.timesWatched?.takeIf { isMostWatched(state.filter.sort) },
                         onClick = { onItemSelected(item.id) },
                         // #188: mark-watched/unwatched from the card overflow
                         // menu — flips the green ✓ badge optimistically.
@@ -387,6 +397,8 @@ private fun BrowseCard(
     onToggleWatched: (() -> Unit)? = null,
     /** The menu's "play"; null: none. */
     onPlay: (() -> Unit)? = null,
+    /** How often watched, under the year and rating; null: not shown. */
+    timesWatched: Double? = null,
 ) {
     // Drives the card's menu, opened by a long-press.
     var menuOpen by remember { mutableStateOf(false) }
@@ -449,6 +461,7 @@ private fun BrowseCard(
                 style = ChinoHeading,
             )
             YearAndRating(item.year, item.rating, LocalTextStyle.current.copy(fontSize = 12.sp), gap = 8.dp)
+            timesWatched?.let { Text(text = timesWatchedLabel(it, show = item.kind == "series"), color = ChinoMuted, fontSize = 12.sp, maxLines = 1) }
         }
     }
 }

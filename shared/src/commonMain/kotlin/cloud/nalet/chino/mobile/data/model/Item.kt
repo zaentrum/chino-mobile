@@ -41,6 +41,10 @@ data class Item(
     // One viewing of the watch history (16.C31): set only on the rows of
     // GET /v1/me/viewings, beside the title's own `id`.
     @SerialName("viewing_id") val viewingId: Long? = null,
+    // The number a list is ranked by (5.C23): set only on the items of
+    // GET /v1/items with sort=watched_by_me or watched_here. A show's is its
+    // episodes' viewings per episode, to one decimal.
+    @SerialName("times_watched") val timesWatched: Double? = null,
     @SerialName("duration_ms") val durationMs: Long? = null,
     val cast: List<CastMember> = emptyList(),
     /** The title's links to online videos (detail only). A trailer this

@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 
 /** Mirrors chino-web's BrowseQuery shape (BrowseFilters.tsx L5-11). */
 data class BrowseQuery(
@@ -50,7 +51,7 @@ data class BrowseQuery(
     val yearMin: Int? = null,
     val yearMax: Int? = null,
     val ratingMin: Double? = null,
-    val sort: String? = null, // "rating" / "year" / "title" / "newest"
+    val sort: String? = null, // "rating" / "year" / "title" / "newest" / "watched_by_me" / "watched_here"
 )
 
 /** A [BrowseQuery] in saved state: its fields, each a value saved state
@@ -87,6 +88,29 @@ private val SORTS = listOf(
     "Year (newest)" to "year",
 )
 
+/** The two sorts by how often a title was watched (5.C23), after [SORTS]
+ *  where the server offers them (features.most_watched). */
+private val MOST_WATCHED_SORTS = listOf(
+    "most watched by me" to "watched_by_me",
+    "most watched here" to "watched_here",
+)
+
+/** [sort] is one of the two by how often a title was watched: each card
+ *  shows its number then, and a server without them gets "title". */
+internal fun isMostWatched(sort: String?): Boolean = MOST_WATCHED_SORTS.any { it.second == sort }
+
+/** The number a card shows while such a sort is chosen: a movie's "1 time",
+ *  "3 times", "0 times"; a show's, the average per episode, always to one
+ *  decimal: "1.5 times", "1.0 times". */
+internal fun timesWatchedLabel(times: Double, show: Boolean): String {
+    if (!show) {
+        val whole = times.roundToInt()
+        return if (whole == 1) "1 time" else "$whole times"
+    }
+    val tenths = (times * 10).roundToInt()
+    return "${tenths / 10}.${tenths % 10} times"
+}
+
 /**
  * Filter strip rendered above the Movies / Shows grids. Every axis is a
  * horizontal chip row (NO dropdowns / popup menus — see the UI strategy:
@@ -95,6 +119,7 @@ private val SORTS = listOf(
  *   Row 1: [Genre label] [All] [Action] [Comedy] …   (scrollable LazyRow)
  *   Row 2: [Decade label] [2020s] … [Rating label] [8.0+] …
  *   Row 3: [Sort label] [Title] [Newest added] [Rating] [Year (newest)]
+ *          and, where [mostWatched], the two of MOST_WATCHED_SORTS
  *          (+ trailing [Clear filters] while any filter is active)
  *
  * The active chip is highlighted in accent (#58A6FF). For genre + decade +
@@ -106,6 +131,7 @@ fun BrowseFilters(
     value: BrowseQuery,
     genres: List<String>,
     onChange: (BrowseQuery) -> Unit,
+    mostWatched: Boolean = false,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Genre row — a horizontally scrollable chip row (all options visible,
@@ -176,7 +202,9 @@ fun BrowseFilters(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
         ) {
             FilterLabel("Sort")
-            SORTS.forEach { (label, sortValue) ->
+            // A sort kept from before shows as chosen while the server hasn't
+            // said yet; where it says no, the grid falls back to "title".
+            (if (mostWatched || isMostWatched(value.sort)) SORTS + MOST_WATCHED_SORTS else SORTS).forEach { (label, sortValue) ->
                 val active = (value.sort ?: "title") == sortValue
                 Chip(
                     label = label,
