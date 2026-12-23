@@ -44,6 +44,10 @@ data class ServerFeatures(
      *  says the number (change 5.C23): without it the two sorts aren't
      *  offered. Off where the server doesn't say. */
     @SerialName("most_watched") val mostWatched: Boolean = false,
+    /** The server ranks an account's watch history by how often each title
+     *  was watched (change 16.C32): without it the watch history offers no
+     *  "most watched". Off where the server doesn't say. */
+    @SerialName("history_most_watched") val historyMostWatched: Boolean = false,
 )
 
 @Serializable

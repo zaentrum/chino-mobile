@@ -1,6 +1,8 @@
 package cloud.nalet.chino.mobile.ui.profile
 
+import cloud.nalet.chino.mobile.data.api.LoadFailure
 import cloud.nalet.chino.mobile.data.model.Item
+import cloud.nalet.chino.mobile.data.model.ViewingsPage
 import cloud.nalet.chino.mobile.data.notices.formatInstant
 
 /**
@@ -15,6 +17,49 @@ enum class HistoryKind(val param: String, val label: String) {
     All("all", "all"),
     Movies("movies", "movies"),
     Shows("shows", "shows"),
+}
+
+/** How the history is listed (16.C32): each viewing by its date, as the page
+ *  opens, or each title once by how often it was watched. */
+enum class HistoryView(val label: String) {
+    ByDate("by date"),
+    MostWatched("most watched"),
+}
+
+/** The period "most watched" counts in, in the viewer's zone. */
+enum class HistoryPeriod(val param: String, val label: String) {
+    ThisYear("this_year", "this year"),
+    LastYear("last_year", "last year"),
+    AllTime("all_time", "all time"),
+}
+
+/** The titles of "most watched" asked for at a time (chino-api takes 1 to 200). */
+internal const val RANKED_PAGE = 60
+
+/**
+ * "most watched" for one period and choice, as far as it is read: [items] in
+ * chino-api's order, [count] its titles across all pages (null until the
+ * first page is in), [read] where the next page starts, [failure] why the last
+ * page asked for didn't come.
+ */
+data class RankedHistory(
+    val items: List<Item> = emptyList(),
+    val count: Int? = null,
+    val read: Int = 0,
+    val complete: Boolean = false,
+    val failure: LoadFailure? = null,
+) {
+    /** This list with the answer to a request at [read]. A title the ranking
+     *  moved onto a later page is listed once. */
+    fun withPage(page: ViewingsPage): RankedHistory {
+        val next = read + page.items.size
+        return RankedHistory(
+            items = (items + page.items).distinctBy { it.id },
+            count = page.count,
+            read = next,
+            complete = page.items.isEmpty() || next >= page.count,
+        )
+    }
 }
 
 /** The viewings asked for at a time (chino-api takes 1 to 200). */

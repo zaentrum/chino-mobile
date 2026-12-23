@@ -162,6 +162,20 @@ class ChinoApi(private val http: HttpClient) {
             parameter("offset", offset)
         }.body()
 
+    /** GET /v1/me/viewings/most-watched?period=this_year|last_year|all_time&
+     *  kind=&tz=&limit=&offset= (16.C32): the titles the account watched in
+     *  the period, each once, the most watched first; [ViewingsPage.count] is
+     *  how many there are across all pages. Only where the server says
+     *  features.history_most_watched. */
+    suspend fun mostWatchedHistory(period: String, kind: String, tz: String, limit: Int, offset: Int): ViewingsPage =
+        http.get("v1/me/viewings/most-watched") {
+            parameter("period", period)
+            parameter("kind", kind)
+            parameter("tz", tz)
+            parameter("limit", limit)
+            parameter("offset", offset)
+        }.body()
+
     /** GET /v1/me/items/{id}/viewings?tz= (6.C27): how many times the account
      *  watched the title and on which days in the zone [tz]; a show's full
      *  run-throughs and its episodes' viewings. 404 from a server without it. */

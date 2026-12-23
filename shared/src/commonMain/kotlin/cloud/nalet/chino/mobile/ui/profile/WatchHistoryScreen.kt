@@ -28,11 +28,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,6 +70,8 @@ import cloud.nalet.chino.mobile.data.api.loadFailure
 import cloud.nalet.chino.mobile.data.model.CatalogDate
 import cloud.nalet.chino.mobile.data.model.Item
 import cloud.nalet.chino.mobile.data.model.episodeCode
+import cloud.nalet.chino.mobile.data.model.viewingDay
+import cloud.nalet.chino.mobile.ui.browse.timesWatchedLabel
 import cloud.nalet.chino.mobile.formatDeviceDate
 import cloud.nalet.chino.mobile.timeZoneId
 import cloud.nalet.chino.mobile.ui.components.CouldntLoad
@@ -136,6 +140,9 @@ internal const val HEADING_COLLAPSED = "collapsed"
  * newest month) and the rest collapsed. A month's viewings are read, in
  * pages, only once it is expanded and as far as the person scrolls.
  *
+ * Where the server ranks a history (16.C32) a choice above switches to "most
+ * watched": each title once, for a period, in the server's order and pages.
+ *
  * The months and the viewings come from chino-api under the choice and the
  * device's time zone, which each request carries: the month of a viewing and
  * the day on its row are the viewer's, never UTC. Each row: that day in a
@@ -153,7 +160,19 @@ class WatchHistoryScreen : Screen {
         val scope = rememberCoroutineScope()
         val activeAccount by container.accountStore.activeAccount.collectAsState(initial = null)
 
-        var kind by remember { mutableStateOf(HistoryKind.All) }
+        // The three choices are saved: they hold while a title's page is open.
+        var kind by rememberSaveable { mutableStateOf(HistoryKind.All) }
+        // 16.C32: by date when the page opens, "most watched" for all time.
+        var chosenView by rememberSaveable { mutableStateOf(HistoryView.ByDate) }
+        var period by rememberSaveable { mutableStateOf(HistoryPeriod.AllTime) }
+        // Offered only where the server says it ranks a history. The history
+        // by date is read without waiting for that answer.
+        val features by container.serverReach.features.collectAsState()
+        val offersMostWatched = features?.historyMostWatched == true
+        val view = if (offersMostWatched) chosenView else HistoryView.ByDate
+        LaunchedEffect(Unit) {
+            if (container.serverReach.features.value == null) runCatching { container.serverReach.check() }
+        }
         // null == the month list is being read
         var months by remember { mutableStateOf<List<HistoryMonth>?>(null) }
         var failure by remember { mutableStateOf<LoadFailure?>(null) }
@@ -359,6 +378,30 @@ class WatchHistoryScreen : Screen {
             }
         }
 
+        // "most watched" for this period and choice, read from the top: another
+        // of either, or coming back to one, starts a list of its own, so no
+        // page of an earlier one is asked for or shown.
+        val ranked = remember(account?.id, view, kind, period) { mutableStateOf(RankedHistory()) }
+
+        /** Reads the next page of [list]; a failure keeps what is read. */
+        suspend fun readRanked(list: MutableState<RankedHistory>, p: HistoryPeriod, k: HistoryKind) {
+            try {
+                val page = container.chinoApi.mostWatchedHistory(p.param, k.param, zone, RANKED_PAGE, list.value.read)
+                list.value = list.value.withPage(page)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                list.value = list.value.copy(failure = e.loadFailure(singleThing = false))
+            }
+        }
+
+        LaunchedEffect(ranked, ranked.value.failure) {
+            val now = ranked.value
+            if (view == HistoryView.MostWatched && account != null && now.count == null && now.failure == null) {
+                readRanked(ranked, period, kind)
+            }
+        }
+
         askDay?.let { row ->
             MarkWatchedQuestion(
                 today = todayCatalogDate(),
@@ -399,13 +442,72 @@ class WatchHistoryScreen : Screen {
                 item {
                     Column {
                         ProfileHeader(onBack = { nav.pop() }, title = WATCH_HISTORY)
+                        if (offersMostWatched) HistoryViewChoice(value = view, onChange = { chosenView = it })
                         HistoryKindChoice(value = kind, onChange = { kind = it })
+                        if (view == HistoryView.MostWatched) HistoryPeriodChoice(value = period, onChange = { period = it })
                     }
                 }
 
                 val list = months
                 val failed = failure
                 when {
+                    view == HistoryView.MostWatched -> {
+                        val r = ranked.value
+                        val why = r.failure
+                        when {
+                            r.count == null && why != null -> item(key = "ranked:failed") {
+                                ListCouldntLoad(
+                                    title = HISTORY_COULDNT_LOAD,
+                                    failure = why,
+                                    details = null,
+                                    onTryAgain = { ranked.value = r.copy(failure = null) },
+                                    modifier = Modifier.height(280.dp),
+                                )
+                            }
+
+                            r.count == null -> item(key = "ranked:reading") {
+                                Box(modifier = Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator()
+                                }
+                            }
+
+                            r.items.isEmpty() -> item(key = "ranked:empty") {
+                                Text(text = NOTHING_MATCHES, color = ChinoMuted, fontSize = 14.sp, modifier = Modifier.padding(top = 16.dp))
+                            }
+
+                            else -> {
+                                itemsIndexed(r.items, key = { _, it -> "ranked:${it.id}" }) { index, item ->
+                                    Column(modifier = Modifier.fillMaxWidth().background(ChinoSurface)) {
+                                        if (index > 0) Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(ChinoBorder2))
+                                        MostWatchedRow(item = item, baseUrl = baseUrl, token = token, onClick = { nav.push(DetailScreen(item.id)) })
+                                    }
+                                }
+                                if (why != null) {
+                                    item(key = "ranked:failed") {
+                                        CouldntLoad(
+                                            title = HISTORY_COULDNT_LOAD,
+                                            sentence = null,
+                                            action = "try again",
+                                            onAction = { ranked.value = r.copy(failure = null) },
+                                            modifier = Modifier.height(160.dp),
+                                        )
+                                    }
+                                } else if (!r.complete) {
+                                    // The next page, once this place is on screen.
+                                    item(key = "ranked:more") {
+                                        LaunchedEffect(ranked, r.read) {
+                                            snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == "ranked:more" } }.first { it }
+                                            readRanked(ranked, period, kind)
+                                        }
+                                        Box(modifier = Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) {
+                                            CircularProgressIndicator()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     failed != null -> item {
                         ListCouldntLoad(
                             title = HISTORY_COULDNT_LOAD,
@@ -553,9 +655,24 @@ internal fun CollapsibleHeading(title: String, expanded: Boolean, level: Int, on
 
 /** The choice above the history: all, movies, shows. */
 @Composable
-internal fun HistoryKindChoice(value: HistoryKind, onChange: (HistoryKind) -> Unit) {
+internal fun HistoryKindChoice(value: HistoryKind, onChange: (HistoryKind) -> Unit) =
+    HistoryChoice(HistoryKind.entries, value, { it.label }, onChange)
+
+/** By date or most watched (16.C32). */
+@Composable
+private fun HistoryViewChoice(value: HistoryView, onChange: (HistoryView) -> Unit) =
+    HistoryChoice(HistoryView.entries, value, { it.label }, onChange)
+
+/** The period "most watched" counts in (16.C32). */
+@Composable
+private fun HistoryPeriodChoice(value: HistoryPeriod, onChange: (HistoryPeriod) -> Unit) =
+    HistoryChoice(HistoryPeriod.entries, value, { it.label }, onChange)
+
+/** A row of chips of which one is chosen. */
+@Composable
+private fun <T> HistoryChoice(options: List<T>, value: T, label: (T) -> String, onChange: (T) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 4.dp)) {
-        HistoryKind.entries.forEach { k ->
+        options.forEach { k ->
             val active = k == value
             Box(
                 modifier = Modifier
@@ -572,12 +689,62 @@ internal fun HistoryKindChoice(value: HistoryKind, onChange: (HistoryKind) -> Un
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     Text(
-                        text = k.label,
+                        text = label(k),
                         color = if (active) ChinoOnFill else ChinoFg2,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * One title of "most watched" (16.C32): its poster, its title with its year,
+ * how often it was watched in the period - a show's per episode, to one
+ * decimal - and the day of the last viewing in it, "last 5 nov 2026". A tap
+ * opens the title's page.
+ */
+@Composable
+private fun MostWatchedRow(item: Item, baseUrl: String, token: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier.height(80.dp).aspectRatio(2f / 3f).clip(RectangleShape).background(ChinoBg2),
+        ) {
+            AsyncImage(
+                model = "$baseUrl/v1/items/${item.id}/poster?stream=$token",
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = buildAnnotatedString {
+                    append(item.title)
+                    item.year?.let {
+                        withStyle(SpanStyle(color = ChinoMuted, fontWeight = FontWeight.Normal, fontSize = 12.sp)) { append(" $it") }
+                    }
+                },
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            item.timesWatched?.let {
+                Text(text = timesWatchedLabel(it, show = item.kind == "series"), color = ChinoFg2, fontSize = 12.sp)
+            }
+            viewingDay(item.lastWatchedAt?.take(10).orEmpty())?.let {
+                Text(text = "last $it", color = ChinoMuted, fontSize = 12.sp)
             }
         }
     }
