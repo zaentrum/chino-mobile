@@ -26,7 +26,7 @@ class StreamTokenManagerTest {
             respondText("not found", HttpStatusCode.NotFound)
         }
     }
-    private val tokens = StreamTokenManager(server.api) { clockMs }
+    private val tokens = StreamTokenManager(server.api, { null }) { clockMs }
 
     @Test
     fun aTokenIsMintedOnceAndKeptWhileItHasMoreThanFiveMinutesLeft() = runTest {

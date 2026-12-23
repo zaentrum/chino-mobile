@@ -77,6 +77,7 @@ class DownloadPlannerTest {
         streamToken = { "TOKEN" },
         apiBase = { "https://media.example.com/api" },
         caps = { "avc:1080,hvc:2160,aac" },
+        account = { null },
     )
 
     @Test

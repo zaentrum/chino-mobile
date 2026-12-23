@@ -19,6 +19,7 @@ class FeedbackAnswerTest {
         BugReporter(
             api = FakeServer { respondJson(body, HttpStatusCode.Created) }.api,
             staticContext = mapOf("client" to "test"),
+            account = { null },
             pendingStore = store,
         )
 

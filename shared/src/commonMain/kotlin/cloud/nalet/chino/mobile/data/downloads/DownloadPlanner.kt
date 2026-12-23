@@ -22,6 +22,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 
 /** What a title's download would be, as its control shows it before the
  *  download starts. */
@@ -60,9 +61,9 @@ class DownloadPlanner(
     private val streamToken: suspend () -> String,
     private val apiBase: () -> String,
     private val caps: () -> String,
-    private val now: () -> Long = { currentTimeMillis() },
     /** The account signed in now; null for nobody. */
-    private val account: () -> String? = { null },
+    private val account: () -> String?,
+    private val now: () -> Long = { currentTimeMillis() },
     /** Where a failure of its scope's that no job caught is reported
      *  ([backgroundFailures]); null: nowhere. */
     reporter: () -> BugReporter? = { null },
@@ -138,7 +139,10 @@ class DownloadPlanner(
     }
 
     private suspend fun countable(itemId: String): Downloadability {
-        val key = keyOf(itemId)
+        // Whose count it is, once: whom it is asked for as its turn comes,
+        // and whom the answer is kept for.
+        val who = callAccountOr(account)
+        val key = keyOf(who, itemId)
         known(key)?.let { return it }
         // A read of it under way - its size, its download - answers it too.
         lock.withLock { inFlight[key]?.takeIf { it.isActive } }?.let { return downloadability(it.await().info) }
@@ -147,16 +151,16 @@ class DownloadPlanner(
             // by a read.
             known(key) ?: run {
                 val caps = caps()
-                val info = api.playInfo(itemId, caps = caps.ifEmpty { null }, timeoutMs = PLAY_INFO_WAIT_MS)
+                val info = withContext(callsOf(who)) { api.playInfo(itemId, caps = caps.ifEmpty { null }, timeoutMs = PLAY_INFO_WAIT_MS) }
                 downloadability(info).also { d -> lock.withLock { counted[key] = d to now() } }
             }
         }
     }
 
-    /** Where what was read of [itemId] is kept: each account's own - one may
-     *  be refused a title that another may watch, and a read under way is
-     *  answered to the account it was made for. */
-    private suspend fun keyOf(itemId: String): String = callAccountOr(account).orEmpty() + "|" + itemId
+    /** Where what was read of [itemId] is kept: each account's ([who]) own -
+     *  one may be refused a title that another may watch, and a read under
+     *  way is answered to the account it was made for. */
+    private fun keyOf(who: String?, itemId: String): String = who.orEmpty() + "|" + itemId
 
     /** Whether the title kept at [key] can come along, as a probe or a count
      *  kept it; null where neither has, or long enough ago to ask again. */
@@ -239,7 +243,7 @@ class DownloadPlanner(
 
     /** Forgets what was read of [itemId]: it is asked for again. */
     suspend fun forget(itemId: String) {
-        val key = keyOf(itemId)
+        val key = keyOf(callAccountOr(account), itemId)
         lock.withLock {
             probes.remove(key)
             counted.remove(key)
@@ -250,11 +254,11 @@ class DownloadPlanner(
      *  as this device is served them; kept for [CACHE_MS], or read again
      *  when [fresh]. */
     private suspend fun probe(itemId: String, fresh: Boolean = false): Probe {
-        val key = keyOf(itemId)
-        val whose = callsOf(callAccountOr(account))
+        val who = callAccountOr(account)
+        val key = keyOf(who, itemId)
         val ask = lock.withLock {
             if (!fresh) probes[key]?.takeIf { now() - it.at < CACHE_MS }?.let { return it }
-            inFlight[key]?.takeIf { it.isActive } ?: scope.async(whose) { read(itemId, key) }.also { inFlight[key] = it }
+            inFlight[key]?.takeIf { it.isActive } ?: scope.async(callsOf(who)) { read(itemId, key) }.also { inFlight[key] = it }
         }
         return try {
             ask.await()

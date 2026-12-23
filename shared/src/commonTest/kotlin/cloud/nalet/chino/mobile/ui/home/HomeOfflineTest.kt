@@ -121,7 +121,7 @@ class HomeOfflineTest {
             if (request.url.encodedPath.endsWith("/v1/me/stream-token")) respondJson("""{"stream_token":"t-morning"}""")
             else respondText("not found", HttpStatusCode.NotFound)
         }
-        val tokens = StreamTokenManager(server.api) { clockMs }
+        val tokens = StreamTokenManager(server.api, { null }) { clockMs }
         assertEquals("t-morning", tokens.valid())
         up = false
         clockMs += StreamTokenManager.TOKEN_LIFE_MS - StreamTokenManager.SLACK_MS

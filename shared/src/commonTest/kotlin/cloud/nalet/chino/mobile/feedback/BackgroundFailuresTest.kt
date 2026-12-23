@@ -31,7 +31,7 @@ import kotlin.test.assertTrue
 class BackgroundFailuresTest {
     /** A chino-api that takes every report. */
     private val server = FakeServer { respondJson("""{"id":1,"url":"https://media.example.com/bugs/1"}""", HttpStatusCode.Created) }
-    private val reporter = BugReporter(api = server.api, staticContext = mapOf("client" to "test"))
+    private val reporter = BugReporter(api = server.api, staticContext = mapOf("client" to "test"), account = { null })
 
     /** The reports the server got, once [count] of them are in: the
      *  reporter sends on a scope of its own. */

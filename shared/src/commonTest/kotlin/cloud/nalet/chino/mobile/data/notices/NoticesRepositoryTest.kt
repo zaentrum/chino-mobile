@@ -35,7 +35,7 @@ class NoticesRepositoryTest {
     @Test
     fun theListIsAskedForWithTheBearerAndShownWhenPortalApiAnswered() = runTest {
         val server = FakeServer(accessToken = { "tok-1" }) { respondJson(twoUnread) }
-        val notices = NoticesRepository(server.api, this, clock)
+        val notices = NoticesRepository(server.api, this, { null }, clock)
 
         notices.refresh()
 
@@ -55,7 +55,7 @@ class NoticesRepositoryTest {
         val server = FakeServer(accessToken = { active }) { call ->
             if (call.url.encodedPath.endsWith("/notices")) respondJson(twoUnread) else respondJson("""{"items":[]}""")
         }
-        val notices = NoticesRepository(server.api, this, clock)
+        val notices = NoticesRepository(server.api, this, { null }, clock)
         server.api.listItems()
         active = "tok-now"
 
@@ -71,7 +71,7 @@ class NoticesRepositoryTest {
     fun nothingIsShownWhenPortalApiDidNotAnswer() = runTest {
         var answer = unavailable
         val server = FakeServer { respondJson(answer) }
-        val notices = NoticesRepository(server.api, this, clock)
+        val notices = NoticesRepository(server.api, this, { null }, clock)
         notices.refresh()
         assertNull(notices.state.value.list)
 
@@ -88,7 +88,7 @@ class NoticesRepositoryTest {
     fun anAnswerThatDoesNotComeKeepsWhatIsShown() = runTest {
         var status = HttpStatusCode.OK
         val server = FakeServer { if (status == HttpStatusCode.OK) respondJson(twoUnread) else respond("", status) }
-        val notices = NoticesRepository(server.api, this, clock)
+        val notices = NoticesRepository(server.api, this, { null }, clock)
         notices.refresh()
         val shown = notices.state.value.list
 
@@ -99,7 +99,7 @@ class NoticesRepositoryTest {
         }
         // Nor does a body that is no list.
         val garbled = FakeServer { respondJson("<html>") }
-        val other = NoticesRepository(garbled.api, this, clock)
+        val other = NoticesRepository(garbled.api, this, { null }, clock)
         other.refresh()
         assertNull(other.state.value.list)
     }
@@ -109,7 +109,7 @@ class NoticesRepositoryTest {
         val server = FakeServer(accessToken = { "tok-1" }) { call ->
             if (call.method == HttpMethod.Get) respondJson(twoUnread) else respondJson("""{"unread":1}""")
         }
-        val notices = NoticesRepository(server.api, this, clock)
+        val notices = NoticesRepository(server.api, this, { null }, clock)
         notices.refresh()
         val a = notices.state.value.list!!.notices.first()
 
@@ -136,7 +136,7 @@ class NoticesRepositoryTest {
                 else -> respondJson("""{"read":2,"unread":0}""")
             }
         }
-        val notices = NoticesRepository(server.api, this, clock)
+        val notices = NoticesRepository(server.api, this, { null }, clock)
         notices.refresh()
 
         notices.readAll()!!.join()
@@ -160,7 +160,7 @@ class NoticesRepositoryTest {
                 respondJson("""{"error":"notices_unavailable","message":"Try again later."}""", HttpStatusCode.BadGateway)
             }
         }
-        val notices = NoticesRepository(server.api, this, clock)
+        val notices = NoticesRepository(server.api, this, { null }, clock)
         notices.refresh()
 
         notices.delete(notices.state.value.list!!.notices.first())!!.join()
@@ -173,7 +173,7 @@ class NoticesRepositoryTest {
     fun anIdThatIsNoNoticeIdIsNeverSent() = runTest {
         val odd = """{"notices":[${noticeJson("../../me")}],"unread":1,"available":true}"""
         val server = FakeServer { respondJson(odd) }
-        val notices = NoticesRepository(server.api, this, clock)
+        val notices = NoticesRepository(server.api, this, { null }, clock)
         notices.refresh()
 
         notices.delete(notices.state.value.list!!.notices.first())!!.join()
@@ -184,7 +184,7 @@ class NoticesRepositoryTest {
     @Test
     fun nothingIsChangedOrSentWhileNothingIsShown() = runTest {
         val server = FakeServer { respondJson(unavailable) }
-        val notices = NoticesRepository(server.api, this, clock)
+        val notices = NoticesRepository(server.api, this, { null }, clock)
         notices.refresh()
         val stray = noticeListOf(Json.parseToJsonElement(twoUnread)).notices.first()
 
@@ -203,7 +203,7 @@ class NoticesRepositoryTest {
             answer.await()
             respondJson(twoUnread)
         }
-        val notices = NoticesRepository(server.api, this, clock)
+        val notices = NoticesRepository(server.api, this, { null }, clock)
 
         val pending = launch { notices.refresh() }
         asked.await()

@@ -30,10 +30,10 @@ class NoticesRepository(
     /** Application-lifetime scope (AppContainer.appScope): a change is sent
      *  even when the screen that made it is gone. */
     private val scope: CoroutineScope,
-    private val now: () -> Long = ::currentTimeMillis,
     /** The account signed in now: a change is sent as the one it is made
      *  for. */
-    private val account: () -> String? = { null },
+    private val account: () -> String?,
+    private val now: () -> Long = ::currentTimeMillis,
 ) {
     private val _state = MutableStateFlow(NoticesState())
     val state: StateFlow<NoticesState> = _state.asStateFlow()

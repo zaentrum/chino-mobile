@@ -63,7 +63,7 @@ class ReportQuotedAnswerTest {
         assertFalse(secret in text, "what the answer said is in $where")
 
     private fun reporter(store: PendingReportStore? = null) =
-        BugReporter(api = server.api, staticContext = mapOf("client" to "test"), pendingStore = store)
+        BugReporter(api = server.api, staticContext = mapOf("client" to "test"), account = { null }, pendingStore = store)
 
     @Test
     fun aReportFiledFromTheDialog() = runTest {

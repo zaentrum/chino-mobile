@@ -24,7 +24,7 @@ class SessionTokenTest {
             respondText("not found", HttpStatusCode.NotFound)
         }
     }
-    private val tokens = StreamTokenManager(server.api) { clockMs }
+    private val tokens = StreamTokenManager(server.api, { null }) { clockMs }
 
     /** Minted now, then the clock moved on until [leftMs] of its life is left. */
     private suspend fun tokenWith(leftMs: Long) {

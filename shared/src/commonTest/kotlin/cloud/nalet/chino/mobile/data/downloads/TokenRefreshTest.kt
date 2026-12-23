@@ -57,7 +57,7 @@ class TokenRefreshTest {
                 respondText("not found", HttpStatusCode.NotFound)
             }
         }
-        val tokens = StreamTokenManager(server.api) { clock }
+        val tokens = StreamTokenManager(server.api, { null }) { clock }
         val written = "https://media.example.com/api/v1/items/ID/play/v1/seg-00042.m4s?stream=t0&caps=avc,hvc&v=7"
         // Started: signed with the token minted now, not the one in the
         // playlist.

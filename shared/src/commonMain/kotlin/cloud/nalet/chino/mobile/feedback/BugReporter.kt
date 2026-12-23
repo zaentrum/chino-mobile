@@ -35,13 +35,13 @@ class BugReporter(
     /** Static device/app fields the host supplies (same map Telemetry gets) —
      *  device model, OS version, app version, flavor, client. */
     private val staticContext: Map<String, String>,
+    /** The account signed in as a report is made, as far as is known: an
+     *  auto report goes as that one. */
+    private val account: () -> String?,
     /** Crash-report files the host's uncaught-exception handler wrote on a
      *  previous process's way down; [flushPending] drains them once signed
      *  in. Null on hosts without a crash handler (iOS for now). */
     private val pendingStore: PendingReportStore? = null,
-    /** The account signed in as a report is made, as far as is known: an
-     *  auto report goes as that one. */
-    private val account: () -> String? = { null },
 ) {
     /** Own supervisor scope (not appScope) so a failed auto report can never
      *  cancel siblings and reports outlive any screen-model's onCleared. */

@@ -30,7 +30,7 @@ import kotlin.concurrent.Volatile
 class StreamTokenManager(
     private val api: ChinoApi,
     /** The account signed in now; null for nobody. */
-    private val account: () -> String? = { null },
+    private val account: () -> String?,
     /** The wall clock the token's life is told by - not a monotonic one,
      *  which stands still while the device sleeps. Tests pass their own. */
     private val now: () -> Long = { currentTimeMillis() },
@@ -38,11 +38,14 @@ class StreamTokenManager(
     private val mutex = Mutex()
     private val _current = MutableStateFlow<String?>(null)
     val current: StateFlow<String?> = _current.asStateFlow()
-    private var expiresAtEpochMillis: Long = 0L
 
-    /** The account [current] was minted for. */
+    /** A token with the account it was minted for and when it ends. */
+    private class Held(val token: String, val account: String?, val expiresAtEpochMillis: Long)
+
+    /** The one kept, whole: a token is never read with another's account or
+     *  end. [current] is its token. */
     @Volatile
-    private var heldFor: String? = null
+    private var held: Held? = null
 
     /** Returns a valid stream token, minting if expired or missing. Callers
      *  are coroutine-scoped (the player VM, Coil's interceptor on a worker
@@ -72,29 +75,28 @@ class StreamTokenManager(
             // chino-api's tokens live 6 h (streamTokenTTL). Counted from
             // when this one arrived, by this device's clock - the server's
             // expires_at is its own clock's.
-            expiresAtEpochMillis = now() + TOKEN_LIFE_MS
-            heldFor = who
+            held = Held(resp.token, who, now() + TOKEN_LIFE_MS)
             _current.value = resp.token
             resp.token
         }
     }
 
-    /** The current token, when it is [who]'s and has more than [SLACK_MS] of its life left
-     *  now and [lifeMs] at least. Past [SLACK_MS] the next one is minted,
-     *  while links still signed with this one keep working for those last
-     *  minutes. */
+    /** The token kept, when it is [who]'s and has more than [SLACK_MS] of
+     *  its life left now and [lifeMs] at least. Past [SLACK_MS] the next one
+     *  is minted, while links still signed with this one keep working for
+     *  those last minutes. */
     private fun lasting(lifeMs: Long, who: String?): String? {
-        if (heldFor != who) return null
-        val left = expiresAtEpochMillis - now()
-        return _current.value?.takeIf { left > SLACK_MS && left >= lifeMs }
+        val kept = held?.takeIf { it.account == who } ?: return null
+        val left = kept.expiresAtEpochMillis - now()
+        return kept.token.takeIf { left > SLACK_MS && left >= lifeMs }
     }
 
     /** Clear the cached token. Call on active-account switch so the next
      *  poster/player URL gets a freshly-minted token bound to the new user
      *  rather than the previous one. */
     fun invalidate() {
+        held = null
         _current.value = null
-        expiresAtEpochMillis = 0L
     }
 
     companion object {
