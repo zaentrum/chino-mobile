@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import cafe.adriel.voyager.navigator.CurrentScreen
@@ -26,6 +27,11 @@ import cloud.nalet.chino.mobile.drawnActivityRule
 import cloud.nalet.chino.mobile.ui.player.AutoCloseGuard
 import cloud.nalet.chino.mobile.ui.player.LocalAutoCloseGuard
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
+import io.ktor.client.plugins.plugin
+import io.ktor.client.plugins.HttpSend
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -67,6 +73,17 @@ class ViewingsDrawnTest {
     /** The viewings requests: path and zone. */
     private val asked = CopyOnWriteArrayList<Pair<String, String?>>()
 
+    /** The viewings requests the app's client has its answer to. */
+    private val answered = AtomicInteger()
+
+    /** While set, the viewings are not answered. */
+    @Volatile private var held: CountDownLatch? = null
+
+    /** The show's one season. */
+    @Volatile private var episodes =
+        """{"id":"ep1","title":"First Episode","season_number":1,"episode_number":1,"duration_ms":2460000},""" +
+            """{"id":"ep2","title":"Second Episode","season_number":1,"episode_number":2,"duration_ms":2460000}"""
+
     private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
 
     private val web = MockWebServer().apply {
@@ -79,14 +96,10 @@ class ViewingsDrawnTest {
                     path == "/api/v1/me/stream-token" -> json("""{"stream_token":"tok","expires_at":"2099-01-01T00:00:00Z"}""")
                     path == "/api/v1/items/film" -> json(movie)
                     path == "/api/v1/items/show" -> json("""{"id":"show","title":"Demo Show","type":"series","year":2019,"description":"An invented show."}""")
-                    path == "/api/v1/series/show/episodes" ->
-                        json(
-                            """{"seasons":[{"season":1,"episodes":[""" +
-                                """{"id":"ep1","title":"First Episode","season_number":1,"episode_number":1,"duration_ms":2460000},""" +
-                                """{"id":"ep2","title":"Second Episode","season_number":1,"episode_number":2,"duration_ms":2460000}]}]}""",
-                        )
+                    path == "/api/v1/series/show/episodes" -> json("""{"seasons":[{"season":1,"episodes":[$episodes]}]}""")
                     path.endsWith("/viewings") -> {
                         asked += path to url.queryParameter("tz")
+                        held?.await(60, TimeUnit.SECONDS)
                         viewings?.let(::json) ?: MockResponse().setResponseCode(404).setBody("404 page not found")
                     }
                     path.endsWith("/watched") -> {
@@ -102,6 +115,7 @@ class ViewingsDrawnTest {
 
     @After
     fun tearDown() {
+        held?.countDown()
         web.shutdown()
     }
 
@@ -133,6 +147,9 @@ class ViewingsDrawnTest {
                 setActive = true,
             )
         }
+        c.http.plugin(HttpSend).intercept { request ->
+            execute(request).also { if (it.request.url.encodedPath.endsWith("/viewings")) answered.incrementAndGet() }
+        }
         compose.setContent {
             CompositionLocalProvider(
                 LocalAppContainer provides c,
@@ -161,11 +178,22 @@ class ViewingsDrawnTest {
         waitForText("Second Episode")
     }
 
-    /** Waits for the request and lets its answer be drawn. */
-    private fun settle() {
-        compose.waitUntil(30_000) { asked.isNotEmpty() }
-        Thread.sleep(500)
+    /** Waits until the app has [answers] answers about the viewings, and for
+     *  what they change to be drawn. */
+    private fun settle(answers: Int = 1) {
+        compose.waitUntil(30_000) {
+            // Reading the page runs what waits on the main thread.
+            compose.onAllNodes(isRoot()).fetchSemanticsNodes()
+            answered.get() >= answers
+        }
         compose.waitForIdle()
+    }
+
+    /** Marks by the [index]th "mark as watched" of the page, today. */
+    private fun mark(index: Int) {
+        compose.onAllNodes(hasContentDescription("mark as watched"))[index].performScrollTo().performClick()
+        waitForText("When did you watch it?")
+        compose.onNode(hasText("mark as watched")).performClick()
     }
 
     @Test
@@ -230,10 +258,55 @@ class ViewingsDrawnTest {
         compose.onNode(hasText("mark as watched")).performClick()
         waitForText("watched 2 times")
 
-        viewingsAfter = """{"count":0,"days":[]}"""
+        // Taking the mark off keeps the viewings (16.C31): asked again, and
+        // the server's answer is the same.
         compose.onNode(hasContentDescription("watched")).performScrollTo().performClick()
-        compose.waitUntil(30_000) { !shownText("watched 2 times") }
-        nothingSaid()
+        settle(4)
+        assertTrue(shownText("watched 2 times"))
         assertEquals(4, asked.size)
+    }
+
+    @Test
+    fun change6C27_anEpisodeRowsMarkAndUnmarkAskTheShowsViewingsAgain() {
+        viewings = """{"count":0,"days":[],"episodes":{}}"""
+        viewingsAfter = """{"count":0,"days":[],"episodes":{"ep1":{"count":1,"days":["2026-11-05"]}}}"""
+        page("show")
+        openSeason()
+        settle()
+        // the show's own mark is first, then the rows'
+        mark(1)
+        waitForText("watched once")
+        compose.onNode(hasContentDescription("watched")).performScrollTo().performClick()
+        settle(3)
+        assertTrue(shownText("watched once"))
+        assertEquals(List(3) { "/api/v1/me/items/show/viewings" }, asked.map { it.first })
+    }
+
+    @Test
+    fun change6C27_aFileOfSeveralEpisodesSaysItsViewingsOnItsOneRow() {
+        episodes =
+            """{"id":"ep1","title":"First Episode","season_number":1,"episode_number":1,"covers":["ep2"],"episodeEnd":2},""" +
+                """{"id":"ep2","title":"Second Episode","season_number":1,"episode_number":2,"coveredBy":"ep1"}"""
+        fun both(count: Int) = """{"count":0,"days":[],"episodes":{""" +
+            """"ep1":{"count":$count,"days":["2026-11-05"]},"ep2":{"count":$count,"days":["2026-11-05"]}}}"""
+        viewings = both(2)
+        viewingsAfter = both(3)
+        page("show")
+        openSeason()
+        waitForText("watched 2 times")
+        assertEquals(1, compose.onAllNodes(hasText("watched 2 times")).fetchSemanticsNodes().size)
+        mark(1)
+        waitForText("watched 3 times")
+        assertEquals(2, asked.size)
+    }
+
+    @Test
+    fun change6C27_viewingsThatDoNotAnswerDoNotHoldThePageBack() {
+        held = CountDownLatch(1)
+        page("film")
+        waitForText("An invented story.")
+        compose.waitUntil(30_000) { asked.isNotEmpty() }
+        assertEquals(0, answered.get())
+        nothingSaid()
     }
 }
