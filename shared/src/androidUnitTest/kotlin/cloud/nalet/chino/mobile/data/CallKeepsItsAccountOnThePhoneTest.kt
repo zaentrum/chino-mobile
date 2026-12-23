@@ -199,6 +199,9 @@ class CallKeepsItsAccountOnThePhoneTest {
         } finally {
             press.cancel()
             ChinoCast.hasSession = session
+            // With no TV the load fails, and casting is one per process: its
+            // warning would stand on the pages later tests draw.
+            ChinoCast.dismissFailure()
         }
     }
 
