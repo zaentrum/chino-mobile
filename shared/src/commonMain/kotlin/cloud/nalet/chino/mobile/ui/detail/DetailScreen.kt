@@ -124,6 +124,8 @@ import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.cast.CastButton
 import cloud.nalet.chino.mobile.cast.CastEvents
 import cloud.nalet.chino.mobile.data.model.Item
+import cloud.nalet.chino.mobile.data.model.TitleViewings
+import cloud.nalet.chino.mobile.data.model.Viewings
 import cloud.nalet.chino.mobile.ui.player.LocalAutoCloseGuard
 import cloud.nalet.chino.mobile.ui.player.PlayerScreen
 import cloud.nalet.chino.mobile.ui.trailer.TrailerChoice
@@ -215,6 +217,7 @@ class DetailScreen(private val itemId: String) : Screen {
         val watchedOverride by model.watchedOverride.collectAsState()
         val episodeWatched by model.episodeWatched.collectAsState()
         val markAsk by model.markAsk.collectAsState()
+        val viewings by model.viewings.collectAsState()
         // Lists-aware "saved" signal: in the DEFAULT list (back-compat set) OR
         // in any named list (membership cache). Drives the filled watchlist
         // icon + seeds the add-to-list picker checkmarks.
@@ -293,6 +296,7 @@ class DetailScreen(private val itemId: String) : Screen {
                         watched = watched,
                         episodeWatched = episodeWatched,
                         episodeResume = s.episodeResume,
+                        viewings = viewings.takeIf { s.offline == null },
                         // Not the moment after the player closed by itself
                         // over this page: its Back sat where this one is, and
                         // the press was meant for it. A tap or a TalkBack
@@ -415,6 +419,8 @@ internal fun ReadyContent(
     onSeriesPlay: (episodeId: String, fromStart: Boolean) -> Unit = { _, _ -> },
     /** The Cast button in the page's top bar; a test draws the page without. */
     cast: @Composable (Modifier) -> Unit = { PageCastButton(it) },
+    /** How often and when the title and its episodes were watched (6.C27). */
+    viewings: TitleViewings? = null,
 ) {
     val item = ready.item
     val uriHandler = LocalUriHandler.current
@@ -574,6 +580,11 @@ internal fun ReadyContent(
                                 SeriesDownloadSummary(ready.seasons.flatMap { fileEntries(it.episodes) })
                             }
                         }
+                        // How often the title was watched, a show's run-
+                        // throughs, after the row and before the description.
+                        viewings?.let {
+                            ViewedLines(it.count, it.days, size = 14.sp, runThroughs = item.kind == "series")
+                        }
                         item.overview?.takeIf { it.isNotBlank() }?.let { overview ->
                             Text(
                                 text = overview,
@@ -634,6 +645,7 @@ internal fun ReadyContent(
                         offline = ready.offline,
                         episodeWatched = episodeWatched,
                         episodeResume = episodeResume,
+                        episodeViewings = viewings?.episodes.orEmpty(),
                         focusEpisodeId = ready.focusEpisodeId,
                         compact = compactEpisodes,
                         onEpisodePlay = { id -> onEpisodePlay?.invoke(id) },
@@ -1035,6 +1047,7 @@ private fun EpisodesSection(
     offline: OfflineDetail? = null,
     episodeWatched: Map<String, Boolean>,
     episodeResume: Map<String, EpisodeResume>,
+    episodeViewings: Map<String, Viewings>,
     /** When set, the season containing this episode is auto-expanded and the
      *  row is scrolled into view + highlighted (episode-detail redirect). */
     focusEpisodeId: String?,
@@ -1067,6 +1080,7 @@ private fun EpisodesSection(
                     offline = offline,
                     episodeWatched = episodeWatched,
                     episodeResume = episodeResume,
+                    episodeViewings = episodeViewings,
                     focusEpisodeId = if (containsFocus) focusEpisodeId else null,
                     initiallyExpanded = containsFocus,
                     compact = compact,
@@ -1089,6 +1103,7 @@ private fun SeasonRow(
     offline: OfflineDetail? = null,
     episodeWatched: Map<String, Boolean>,
     episodeResume: Map<String, EpisodeResume>,
+    episodeViewings: Map<String, Viewings>,
     focusEpisodeId: String?,
     initiallyExpanded: Boolean,
     compact: Boolean,
@@ -1201,6 +1216,9 @@ private fun SeasonRow(
                             offline = offline,
                             watched = epWatched,
                             resume = entry.ids.firstNotNullOfOrNull { episodeResume[it] },
+                            // The file's, as watched is: a play of it is a
+                            // viewing of each episode it holds.
+                            viewings = entry.ids.firstNotNullOfOrNull { episodeViewings[it] },
                             focused = focusEpisodeId != null && focusEpisodeId in entry.ids,
                             compact = compact,
                             onClick = { onEpisodePlay(ep.id) },
@@ -1239,6 +1257,8 @@ private fun EpisodeRow(
      *  progress — drives the thumbnail progress bar + "Resume" meta line.
      *  The row's plain tap is unchanged (the player auto-resumes). */
     resume: EpisodeResume? = null,
+    /** How often and when the episode was watched, under its length (6.C27). */
+    viewings: Viewings? = null,
     /** True when this row is the redirect target — highlighted (ChinoAccent
      *  ring + tint) and scrolled into view once per page. */
     focused: Boolean = false,
@@ -1459,6 +1479,7 @@ private fun EpisodeRow(
                 }
                 if (several) heldList()
             }
+            viewings?.let { ViewedLines(it.count, it.days, size = 12.sp) }
             // Subtle resume meta line for in-progress rows. Click behaviour
             // is unchanged — the row tap opens the player, which auto-resumes.
             // With a known (or runtime-fallback) duration: "Resume · Xm left"

@@ -12,6 +12,7 @@ import cloud.nalet.chino.mobile.data.api.loadFailure
 import cloud.nalet.chino.mobile.data.api.watchlistRefusal
 import cloud.nalet.chino.mobile.data.downloads.DownloadStatus
 import cloud.nalet.chino.mobile.data.model.Item
+import cloud.nalet.chino.mobile.data.model.TitleViewings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -106,6 +107,12 @@ class DetailScreenModel(
     private val _episodeWatched = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val episodeWatched: StateFlow<Map<String, Boolean>> = _episodeWatched.asStateFlow()
 
+    /** The viewings of the title the page shows, and of a show's episodes
+     *  (6.C27); null until chino-api has said, and where it has no answer. */
+    private val _viewings = MutableStateFlow<TitleViewings?>(null)
+    val viewings: StateFlow<TitleViewings?> = _viewings.asStateFlow()
+    private var viewingsJob: Job? = null
+
     /** Surfaces a "create list from the add-to-list sheet" failure (duplicate
      *  name / too many lists) to the sheet. null while idle. */
     private val _addToListError = MutableStateFlow<String?>(null)
@@ -196,7 +203,7 @@ class DetailScreenModel(
             val result = runCatching { container.chinoApi.deleteWatched(displayItemId) }
             // Roll back the optimistic flip if the write didn't land, so the
             // UI doesn't lie about server state.
-            if (result.isFailure) _watchedOverride.value = true
+            if (result.isFailure) _watchedOverride.value = true else loadViewings()
         }
     }
 
@@ -223,6 +230,8 @@ class DetailScreenModel(
             val result = runCatching { container.chinoApi.deleteWatched(episodeId) }
             if (result.isFailure) {
                 _episodeWatched.value = _episodeWatched.value + (episodeId to true)
+            } else {
+                loadViewings()
             }
         }
     }
@@ -243,7 +252,10 @@ class DetailScreenModel(
             }
             val failure = result.exceptionOrNull()
             when {
-                failure == null -> _markAsk.value = null
+                failure == null -> {
+                    _markAsk.value = null
+                    loadViewings()
+                }
                 failure is CancellationException -> throw failure
                 failure.refusesTheDay() -> {
                     if (!keepOn) setWatched(id, false)
@@ -286,6 +298,9 @@ class DetailScreenModel(
                 (if (failure == LoadFailure.NoAnswer) offlinePage() else null)
                     ?: DetailUiState.Error(failure, e.loadDetails())
             }
+            // The page from the phone asks the server for nothing.
+            val shown = _state.value
+            if (shown is DetailUiState.Ready && shown.offline == null) loadViewings()
         }
     }
 
@@ -392,8 +407,26 @@ class DetailScreenModel(
                 return@launch
             }
             _state.value = fresh
+            loadViewings()
             if (_watchedOverride.value == watchedBefore) _watchedOverride.value = null
             _episodeWatched.value = _episodeWatched.value.filter { (id, watched) -> episodesBefore[id] != watched }
+        }
+    }
+
+    /** Asks chino-api for the shown title's viewings, one request for the
+     *  page; the answer to an earlier one is dropped. A server without the
+     *  route (404) leaves the page without; any other failure leaves what it
+     *  shows. */
+    private fun loadViewings() {
+        viewingsJob?.cancel()
+        viewingsJob = screenModelScope.launch {
+            try {
+                _viewings.value = container.chinoApi.titleViewings(displayItemId, timeZoneId())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is ApiStatusException && e.status == 404) _viewings.value = null
+            }
         }
     }
 
