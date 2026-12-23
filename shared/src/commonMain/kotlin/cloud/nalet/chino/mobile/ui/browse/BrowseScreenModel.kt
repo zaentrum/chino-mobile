@@ -4,12 +4,14 @@ import cafe.adriel.voyager.core.model.ScreenModel
 import cafe.adriel.voyager.core.model.screenModelScope
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.api.LoadFailure
+import cloud.nalet.chino.mobile.data.api.callsOf
 import cloud.nalet.chino.mobile.data.api.loadFailure
 import cloud.nalet.chino.mobile.data.downloads.Reach
 import cloud.nalet.chino.mobile.data.model.Item
 import cloud.nalet.chino.mobile.data.paging.Paged
 import cloud.nalet.chino.mobile.data.paging.loadFirstPages
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +19,9 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /** Browse-screen UI state: a paged grid of items for a given type
@@ -74,6 +79,20 @@ class BrowseScreenModel(
     /** The request in flight — the first page or a later one. A filter
      *  change cancels it, so a page of the old filter never lands. */
     private var loadJob: Job? = null
+
+    /** A card with mark writes not yet answered. [confirmed] is the mark the
+     *  server last had, which the card shows once they all are; [written]:
+     *  one of them has been taken. */
+    private class MarkWrites(var confirmed: String?) {
+        var pending = 0
+        var written = false
+    }
+
+    /** By title id; none without a write on its way. */
+    private val markWrites = mutableMapOf<String, MarkWrites>()
+
+    /** The grid's mark writes go one at a time, in the order pressed. */
+    private val markOrder = Mutex()
 
     init {
         screenModelScope.launch {
@@ -168,35 +187,49 @@ class BrowseScreenModel(
      * uses (POST to mark, DELETE to un-mark). Browse does NOT request
      * unwatched=true (watched titles stay findable for a rewatch), so the
      * card stays in the grid — we just flip the green watched ✓ badge
-     * optimistically by stamping/clearing watchedAt on the local item, and
-     * roll back if the write fails. The lists the phone keeps ([KnownBrowse])
-     * take the mark the server has once it answers, so the grid it shows
-     * without the server is never older than the one on screen.
+     * optimistically by stamping/clearing watchedAt on the local item. The
+     * writes go in the order pressed, for the account signed in at the press,
+     * also once the grid is gone; after a card's last one it shows what the
+     * server has, so a write that failed is taken back. The lists the phone
+     * keeps ([KnownBrowse]) take the mark the server has once it answers, so
+     * the grid it shows without the server is never older than the one on
+     * screen.
      */
     fun toggleWatched(id: String) {
         val target = _state.value.items.firstOrNull { it.id == id } ?: return
         val wasWatched = target.watchedAt != null
         val optimistic = if (wasWatched) null else "optimistic"
-        _state.update { s ->
-            s.copy(paged = s.paged.map { if (it.id == id) it.copy(watchedAt = optimistic) else it })
-        }
+        val writes = markWrites.getOrPut(id) { MarkWrites(target.watchedAt) }
+        writes.pending++
+        showMark(id, optimistic)
+        val account = container.accountNow()
+        val owner = container.config.apiBaseUrl + "|" + (account ?: "")
         screenModelScope.launch {
-            val owner = owner()
-            // Cancelled with the grid, it ends quietly: what the server made
-            // of it isn't known, and nothing kept changes.
-            val result = attempt {
-                if (wasWatched) container.chinoApi.deleteWatched(id)
-                else container.chinoApi.postWatched(id)
-            }
-            if (result.isFailure) {
-                // Roll the badge back so the card doesn't lie about server state.
-                _state.update { s ->
-                    s.copy(paged = s.paged.map { if (it.id == id) it.copy(watchedAt = target.watchedAt) else it })
+            val result = withContext(NonCancellable + callsOf(account)) {
+                markOrder.withLock {
+                    attempt {
+                        if (wasWatched) container.chinoApi.deleteWatched(id)
+                        else container.chinoApi.postWatched(id)
+                    }
                 }
+            }
+            if (result.isSuccess) {
+                writes.confirmed = optimistic
+                writes.written = true
+            }
+            if (--writes.pending == 0) {
+                markWrites.remove(id)
+                showMark(id, writes.confirmed)
             }
             // Every list kept with this title, whichever filter is on screen
             // now - as the server has it, a page kept meanwhile too.
-            KnownBrowse.markWatched(owner, id, if (result.isSuccess) optimistic else target.watchedAt)
+            KnownBrowse.markWatched(owner, id, writes.confirmed)
+        }
+    }
+
+    private fun showMark(id: String, watchedAt: String?) {
+        _state.update { s ->
+            s.copy(paged = s.paged.map { if (it.id == id) it.copy(watchedAt = watchedAt) else it })
         }
     }
 
@@ -214,7 +247,12 @@ class BrowseScreenModel(
         loadJob = screenModelScope.launch {
             val owner = owner()
             val pages = attempt { loadFirstPages(rows, pageSize, Item::id) { offset -> fetchPage(q, offset) } }
-            pages.onSuccess { KnownBrowse.putList(owner, type, q, it.paged) }
+            pages.onSuccess { first ->
+                KnownBrowse.putList(owner, type, q, first.paged)
+                first.paged.items.forEach { item ->
+                    markWrites[item.id]?.let { if (!it.written) it.confirmed = item.watchedAt }
+                }
+            }
             val load = browseFirstLoad(
                 pages,
                 known = KnownBrowse.list(owner, type, q),

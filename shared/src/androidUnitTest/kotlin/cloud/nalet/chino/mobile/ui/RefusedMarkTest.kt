@@ -1,0 +1,352 @@
+package cloud.nalet.chino.mobile.ui
+
+import android.app.Application
+import android.os.Looper
+import cafe.adriel.voyager.core.model.ScreenModel
+import cafe.adriel.voyager.core.model.screenModelScope
+import cloud.nalet.chino.mobile.AppConfig
+import cloud.nalet.chino.mobile.AppGraphs
+import cloud.nalet.chino.mobile.data.AppContainer
+import cloud.nalet.chino.mobile.data.PlatformServerConfigStoreFactory
+import cloud.nalet.chino.mobile.data.PlatformSettingsStoreFactory
+import cloud.nalet.chino.mobile.data.ServerConfig
+import cloud.nalet.chino.mobile.data.auth.Account
+import cloud.nalet.chino.mobile.data.auth.PlatformAccountStoreFactory
+import cloud.nalet.chino.mobile.data.auth.PlatformTokenStoreFactory
+import cloud.nalet.chino.mobile.ui.browse.BrowseQuery
+import cloud.nalet.chino.mobile.ui.browse.BrowseScreenModel
+import cloud.nalet.chino.mobile.ui.browse.KnownBrowse
+import cloud.nalet.chino.mobile.ui.detail.DetailScreenModel
+import cloud.nalet.chino.mobile.ui.detail.DetailUiState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.test.assertEquals
+
+/**
+ * #108: watched marks pressed again while the first write is still out. Once
+ * the writes are answered, the title, the row or the card shows what the
+ * server has. The titles are invented.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class RefusedMarkTest {
+    @get:Rule
+    val graphs = AppGraphs()
+
+    private val app = RuntimeEnvironment.getApplication() as Application
+
+    /** What the server has marked. */
+    private val marked: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+
+    /** The writes refused, "POST film"; nothing of them is written. */
+    private var refused = emptySet<String>()
+
+    /** A write is answered once its gate, by the same name, is open. */
+    private val gates = java.util.concurrent.ConcurrentHashMap<String, CountDownLatch>()
+
+    /** The writes asked, with the token they came with. */
+    private val writes: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
+    private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+
+    private fun at(id: String) = if (id in marked) ""","watched_at":"2026-11-05T12:00:00Z"""" else ""
+
+    private val web = MockWebServer().apply {
+        dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.requestUrl!!.encodedPath
+                if (path.endsWith("/watched")) {
+                    val id = path.removeSuffix("/watched").substringAfterLast('/')
+                    val name = "${request.method} $id"
+                    writes += "$name ${request.getHeader("Authorization")?.removePrefix("Bearer ")}"
+                    gates[name]?.await(WAIT_MS, TimeUnit.MILLISECONDS)
+                    if (name in refused) return MockResponse().setResponseCode(502)
+                    val ids = if (id == "show") listOf("show", "ep1", "ep2") else listOf(id)
+                    if (request.method == "POST") marked += ids else marked -= ids.toSet()
+                    return MockResponse().setResponseCode(204)
+                }
+                return when (path) {
+                    "/api/config" -> json("""{"product":"chino","features":{}}""")
+                    "/api/v1/me/stream-token" -> json("""{"stream_token":"tok","expires_at":"2099-01-01T00:00:00Z"}""")
+                    "/api/v1/genres" -> json("""{"genres":[]}""")
+                    "/api/v1/items" -> json("""{"items":[{"id":"film","title":"Paper Tide","type":"movie"${at("film")}}]}""")
+                    "/api/v1/items/film" -> json("""{"id":"film","title":"Paper Tide","type":"movie"${at("film")}}""")
+                    "/api/v1/items/show" -> json("""{"id":"show","title":"Copper Hill","type":"series"${at("show")}}""")
+                    "/api/v1/series/show/episodes" -> json(
+                        """{"seasons":[{"season":1,"episodes":[""" +
+                            """{"id":"ep1","title":"One","season_number":1,"episode_number":1${at("ep1")}},""" +
+                            """{"id":"ep2","title":"Two","season_number":1,"episode_number":2${at("ep2")}}]}]}""",
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        start()
+    }
+
+    @Before
+    fun forget() = KnownBrowse.clear()
+
+    @After
+    fun tearDown() {
+        models.forEach { it.leave() }
+        gates.values.forEach { it.countDown() }
+        web.shutdown()
+    }
+
+    private fun account(id: String) = Account(
+        id = id, displayName = id, email = "", accessToken = "tok-$id", refreshToken = null,
+        expiresAtEpochMillis = Long.MAX_VALUE, lastUsedAt = 0,
+    )
+
+    private val c: AppContainer by lazy {
+        runBlocking {
+            PlatformServerConfigStoreFactory(app).create()
+                .save(ServerConfig(baseUrl = web.url("/api/").toString(), issuer = web.url("/auth").toString(), clientId = "chino"))
+            val kept = PlatformAccountStoreFactory(app).create()
+            kept.snapshotBlocking().accounts.forEach { kept.remove(it.id) }
+            kept.addOrUpdate(account("ben"))
+            kept.addOrUpdate(account("anna"), setActive = true)
+        }
+        AppContainer(
+            buildConfig = AppConfig(flavor = AppConfig.Flavor.PROD, apiBaseUrl = "", oidcIssuer = "", oidcClientId = "chino", displayName = "Chino"),
+            accountStoreFactory = PlatformAccountStoreFactory(app),
+            tokenStoreFactory = PlatformTokenStoreFactory(app),
+            settingsStoreFactory = PlatformSettingsStoreFactory(app),
+            serverConfigStoreFactory = PlatformServerConfigStoreFactory(app),
+            deviceStaticContext = emptyMap(),
+        ).also { graphs.ends(it) }
+    }
+
+    private fun waitFor(what: () -> Boolean) {
+        val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WAIT_MS)
+        while (true) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (what()) return
+            check(System.nanoTime() < until) { "never got there; writes: $writes" }
+            Thread.sleep(10)
+        }
+    }
+
+    /** The models this test made: voyager gives all made by hand one scope,
+     *  so what one leaves running is ended with the test. */
+    private val models = mutableListOf<ScreenModel>()
+
+    /** The model's coroutines still at work. */
+    private fun ScreenModel.working() = screenModelScope.coroutineContext.job.children.count(Job::isActive)
+
+    /** As when its screen is left. The jobs, not the scope: see [models]. */
+    private fun ScreenModel.leave() = screenModelScope.coroutineContext.job.cancelChildren()
+
+    private fun hold(vararg names: String) = names.forEach { gates[it] = CountDownLatch(1) }
+
+    /** Answers the held write [name], and waits until the model is through
+     *  with the press it belongs to. */
+    private fun ScreenModel.answer(name: String) {
+        val before = working()
+        gates.getValue(name).countDown()
+        waitFor { working() == before - 1 }
+    }
+
+    private fun title(id: String): DetailScreenModel {
+        val model = DetailScreenModel(c, id)
+        models += model
+        waitFor { model.state.value is DetailUiState.Ready && model.working() == 0 }
+        return model
+    }
+
+    private val DetailScreenModel.ready get() = state.value as DetailUiState.Ready
+    private fun DetailScreenModel.titleMarked() = watchedOverride.value ?: (ready.item.watchedAt != null)
+    private fun DetailScreenModel.rowMarked(id: String) =
+        episodeWatched.value[id] ?: (ready.seasons.flatMap { it.episodes }.first { it.id == id }.watchedAt != null)
+
+    private fun DetailScreenModel.pressTitle() {
+        val was = titleMarked()
+        toggleWatched(was)
+        if (!was) markWatched(null)
+    }
+
+    private fun DetailScreenModel.pressRow(id: String) {
+        val was = rowMarked(id)
+        toggleEpisodeWatched(id, was)
+        if (!was) markWatched(null)
+    }
+
+    private fun grid(): BrowseScreenModel {
+        val model = BrowseScreenModel(c, "movie")
+        models += model
+        waitFor { !model.state.value.loading && model.state.value.items.isNotEmpty() && model.working() <= 1 }
+        return model
+    }
+
+    private fun BrowseScreenModel.cardMarked() = state.value.items.single().watchedAt != null
+
+    private fun keptMarked() =
+        KnownBrowse.list("${c.config.apiBaseUrl}|anna", "movie", BrowseQuery())!!.items.single().watchedAt != null
+
+    @Test
+    fun issue108_aTitlePressedTwiceAndRefusedBothTimesStaysMarked() {
+        marked += "film"
+        refused = setOf("DELETE film", "POST film")
+        hold("DELETE film", "POST film")
+        val model = title("film")
+        model.pressTitle()
+        model.pressTitle()
+        model.answer("DELETE film")
+        model.answer("POST film")
+        assertEquals(true, model.titleMarked())
+    }
+
+    @Test
+    fun issue108_aRowPressedTwiceAndRefusedBothTimesStaysMarked() {
+        marked += "ep1"
+        refused = setOf("DELETE ep1", "POST ep1")
+        hold("DELETE ep1", "POST ep1")
+        val model = title("show")
+        model.pressRow("ep1")
+        model.pressRow("ep1")
+        model.answer("DELETE ep1")
+        model.answer("POST ep1")
+        assertEquals(true, model.rowMarked("ep1"))
+    }
+
+    @Test
+    fun issue108_aMarkAndAnUnmarkBothRefusedLeaveTheTitleUnmarked() {
+        refused = setOf("POST film", "DELETE film")
+        hold("POST film", "DELETE film")
+        val model = title("film")
+        model.pressTitle()
+        model.pressTitle()
+        model.answer("POST film")
+        model.answer("DELETE film")
+        assertEquals(false, model.titleMarked())
+    }
+
+    @Test
+    fun issue108_aCardPressedTwiceAndRefusedBothTimesStaysUnmarked() {
+        refused = setOf("POST film", "DELETE film")
+        hold("POST film", "DELETE film")
+        val model = grid()
+        model.toggleWatched("film")
+        model.toggleWatched("film")
+        model.answer("POST film")
+        model.answer("DELETE film")
+        assertEquals(false, model.cardMarked())
+        assertEquals(false, keptMarked())
+    }
+
+    @Test
+    fun issue108_aRefusedSecondPressLeavesTheTitleAsTheFirstWroteIt() {
+        refused = setOf("DELETE film")
+        hold("POST film", "DELETE film")
+        val model = title("film")
+        model.pressTitle()
+        model.pressTitle()
+        model.answer("POST film")
+        model.answer("DELETE film")
+        assertEquals(true, model.titleMarked())
+    }
+
+    @Test
+    fun issue108_aRefusedSecondPressLeavesTheRowAsTheFirstWroteIt() {
+        refused = setOf("DELETE ep1")
+        hold("POST ep1", "DELETE ep1")
+        val model = title("show")
+        model.pressRow("ep1")
+        model.pressRow("ep1")
+        model.answer("POST ep1")
+        model.answer("DELETE ep1")
+        assertEquals(true, model.rowMarked("ep1"))
+    }
+
+    @Test
+    fun issue108_aRefusedSecondPressLeavesTheCardAsTheFirstWroteIt() {
+        refused = setOf("DELETE film")
+        hold("POST film", "DELETE film")
+        val model = grid()
+        model.toggleWatched("film")
+        model.toggleWatched("film")
+        model.answer("POST film")
+        model.answer("DELETE film")
+        assertEquals(true, model.cardMarked())
+        assertEquals(true, keptMarked())
+    }
+
+    @Test
+    fun issue108_aRowRefusedWhileTheShowsMarkIsOutGoesBackToTheShows() {
+        marked += "ep1"
+        refused = setOf("DELETE ep1")
+        hold("POST show", "DELETE ep1")
+        val model = title("show")
+        model.pressTitle()
+        model.pressRow("ep1")
+        gates.getValue("POST show").countDown()
+        waitFor { model.rowMarked("ep2") }
+        gates.getValue("DELETE ep1").countDown()
+        waitFor { model.working() == 0 }
+        assertEquals(true, model.rowMarked("ep1"))
+        assertEquals(true, model.titleMarked())
+    }
+
+    @Test
+    fun issue108_aPageReadWhileARefusedWriteIsOutShowsWhatWasRead() {
+        refused = setOf("POST film")
+        hold("POST film")
+        val model = title("film")
+        model.pressTitle()
+        // Marked from another device meanwhile.
+        marked += "film"
+        model.refresh()
+        waitFor { model.ready.item.watchedAt != null && model.working() == 1 }
+        model.answer("POST film")
+        assertEquals(true, model.titleMarked())
+    }
+
+    @Test
+    fun issue108_aPressWaitingItsTurnIsStillSentOnceTheScreenIsLeft() {
+        marked += "film"
+        hold("DELETE film")
+        val model = title("film")
+        model.pressTitle()
+        model.pressTitle()
+        waitFor { writes.size >= 1 }
+        model.leave()
+        gates.getValue("DELETE film").countDown()
+        waitFor { writes.size == 2 && "film" in marked }
+    }
+
+    @Test
+    fun issue108_aPressWaitingItsTurnGoesForTheAccountThatPressed() {
+        hold("POST film")
+        val model = grid()
+        model.toggleWatched("film")
+        model.toggleWatched("film")
+        waitFor { writes.size >= 1 }
+        runBlocking { c.accountStore.setActive("ben") }
+        gates.getValue("POST film").countDown()
+        waitFor { writes.size == 2 }
+        assertEquals(listOf("POST film tok-anna", "DELETE film tok-anna"), writes.toList())
+    }
+
+    private companion object {
+        const val WAIT_MS = 20_000L
+    }
+}
