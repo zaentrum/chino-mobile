@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -159,10 +160,11 @@ class WatchHistoryScreen : Screen {
         val scope = rememberCoroutineScope()
         val activeAccount by container.accountStore.activeAccount.collectAsState(initial = null)
 
-        var kind by remember { mutableStateOf(HistoryKind.All) }
+        // The three choices are saved: they hold while a title's page is open.
+        var kind by rememberSaveable { mutableStateOf(HistoryKind.All) }
         // 16.C32: by date when the page opens, "most watched" for all time.
-        var chosenView by remember { mutableStateOf(HistoryView.ByDate) }
-        var period by remember { mutableStateOf(HistoryPeriod.AllTime) }
+        var chosenView by rememberSaveable { mutableStateOf(HistoryView.ByDate) }
+        var period by rememberSaveable { mutableStateOf(HistoryPeriod.AllTime) }
         // Offered only where the server says it ranks a history. The history
         // by date is read without waiting for that answer.
         val features by container.serverReach.features.collectAsState()

@@ -235,7 +235,10 @@ class MostWatchedHistoryDrawnTest {
             compose.onNode(list).performScrollToKey("ranked:more")
             compose.waitUntil(30_000) { runCatching { compose.onNode(list).performScrollToKey("ranked:m60") }.isSuccess }
             assertEquals("60", asked.last().offset)
+            val left = asked.size
             press(away)
+            // The other list's request may still be on its way: it is not counted below.
+            if (away != "by date") compose.waitUntilIdle(30_000) { asked.size > left }
             val before = asked.size
             press(back)
             compose.waitUntilIdle(30_000) { asked.size > before }
@@ -264,6 +267,26 @@ class MostWatchedHistoryDrawnTest {
         waitFor("Tin Harbour")
         row("Tin Harbour").performClick()
         compose.waitUntilIdle(30_000) { "/api/v1/items/s1" in paths }
+    }
+
+    @Test
+    fun change16C32_backFromATitlesPageKeepsTheViewTheChoiceAndThePeriod() {
+        mostWatched()
+        press("shows")
+        press("this year")
+        waitFor("Tin Harbour")
+        row("Tin Harbour").performClick()
+        compose.waitUntilIdle(30_000) { "/api/v1/items/s1" in paths }
+        compose.waitUntil(30_000) { !shown("most watched") }
+        val before = asked.size
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("Tin Harbour")
+        compose.onNode(list).performScrollToIndex(0)
+        chip("most watched").assertIsSelected()
+        chip("shows").assertIsSelected()
+        chip("this year").assertIsSelected()
+        compose.waitUntilIdle(30_000) { asked.size > before }
+        assertEquals(listOf("this_year shows 0"), asked.drop(before).map { "${it.period} ${it.kind} ${it.offset}" })
     }
 
     @Test
