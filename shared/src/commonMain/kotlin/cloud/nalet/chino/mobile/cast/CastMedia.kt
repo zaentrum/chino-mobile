@@ -3,6 +3,7 @@ package cloud.nalet.chino.mobile.cast
 import cloud.nalet.chino.mobile.data.api.SidecarSubtitle
 import cloud.nalet.chino.mobile.data.api.artworkUrl
 import cloud.nalet.chino.mobile.data.auth.withStreamToken
+import cloud.nalet.chino.mobile.data.auth.withoutStreamToken
 import cloud.nalet.chino.mobile.data.model.Item
 import cloud.nalet.chino.mobile.data.model.episodeCode
 import cloud.nalet.chino.mobile.ui.player.AUTO_QUALITY
@@ -152,6 +153,10 @@ data class CastMedia(
     val load: String,
     /** When its links stop working at the earliest ([CastToken.expiresAtMs]). */
     val linksExpireAtMs: Long,
+    /** The request of section 14.6.1 the title is loaded with, where the app
+     *  asks the TV for the product's Cast application; null for Google's
+     *  default receiver, which plays [contentUrl]. */
+    val request: CastRequest? = null,
 ) {
     /** The marker for this media, cast by the phone and account [owner]. */
     fun tag(owner: String): CastTag = CastTag(itemId, extraId, owner, writesProgress, load, linksExpireAtMs)
@@ -263,6 +268,33 @@ internal fun castMediaFor(input: CastMediaInput, token: CastToken, master: HlsMa
 }
 
 /**
+ * The load request for [input] - load [load] - with [request] (section
+ * 14.6.1): the title by its id and no stream's address, no side-loaded
+ * subtitle - the receiver gets the streams and the tracks from the server,
+ * with the session - and the title's line and artwork for the phone's bar,
+ * full controls and notification, the artwork at its bare address on the
+ * server: nothing in it carries the person's stream pass. The phone's image
+ * picker signs the artwork for the phone's own widgets alone, as they load
+ * it (CastArtworkPicker).
+ */
+internal fun castRequestMediaFor(input: CastMediaInput, request: CastRequest, load: String): CastMedia =
+    CastMedia(
+        itemId = input.itemId,
+        extraId = null,
+        contentUrl = "",
+        durationMs = input.durationMs?.takeIf { it > 0 },
+        startMs = input.startMs.coerceAtLeast(0L),
+        autoplay = input.autoplay,
+        metadata = castMetadata(input, null),
+        textTracks = emptyList(),
+        activeTextTrackId = null,
+        writesProgress = input.writesProgress,
+        load = load,
+        linksExpireAtMs = 0L,
+        request = request,
+    )
+
+/**
  * The TV's master from the phone's: the same title, with the receiver's
  * [caps] in place of the phone's and no `q` - the master then decides what
  * the TV is served (chino-stream copies only without a `q` or at "high"), as
@@ -286,8 +318,8 @@ private const val POSTER_WIDTH = 500
 private const val POSTER_HEIGHT = 750
 
 /** What the title shows on the TV and in the controls ([CastMetadata]), its
- *  artwork signed with [token]. */
-internal fun castMetadata(input: CastMediaInput, token: String): CastMetadata {
+ *  artwork signed with [token]; bare, without any pass, for none. */
+internal fun castMetadata(input: CastMediaInput, token: String?): CastMetadata {
     val item = input.item
     val images = castImages(input, token)
     val heading = input.extraHeading
@@ -333,7 +365,7 @@ private fun isEpisode(item: Item): Boolean =
  * answers for one it has no picture of with a 404, which the receiver and the
  * controls draw as no picture.
  */
-private fun castImages(input: CastMediaInput, token: String): List<CastImage> {
+private fun castImages(input: CastMediaInput, token: String?): List<CastImage> {
     val item = input.item ?: return emptyList()
     val base = input.apiBase
     val backdrop = artworkUrl(base, item.backdropUrl ?: "/api/v1/items/${item.id}/backdrop", token)
@@ -343,9 +375,11 @@ private fun castImages(input: CastMediaInput, token: String): List<CastImage> {
     } else {
         artworkUrl(base, item.posterUrl ?: "/api/v1/items/${item.id}/poster", token)
     }
+    // Unsigned, an address keeps no pass it came with either.
+    val bare = { url: String -> if (token == null) withoutStreamToken(url) else url }
     return listOfNotNull(
-        backdrop?.let { CastImage(it, BACKDROP_WIDTH, BACKDROP_HEIGHT, CastImageShape.Landscape) },
-        poster?.let { CastImage(it, POSTER_WIDTH, POSTER_HEIGHT, CastImageShape.Portrait) },
+        backdrop?.let { CastImage(bare(it), BACKDROP_WIDTH, BACKDROP_HEIGHT, CastImageShape.Landscape) },
+        poster?.let { CastImage(bare(it), POSTER_WIDTH, POSTER_HEIGHT, CastImageShape.Portrait) },
     )
 }
 

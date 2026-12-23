@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The product's Cast application (cast/ChinoCastOptionsProvider):
+         empty, the phone casts to Google's default receiver. The app sets it
+         from the build value castApplicationId (androidApp/build.gradle.kts). -->
+    <string name="chino_cast_application_id" translatable="false"></string>
+</resources>
