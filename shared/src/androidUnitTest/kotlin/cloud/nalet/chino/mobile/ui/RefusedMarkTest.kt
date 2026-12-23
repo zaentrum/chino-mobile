@@ -2,7 +2,9 @@ package cloud.nalet.chino.mobile.ui
 
 import android.app.Application
 import android.os.Looper
+import cafe.adriel.voyager.core.annotation.InternalVoyagerApi
 import cafe.adriel.voyager.core.model.ScreenModel
+import cafe.adriel.voyager.core.model.ScreenModelStore
 import cafe.adriel.voyager.core.model.screenModelScope
 import cloud.nalet.chino.mobile.AppConfig
 import cloud.nalet.chino.mobile.AppGraphs
@@ -19,7 +21,6 @@ import cloud.nalet.chino.mobile.ui.browse.KnownBrowse
 import cloud.nalet.chino.mobile.ui.detail.DetailScreenModel
 import cloud.nalet.chino.mobile.ui.detail.DetailUiState
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
@@ -36,6 +37,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.Collections
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
@@ -47,6 +49,8 @@ import kotlin.test.assertEquals
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+// For [own] and [leave]: a model held and disposed of as a screen's is.
+@OptIn(InternalVoyagerApi::class)
 class RefusedMarkTest {
     @get:Rule
     val graphs = AppGraphs()
@@ -108,7 +112,7 @@ class RefusedMarkTest {
 
     @After
     fun tearDown() {
-        models.forEach { it.leave() }
+        holders.keys.toList().forEach { it.leave() }
         gates.values.forEach { it.countDown() }
         web.shutdown()
     }
@@ -147,15 +151,26 @@ class RefusedMarkTest {
         }
     }
 
-    /** The models this test made: voyager gives all made by hand one scope,
-     *  so what one leaves running is ended with the test. */
-    private val models = mutableListOf<ScreenModel>()
+    /** The holders of the models this test made ([own]), by model. */
+    private val holders = mutableMapOf<ScreenModel, String>()
+
+    /**
+     * A model held as a screen holds one, with a scope of its own. Voyager
+     * gives a model made by hand the scope of whichever model it held last,
+     * so what another test left running there would count as this one's work.
+     */
+    private inline fun <reified T : ScreenModel> own(noinline make: () -> T): T {
+        val holder = "RefusedMarkTest-${UUID.randomUUID()}"
+        return ScreenModelStore.getOrPut(holder, null, make).also { holders[it] = holder }
+    }
 
     /** The model's coroutines still at work. */
     private fun ScreenModel.working() = screenModelScope.coroutineContext.job.children.count(Job::isActive)
 
-    /** As when its screen is left. The jobs, not the scope: see [models]. */
-    private fun ScreenModel.leave() = screenModelScope.coroutineContext.job.cancelChildren()
+    /** As when its screen is left: voyager disposes of what it held. */
+    private fun ScreenModel.leave() {
+        holders.remove(this)?.let(ScreenModelStore::onDisposeNavigator)
+    }
 
     private fun hold(vararg names: String) = names.forEach { gates[it] = CountDownLatch(1) }
 
@@ -168,8 +183,7 @@ class RefusedMarkTest {
     }
 
     private fun title(id: String): DetailScreenModel {
-        val model = DetailScreenModel(c, id)
-        models += model
+        val model = own { DetailScreenModel(c, id) }
         waitFor { model.state.value is DetailUiState.Ready && model.working() == 0 }
         return model
     }
@@ -192,8 +206,7 @@ class RefusedMarkTest {
     }
 
     private fun grid(): BrowseScreenModel {
-        val model = BrowseScreenModel(c, "movie")
-        models += model
+        val model = own { BrowseScreenModel(c, "movie") }
         waitFor { !model.state.value.loading && model.state.value.items.isNotEmpty() && model.working() <= 1 }
         return model
     }
@@ -415,9 +428,11 @@ class RefusedMarkTest {
         val model = title("film")
         model.pressTitle()
         waitFor { writes.size == 1 }
+        // Kept from before: a model that was left has no scope to ask for.
+        val scope = model.screenModelScope.coroutineContext.job
         model.leave()
         gates.getValue("POST film").countDown()
-        waitFor { model.screenModelScope.coroutineContext.job.children.none() }
+        waitFor { scope.children.none() }
         // Answered, the question would have been put away.
         assertEquals(true, model.markAsk.value?.busy)
     }
