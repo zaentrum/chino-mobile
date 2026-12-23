@@ -15,6 +15,7 @@ import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -107,7 +108,7 @@ class ListsByKindTest {
     private fun TestScope.model(server: FakeServer, held: () -> KindSplit?, ask: suspend (Boolean) -> KindSplit? = { held() }) =
         WatchlistScreenModel(
             // Its lists' writes go as the one account signed in here.
-            WatchlistsRepository(server.api, backgroundScope, accountNow = { "anna" }, bearerOf = { "tok-shared" }),
+            WatchlistsRepository(server.api, backgroundScope, accountNow = MutableStateFlow("anna"), bearerOf = { "tok-shared" }),
             server.api,
             ask,
             held,

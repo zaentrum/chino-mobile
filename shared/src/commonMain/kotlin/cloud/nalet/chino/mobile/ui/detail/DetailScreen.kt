@@ -233,7 +233,8 @@ class DetailScreen(private val itemId: String) : Screen {
         // default list); the picker holds the others.
         val listState = TitleListState(
             inWatchlistOf = { id -> id in watchlist },
-            toggleWatchlist = { id -> container.userFlags.setWatchlist(id, id !in watchlist) },
+            // As it is now, for the account signed in now: not as last drawn.
+            toggleWatchlist = { id -> container.userFlags.setWatchlist(id, id !in container.userFlags.watchlist.value) },
         )
         // Controls the add-to-list picker (long-press / caret on the action-
         // row toggle, or an episode row's "+"). Holds the TARGET id the sheet
@@ -323,7 +324,7 @@ class DetailScreen(private val itemId: String) : Screen {
                         // full add-to-list picker.
                         onToggleWatchlist = { model.toggleDefaultWatchlist() },
                         onOpenAddToList = { addToListTargetId = effectiveId },
-                        onToggleLike = { container.userFlags.setLike(effectiveId, effectiveId !in likes) },
+                        onToggleLike = { container.userFlags.setLike(effectiveId, effectiveId !in container.userFlags.likes.value) },
                         onToggleWatched = { model.toggleWatched(watched) },
                         onMarkAgain = model::markAgain,
                         onMarkEpisodeAgain = model::markEpisodeAgain,

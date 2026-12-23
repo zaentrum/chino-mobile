@@ -38,7 +38,8 @@ class AnswerForAnEarlierAccountTest {
     private val dispatcher = StandardTestDispatcher()
 
     /** The account signed in now. */
-    private var account: String? = "first"
+    private val signedIn = MutableStateFlow<String?>("first")
+    private var account by signedIn::value
 
     /** The server's answers, held back until it completes; those of the
      *  paths that end in [heldPath] alone. */
@@ -101,7 +102,7 @@ class AnswerForAnEarlierAccountTest {
 
     @Test
     fun theFirstsLikesAndWatchlistAreNotKeptForTheSecond() = runTest(dispatcher) {
-        val flags = UserFlagsRepository(server.api, this, accountNow = { account }, bearerOf = { "token-of-$it" })
+        val flags = UserFlagsRepository(server.api, this, accountNow = signedIn, bearerOf = { "token-of-$it" })
         for (list in listOf("/watchlist", "/likes")) {
             flags.clear()
             account = "first"
@@ -121,7 +122,7 @@ class AnswerForAnEarlierAccountTest {
 
     @Test
     fun theFirstsListsAreNotKeptForTheSecond() = runTest(dispatcher) {
-        val lists = WatchlistsRepository(server.api, this, accountNow = { account }, bearerOf = { "token-of-$it" })
+        val lists = WatchlistsRepository(server.api, this, accountNow = signedIn, bearerOf = { "token-of-$it" })
         held = CompletableDeferred()
         val asked = async { lists.warmLists() }
         val members = launch { lists.warmMemberships(listOf("film")) }
@@ -170,14 +171,12 @@ class AnswerForAnEarlierAccountTest {
         val planner = DownloadPlanner(
             api = server.api, streamToken = { "T" }, apiBase = { "https://media.example.com/api" }, caps = { "" }, account = { account },
         )
-        val signedIn = MutableStateFlow(account)
         val starts = DownloadStarts(this, signedIn) { id ->
             planner.offer(id, 720, null)
             DownloadFailure.StreamOnly
         }
         starts.start("film")
         account = "second"
-        signedIn.value = "second"
         // The planner reads in a scope of its own.
         coroutineContext.job.children.toList().joinAll()
 

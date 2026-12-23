@@ -6,6 +6,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -24,7 +25,8 @@ class PressGoesForItsAccountTest {
     private val dispatcher = StandardTestDispatcher()
 
     /** The account signed in now. */
-    private var account: String? = "first"
+    private val signedIn = MutableStateFlow<String?>("first")
+    private var account by signedIn::value
 
     /** The client holds the token of whoever is signed in. */
     private val server = FakeServer(accessToken = { account?.let { "token-of-$it" } }, dispatcher = dispatcher) { request ->
@@ -42,7 +44,7 @@ class PressGoesForItsAccountTest {
 
     @Test
     fun aLikePressedForOneAccountIsNotSentForTheOneSignedInAfterIt() = runTest(dispatcher) {
-        val flags = UserFlagsRepository(server.api, this, accountNow = { account }, bearerOf = bearerOf)
+        val flags = UserFlagsRepository(server.api, this, accountNow = signedIn, bearerOf = bearerOf)
 
         flags.setLike("film", true)
         flags.setWatchlist("film", true)
@@ -59,7 +61,7 @@ class PressGoesForItsAccountTest {
 
     @Test
     fun withNobodySignedInAPressWritesNothing() = runTest(dispatcher) {
-        val flags = UserFlagsRepository(server.api, this, accountNow = { account }, bearerOf = bearerOf)
+        val flags = UserFlagsRepository(server.api, this, accountNow = signedIn, bearerOf = bearerOf)
         account = null
 
         flags.setLike("film", true)
@@ -71,7 +73,7 @@ class PressGoesForItsAccountTest {
 
     @Test
     fun aListsWritesGoWithTheTokenOfTheAccountTheyAreMadeFor() = runTest(dispatcher) {
-        val lists = WatchlistsRepository(server.api, this, accountNow = { account }, bearerOf = bearerOf)
+        val lists = WatchlistsRepository(server.api, this, accountNow = signedIn, bearerOf = bearerOf)
 
         lists.create("Later")
         lists.rename("new", "Soon")

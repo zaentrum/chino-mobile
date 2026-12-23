@@ -338,11 +338,11 @@ class AppContainer(
     /** The likes and watchlist flag; what a press writes goes for the
      *  account of the press, with its own token, and nothing once another
      *  account is signed in ([bearerWhileActive]). */
-    val userFlags: UserFlagsRepository by lazy { UserFlagsRepository(chinoApi, appScope, ::accountNow, ::bearerWhileActive) }
+    val userFlags: UserFlagsRepository by lazy { UserFlagsRepository(chinoApi, appScope, accountSignedIn, ::bearerWhileActive) }
 
     /** Lists-aware companion to [userFlags] — backs the multiple-named-
      *  watchlists surface + the detail add-to-list picker. */
-    val watchlists: WatchlistsRepository by lazy { WatchlistsRepository(chinoApi, appScope, ::accountNow, ::bearerWhileActive) }
+    val watchlists: WatchlistsRepository by lazy { WatchlistsRepository(chinoApi, appScope, accountSignedIn, ::bearerWhileActive) }
 
     /**
      * The token of [accountId] - its own, looked up by its id and renewed if
