@@ -24,6 +24,7 @@ import cloud.nalet.chino.mobile.ui.home.HomeSectionModel
 import cloud.nalet.chino.mobile.ui.home.HomeUiState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -545,6 +546,94 @@ class RefusedMarkTest {
         gates.getValue("DELETE film").countDown()
         waitFor { applied.size == 2 }
         assertEquals(listOf("DELETE film", "POST film"), applied.toList())
+    }
+
+    /** A film marked after what was pressed before it: once the server has it,
+     *  a write that waits for nothing has had the time to get there too. */
+    private fun anotherWriteGoesThrough() {
+        c.progressSync.markWatched("film")
+        waitFor { "POST film" in applied }
+    }
+
+    private fun showWrites() = applied.filterNot { it.endsWith(" film") }
+
+    @Test
+    fun issue114_anUnmarkOfTheShowFollowsThePlayersMarkStillOut() {
+        marked += listOf("show", "ep2")
+        hold("POST ep1")
+        val page = title("show")
+        c.progressSync.markWatched("ep1", showId = "show")
+        waitFor { writes.size == 1 }
+        page.pressTitle()
+        anotherWriteGoesThrough()
+        gates.getValue("POST ep1").countDown()
+        waitFor { showWrites().size == 2 && c.markOrder.pending == 0 }
+        assertEquals(listOf("POST ep1", "DELETE show"), showWrites())
+        assertEquals(false, "ep1" in marked)
+    }
+
+    @Test
+    fun issue114_thePlayersMarkFollowsAnUnmarkOfTheShowStillOut() {
+        marked += listOf("show", "ep1", "ep2")
+        hold("DELETE show")
+        title("show").pressTitle()
+        waitFor { writes.size == 1 }
+        c.progressSync.markWatched("ep1", showId = "show")
+        waitFor { c.markOrder.pending == 2 }
+        anotherWriteGoesThrough()
+        gates.getValue("DELETE show").countDown()
+        waitFor { showWrites().size == 2 && c.markOrder.pending == 0 }
+        assertEquals(listOf("DELETE show", "POST ep1"), showWrites())
+        assertEquals(true, "ep1" in marked)
+    }
+
+    @Test
+    fun issue114_aShowsUnmarkWaitingForThePlayersMarkGoesForItsAccount() {
+        marked += "show"
+        hold("POST ep1")
+        val page = title("show")
+        c.progressSync.markWatched("ep1", showId = "show")
+        waitFor { writes.size == 1 }
+        page.pressTitle()
+        anotherWriteGoesThrough()
+        runBlocking { c.accountStore.setActive("ben") }
+        gates.getValue("POST ep1").countDown()
+        waitFor { showWrites().size == 2 && c.markOrder.pending == 0 }
+        assertEquals(
+            listOf("POST ep1 tok-anna", "DELETE show tok-anna"),
+            writes.filterNot { it.startsWith("POST film ") },
+        )
+        assertEquals(listOf("POST ep1", "DELETE show"), showWrites())
+    }
+
+    @Test
+    fun issue114_anotherAccountsUnmarkOfTheShowDoesNotWaitForThePlayersMark() {
+        marked += "show"
+        hold("POST ep1")
+        c.progressSync.markWatched("ep1", showId = "show")
+        waitFor { writes.size == 1 }
+        runBlocking { c.accountStore.setActive("ben") }
+        title("show").pressTitle()
+        waitFor { applied.toList() == listOf("DELETE show") }
+    }
+
+    @Test
+    fun issue114_anUnmarkOfTheShowFollowsAKeptMarkOnItsWay() {
+        marked += "show"
+        // No answer for the player's mark: kept, and sent later.
+        refused = setOf("POST ep1 1")
+        val page = title("show")
+        c.progressSync.markWatched("ep1", showId = "show")
+        waitFor { runBlocking { c.progressSync.hasPending() } }
+        hold("POST ep1")
+        val flush = c.appScope.launch { c.progressSync.flush() }
+        waitFor { writes.size == 2 }
+        page.pressTitle()
+        anotherWriteGoesThrough()
+        gates.getValue("POST ep1").countDown()
+        waitFor { flush.isCompleted && showWrites().size == 2 && c.markOrder.pending == 0 }
+        assertEquals(listOf("POST ep1", "DELETE show"), showWrites())
+        assertEquals(false, "ep1" in marked)
     }
 
     /** Holds the next [reads] answers of [path]. */

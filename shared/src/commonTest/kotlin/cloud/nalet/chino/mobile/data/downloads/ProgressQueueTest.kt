@@ -236,7 +236,7 @@ class ProgressSyncTest {
         account = { account },
         server = { SERVER },
         scope = this,
-        postWatched = { id, bearer, playedMsAgo -> server.api.postWatched(id, bearer, playedMsAgo) },
+        postWatched = { id, bearer, playedMsAgo, _ -> server.api.postWatched(id, bearer, playedMsAgo) },
         // The bearer of the account asked about, while it is signed in.
         bearerOf = { id -> "token-of-$id".takeIf { account == id } },
         onPhone = { _, itemId -> onPhone(itemId) },

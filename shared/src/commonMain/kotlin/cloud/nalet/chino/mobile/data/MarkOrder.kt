@@ -57,9 +57,10 @@ class MarkOrder(private val account: () -> String?) {
         return turn!!
     }
 
-    /** [write], a mark nobody pressed on a screen (the player's), in its turn. */
-    suspend fun <T> write(id: String, watched: Boolean = true, write: suspend () -> T): T =
-        take(id, watched).run(write).getOrThrow()
+    /** [write], a mark nobody pressed on a screen (the player's), in its turn:
+     *  an episode's with its show's id [show]. */
+    suspend fun <T> write(id: String, show: String? = null, write: suspend () -> T): T =
+        take(id, watched = true, show = show).run(write).getOrThrow()
 
     /** A write for [id] is out. */
     fun isOut(id: String): Boolean = key(id) in state.value.titles
