@@ -25,8 +25,11 @@ import kotlinx.coroutines.withContext
  *
  * A write - a list made, renamed or deleted, a title put in a list or taken
  * out - is the account's signed in as it is made: it goes with that
- * account's own token, and is not sent once another account is signed in,
- * or nobody is. What is cached is one account's ([KeptPerAccount]): another
+ * account's own token, never another's. One that goes at once is not sent
+ * once another account is signed in, or nobody is. A title put in a list or
+ * taken out that waits behind an earlier write of the same title and list
+ * still goes for its account, until that account leaves the phone
+ * ([sendPress]). What is cached is one account's ([KeptPerAccount]): another
  * one signed in sees none of it, from the first moment.
  */
 class WatchlistsRepository(
@@ -134,11 +137,12 @@ class WatchlistsRepository(
         val pair = itemId to listId
         val fresh = Any()
         var entry = fresh
-        val write = turns.queue(scope, account to pair) {
+        val write = turns.queue(scope, account to pair) { waits ->
             val took = runCatching {
-                val bearer = bearerOf(account) ?: throw NotSignedInNow()
-                if (present) api.addItemToList(listId, itemId, bearer)
-                else api.removeItemFromList(listId, itemId, bearer)
+                sendPress(account, waits, bearerOf) { bearer ->
+                    if (present) api.addItemToList(listId, itemId, bearer)
+                    else api.removeItemFromList(listId, itemId, bearer)
+                }
             }.isSuccess
             answered(account, pair, entry, present, took)
         }

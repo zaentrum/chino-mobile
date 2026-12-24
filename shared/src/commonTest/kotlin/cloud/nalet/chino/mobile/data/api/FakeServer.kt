@@ -28,7 +28,8 @@ const val FAKE_API_BASE = "https://media.example.com/api/"
  * in the background (its IO threads else). [onAccountDeleted]: the bearer of
  * each request answered 401 `account_deleted`. [signedIn]: for a test with
  * more than one account, the one signed in now, in place of [accessToken];
- * the token of an account "x" is "token-of-x".
+ * the token of an account "x" is "token-of-x", or what [tokenOf] says.
+ * [onTheDevice]: whether an account is still on the phone.
  */
 class FakeServer(
     private val accessToken: (suspend () -> String?)? = null,
@@ -36,6 +37,8 @@ class FakeServer(
     dispatcher: CoroutineDispatcher? = null,
     private val onAccountDeleted: (bearer: String) -> Unit = {},
     private val signedIn: (() -> String?)? = null,
+    private val tokenOf: (accountId: String) -> String? = { "token-of-$it" },
+    private val onTheDevice: (accountId: String) -> Boolean = { true },
     private val handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
 ) {
     val requests = mutableListOf<HttpRequestData>()
@@ -54,7 +57,8 @@ class FakeServer(
         chinoApiClient(
             FAKE_API_BASE,
             account = signedIn ?: { if (accessToken != null) "viewer" else null },
-            tokenOf = { id -> if (signedIn != null) "token-of-$id" else accessToken?.invoke() },
+            tokenOf = { id -> if (signedIn != null) this@FakeServer.tokenOf(id) else accessToken?.invoke() },
+            onTheDevice = onTheDevice,
             renewedAfter = { _, _ -> renewedToken() },
             onAccountDeleted = onAccountDeleted,
         )
