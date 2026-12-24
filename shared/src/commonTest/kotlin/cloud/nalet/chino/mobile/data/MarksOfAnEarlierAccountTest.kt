@@ -133,7 +133,8 @@ class MarksOfAnEarlierAccountTest {
         assertTrue(lists.memberships.value.isEmpty())
         signedIn.value = "anna"
         assertEquals(setOf("film"), flags.likes.value)
-        assertEquals(emptySet(), lists.membershipsFor("show"))
+        // Hers were never read: not known, and not "in no list" (issue 112).
+        assertNull(lists.membershipsFor("show"))
 
         // Refused by the server for the one signed in: undone as before.
         takesWrites = false
