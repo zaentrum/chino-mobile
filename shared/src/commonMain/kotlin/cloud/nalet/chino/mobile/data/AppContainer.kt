@@ -352,7 +352,7 @@ class AppContainer(
 
     /** Lists-aware companion to [userFlags] — backs the multiple-named-
      *  watchlists surface + the detail add-to-list picker. */
-    val watchlists: WatchlistsRepository by lazy { WatchlistsRepository(chinoApi, appScope, accountSignedIn, ::bearerWhileActive) }
+    val watchlists: WatchlistsRepository by lazy { WatchlistsRepository(chinoApi, appScope, accountSignedIn, ::bearerWhileActive, userFlags) }
 
     /**
      * The token of [accountId] - its own, looked up by its id and renewed if
