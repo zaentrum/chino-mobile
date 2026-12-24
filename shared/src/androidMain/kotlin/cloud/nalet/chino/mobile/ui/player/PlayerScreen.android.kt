@@ -1709,7 +1709,7 @@ private fun PlaybackSurface(
                     // reached: a title finished in its credits offline is
                     // watched all the same (ProgressSync). For the account the
                     // player opened for alone, as its positions.
-                    openedFor?.let { container.progressSync.markWatched(itemId, openedFor = it) }
+                    openedFor?.let { container.progressSync.markWatched(itemId, openedFor = it, showId = state.item?.parentId) }
                     playbackEvent(
                         "mark_watched",
                         mapOf("at" to (playedMs / 1000).toString(), "via" to if (credits) "credits" else "p95"),

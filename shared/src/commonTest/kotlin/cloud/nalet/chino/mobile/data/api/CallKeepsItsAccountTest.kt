@@ -348,7 +348,7 @@ class CallKeepsItsAccountTest {
         val sync = ProgressSync(
             queue = ProgressQueue(MemoryProgressBookStore()),
             post = { id, body, bearer -> api.postProgress(id, body, bearer) },
-            postWatched = { id, bearer, _ -> api.postWatched(id, bearer) },
+            postWatched = { id, bearer, _, _ -> api.postWatched(id, bearer) },
             // Mia as the player saves, gone from the phone as it goes out.
             account = { "mia" },
             server = { FAKE_API_BASE },

@@ -194,6 +194,8 @@ actual class PlayerScreen actual constructor(
 /** Everything the surface needs, fetched before it mounts. */
 internal data class IosPlayState(
     val itemId: String,
+    /** An episode's show: its watched mark is sent in turn with the show's. */
+    val showId: String?,
     val apiBase: String,
     val streamToken: String,
     val caps: String,
@@ -306,6 +308,7 @@ private suspend fun loadPlayState(
     val next = if (idx in 0 until flat.size - 1) flat[idx + 1] else null
     IosPlayState(
         itemId = itemId,
+        showId = seriesId,
         apiBase = apiBase,
         streamToken = token,
         caps = caps,
