@@ -324,6 +324,7 @@ class DetailScreenModel(
 
     private fun load() {
         screenModelScope.launch {
+            val asked = container.markOrder.stamp()
             _state.value = try {
                 fetch()
             } catch (e: CancellationException) {
@@ -340,7 +341,10 @@ class DetailScreenModel(
             }
             // The page from the phone asks the server for nothing.
             val shown = _state.value
-            if (shown is DetailUiState.Ready && shown.offline == null) loadViewings()
+            if (shown is DetailUiState.Ready && shown.offline == null) {
+                showTakenSince(asked, shown)
+                loadViewings()
+            }
         }
     }
 
@@ -461,7 +465,17 @@ class DetailScreenModel(
                     order.isOut(id) || episodesBefore[id] != watched
                 }
             }
+            showTakenSince(asked, fresh)
         }
+    }
+
+    /** A write taken since [page] was asked for is newer than what it says:
+     *  its mark shows. A title with a write still out shows that press. */
+    private fun showTakenSince(asked: Int, page: DetailUiState.Ready) {
+        val order = container.markOrder
+        (listOf(page.item.id) + page.seasons.flatMap { it.episodes }.map { it.id })
+            .filterNot(order::isOut)
+            .forEach { id -> order.takenSince(id, asked)?.let { setWatched(id, it) } }
     }
 
     /** Asks chino-api for the shown title's viewings, one request for the

@@ -17,13 +17,16 @@ class MarkOrder(private val account: () -> String?) {
      *  null while nobody has said; [settled] gets it once none is out. */
     private data class Title(val confirmed: Boolean?, val settled: CompletableDeferred<Boolean?>)
 
+    /** A title's last write taken: which one of all, and its mark. */
+    private data class Taken(val stamp: Int, val watched: Boolean)
+
     private data class State(
         val out: List<Turn> = emptyList(),
         val titles: Map<String, Title> = emptyMap(),
         /** The writes taken so far, and each title's last: a read asked
          *  before it is no news of that title. */
         val taken: Int = 0,
-        val takenAt: Map<String, Int> = emptyMap(),
+        val last: Map<String, Taken> = emptyMap(),
     )
 
     /** The player's writes come from other threads than the screens'. */
@@ -61,15 +64,20 @@ class MarkOrder(private val account: () -> String?) {
     /** A write for [id] is out. */
     fun isOut(id: String): Boolean = key(id) in state.value.titles
 
-    /** Now, for [read]: taken as a read is asked for. */
+    /** Now, for [read] and [takenSince]: taken as a read is asked for. */
     fun stamp(): Int = state.value.taken
+
+    /** The mark of [id]'s last write taken since [asked], which a read asked
+     *  then may not know of; null where none was. */
+    fun takenSince(id: String, asked: Int): Boolean? =
+        state.value.last[key(id)]?.takeIf { it.stamp > asked }?.watched
 
     /** The server said [id] is [watched], to a read asked at [asked]. */
     fun read(id: String, watched: Boolean, asked: Int) {
         val key = key(id)
         state.update { now ->
             val title = now.titles[key]
-            if (title == null || (now.takenAt[key] ?: 0) > asked) now
+            if (title == null || (now.last[key]?.stamp ?: 0) > asked) now
             else now.copy(titles = now.titles + (key to title.copy(confirmed = watched)))
         }
     }
@@ -104,7 +112,7 @@ class MarkOrder(private val account: () -> String?) {
             now.copy(
                 titles = now.titles + marked,
                 taken = stamp,
-                takenAt = now.takenAt + marked.associate { it.first to stamp },
+                last = now.last + marked.associate { it.first to Taken(stamp, watched) },
             )
         }
 

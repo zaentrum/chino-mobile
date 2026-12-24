@@ -83,6 +83,22 @@ class HomeSectionModel(private val container: AppContainer) : ScreenModel {
 
     init { load() }
 
+    private fun markedSince(id: String, asked: Int): Boolean = container.markOrder.takenSince(id, asked) == true
+
+    private fun HomeView.without(marked: (id: String) -> Boolean) = copy(
+        continueWatching = continueWatching.filterNot { marked(it.id) },
+        nextUp = nextUp.filterNot { marked(it.id) },
+        recentMovies = recentMovies.filterNot { marked(it.id) },
+        recentSeries = recentSeries.filterNot { marked(it.id) },
+        topRated = topRated.filterNot { marked(it.id) },
+        toKeep = toKeep.copy(
+            feed = toKeep.feed?.filterNot { marked(it.id) },
+            recentMovies = toKeep.recentMovies?.filterNot { marked(it.id) },
+            recentSeries = toKeep.recentSeries?.filterNot { marked(it.id) },
+            topRated = toKeep.topRated?.filterNot { marked(it.id) },
+        ),
+    )
+
     /** The show of the episode [id] on one of Home's rows; null for others. */
     private fun showOf(state: HomeUiState, id: String): String? {
         val rows = state as? HomeUiState.Ready ?: return null
@@ -126,8 +142,9 @@ class HomeSectionModel(private val container: AppContainer) : ScreenModel {
             // Refetch the CW feed so Next Up substitutions land and the
             // optimistic drop is reconciled with server truth.
             val key = knownKey()
+            val asked = container.markOrder.stamp()
             val refreshed = runCatching { container.chinoApi.continueWatching().items }
-                .getOrNull() ?: return@launch
+                .getOrNull()?.filterNot { markedSince(it.id, asked) } ?: return@launch
             // What the phone knows of it from now on, too: of the account
             // asked for.
             KnownHome.put(key, (KnownHome.get(key) ?: KnownRows()).copy(feed = refreshed))
@@ -262,6 +279,7 @@ class HomeSectionModel(private val container: AppContainer) : ScreenModel {
 
     private fun load(): Job =
         screenModelScope.launch {
+            val asked = container.markOrder.stamp()
             _state.value = try {
                 coroutineScope {
                     val recentMoviesDef = async {
@@ -339,7 +357,9 @@ class HomeSectionModel(private val container: AppContainer) : ScreenModel {
                         // server asked, as the app's other requests do.
                         reachable = { container.serverReach.check() == Reach.Reachable },
                     )
-                    val view = load.view
+                    // Rows asked for before a title was marked are older
+                    // than the mark: it has left them.
+                    val view = load.view.without { markedSince(it, asked) }
                     KnownHome.put(key, view.toKeep)
                     // The server can't be reached: the whole app hears it -
                     // the banner, the bell gone - as on its other screens.
