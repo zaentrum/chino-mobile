@@ -14,8 +14,10 @@ import kotlinx.coroutines.withContext
  * hooks/useUserFlags pattern: one fetch per kind on first access,
  * optimistic toggle, after a refused write what the server last had
  * ([OutWrites]). A toggle is the account's signed in as it is pressed: its
- * write goes with that account's own token, and is not sent once another
- * account is signed in, or nobody is. What is cached is one account's ([KeptPerAccount]): another one signed
+ * write goes with that account's own token, never another's. One that goes
+ * at once is not sent once another account is signed in, or nobody is; one
+ * waiting behind an earlier write of the same flag still goes for its
+ * account, until that account leaves the phone ([sendPress]). What is cached is one account's ([KeptPerAccount]): another one signed
  * in sees none of it, from the first moment.
  */
 class UserFlagsRepository(
@@ -104,15 +106,15 @@ class UserFlagsRepository(
         turns: InTurn<Pair<String, String>>,
         flag: (Flags) -> Flag,
         with: Flags.(Flag) -> Flags,
-        send: suspend (bearer: String) -> Unit,
+        send: suspend (bearer: String?) -> Unit,
     ) {
         val account = accountNow.value ?: return
         // In the cache of the account it was pressed for alone.
         fun change(to: (Flag) -> Flag) = kept.change(account) { it.with(to(flag(it))) }
         val fresh = Any()
         var entry = fresh
-        val write = turns.queue(scope, account to itemId) {
-            val took = runCatching { send(bearerOf(account) ?: throw NotSignedInNow()) }.isSuccess
+        val write = turns.queue(scope, account to itemId) { waits ->
+            val took = runCatching { sendPress(account, waits, bearerOf, send) }.isSuccess
             change { it.answered(itemId, entry, present, took) }
         }
         change {

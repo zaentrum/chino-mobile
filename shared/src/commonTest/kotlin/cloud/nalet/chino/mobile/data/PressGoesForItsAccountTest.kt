@@ -18,8 +18,10 @@ import kotlin.test.assertTrue
 /**
  * A press - a like, the watchlist flag, a title put in a list, a list made
  * or renamed or deleted - is the account's signed in as it is made: its write
- * goes with that account's own token, and is not sent once another account
- * is signed in, nor as that one; with nobody signed in, nothing is.
+ * goes with that account's own token, never as another one, and is not sent
+ * once another account is signed in; with nobody signed in, nothing is made.
+ * A press waiting behind an earlier write of its flag is the exception
+ * ([WaitingPressTest]).
  */
 class PressGoesForItsAccountTest {
     private val dispatcher = StandardTestDispatcher()
