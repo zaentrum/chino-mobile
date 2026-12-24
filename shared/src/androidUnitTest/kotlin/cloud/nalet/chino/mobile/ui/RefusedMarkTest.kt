@@ -42,6 +42,7 @@ import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 
 /**
@@ -75,6 +76,19 @@ class RefusedMarkTest {
     /** The writes taken, in the order the server took them. */
     private val applied: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
+    /** The next [reads] answers of a path wait for [open] - as the server
+     *  had it when it was asked. */
+    private class Hold(val reads: Int) {
+        val held = AtomicInteger()
+        val open = CountDownLatch(1)
+    }
+
+    private val holds = java.util.concurrent.ConcurrentHashMap<String, Hold>()
+
+    /** While set, a list asked for unwatched titles leaves marked ones out. */
+    @Volatile
+    private var hidesWatched = false
+
     private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
 
     private fun at(id: String) = if (id in marked) ""","watched_at":"2026-11-05T12:00:00Z"""" else ""
@@ -96,12 +110,23 @@ class RefusedMarkTest {
                     applied += name
                     return MockResponse().setResponseCode(204)
                 }
-                return when (path) {
+                val answer = when (path) {
                     "/api/config" -> json("""{"product":"chino","features":{}}""")
                     "/api/v1/me/stream-token" -> json("""{"stream_token":"tok","expires_at":"2099-01-01T00:00:00Z"}""")
                     "/api/v1/me/continue-watching" -> json("""{"items":[]}""")
                     "/api/v1/genres" -> json("""{"genres":[]}""")
-                    "/api/v1/items" -> json("""{"items":[{"id":"film","title":"Paper Tide","type":"movie"${at("film")}}]}""")
+                    "/api/v1/items" -> {
+                        val film = """{"id":"film","title":"Paper Tide","type":"movie"${at("film")}}"""
+                        val url = request.requestUrl!!
+                        // Pages of one: another title before the film.
+                        val rows = if (url.queryParameter("limit") == "1") {
+                            listOf("""{"id":"reel","title":"Glass Reel","type":"movie"}""", film)
+                                .drop(url.queryParameter("offset")?.toInt() ?: 0).take(1)
+                        } else {
+                            listOf(film).filterNot { hidesWatched && url.queryParameter("unwatched") == "true" && "film" in marked }
+                        }
+                        json(rows.joinToString(",", """{"items":[""", "]}"))
+                    }
                     "/api/v1/items/film" -> json("""{"id":"film","title":"Paper Tide","type":"movie"${at("film")}}""")
                     "/api/v1/items/show" -> json("""{"id":"show","title":"Copper Hill","type":"series"${at("show")}}""")
                     "/api/v1/series/show/episodes" -> json(
@@ -111,6 +136,10 @@ class RefusedMarkTest {
                     )
                     else -> MockResponse().setResponseCode(404)
                 }
+                holds[path]?.let { hold ->
+                    if (hold.held.incrementAndGet() <= hold.reads) hold.open.await(3 * WAIT_MS, TimeUnit.MILLISECONDS)
+                }
+                return answer
             }
         }
         start()
@@ -123,6 +152,7 @@ class RefusedMarkTest {
     fun tearDown() {
         holders.keys.toList().forEach { it.leave() }
         gates.values.forEach { it.countDown() }
+        holds.values.forEach { it.open.countDown() }
         web.shutdown()
     }
 
@@ -515,6 +545,103 @@ class RefusedMarkTest {
         gates.getValue("DELETE film").countDown()
         waitFor { applied.size == 2 }
         assertEquals(listOf("DELETE film", "POST film"), applied.toList())
+    }
+
+    /** Holds the next [reads] answers of [path]. */
+    private fun holdRead(path: String, reads: Int = 1) = Hold(reads).also { holds[path] = it }
+
+    /** Waits until the server has made the answers [hold] keeps back. */
+    private fun asked(hold: Hold) = waitFor { hold.held.get() >= hold.reads }
+
+    @Test
+    fun issue108_aPageReadAskedBeforeAWriteWasTakenDoesNotBringTheOldMarkBack() {
+        hold("POST film")
+        val model = title("film")
+        model.pressTitle()
+        val read = holdRead("/api/v1/items/film")
+        model.refresh()
+        asked(read)
+        answer("POST film")
+        read.open.countDown()
+        waitFor { model.working() == 0 }
+        assertEquals(true, model.titleMarked())
+    }
+
+    @Test
+    fun issue108_aRowsReadAskedBeforeAWriteWasTakenDoesNotBringTheOldMarkBack() {
+        hold("POST ep1")
+        val model = title("show")
+        model.pressRow("ep1")
+        val read = holdRead("/api/v1/series/show/episodes")
+        model.refresh()
+        asked(read)
+        answer("POST ep1")
+        read.open.countDown()
+        waitFor { model.working() == 0 }
+        assertEquals(true, model.rowMarked("ep1"))
+    }
+
+    @Test
+    fun issue108_aNewPagesFirstReadAskedBeforeAWriteWasTakenShowsTheNewMark() {
+        hold("POST film")
+        val page = title("film")
+        page.pressTitle()
+        page.leave()
+        val read = holdRead("/api/v1/items/film")
+        val model = own { DetailScreenModel(c, "film") }
+        asked(read)
+        answer("POST film")
+        read.open.countDown()
+        waitFor { model.state.value is DetailUiState.Ready && model.working() == 0 }
+        assertEquals(true, model.titleMarked())
+    }
+
+    @Test
+    fun issue108_aGridReadAskedBeforeAWriteWasTakenDoesNotBringTheOldMarkBack() {
+        hold("POST film")
+        val model = grid()
+        model.toggleWatched("film")
+        val read = holdRead("/api/v1/items")
+        model.refresh()
+        asked(read)
+        answer("POST film")
+        read.open.countDown()
+        waitFor { !model.state.value.loading }
+        assertEquals(true, model.cardMarked())
+        assertEquals(true, keptMarked())
+    }
+
+    @Test
+    fun issue108_aGridsNextPageAskedBeforeAWriteWasTakenShowsTheNewMark() {
+        val model = own { BrowseScreenModel(c, "movie", pageSize = 1) }
+        waitFor { !model.state.value.loading && model.state.value.items.isNotEmpty() }
+        val page = title("film")
+        val read = holdRead("/api/v1/items")
+        model.loadMore()
+        asked(read)
+        page.pressTitle()
+        waitFor { c.markOrder.pending == 0 && "film" in marked }
+        read.open.countDown()
+        waitFor { !model.state.value.loading }
+        assertEquals(true, model.state.value.items.single { it.id == "film" }.watchedAt != null)
+    }
+
+    @Test
+    fun issue108_aHomeReadAskedBeforeAWriteWasTakenDoesNotBringTheCardBack() {
+        hidesWatched = true
+        val model = home()
+        fun rows() = (model.state.value as HomeUiState.Ready).let { it.recentMovies + it.topRated }.map { it.id }
+        assertEquals(true, "film" in rows())
+        // The three rails of titles; the hero's pool is kept from before.
+        val read = holdRead("/api/v1/items", reads = 3)
+        model.refresh()
+        asked(read)
+        model.toggleWatched("film")
+        // The load after the write is through; the older one still waits.
+        waitFor { c.markOrder.pending == 0 && model.working() == 1 }
+        read.open.countDown()
+        waitFor { model.working() == 0 }
+        assertEquals(emptyList<String>(), rows())
     }
 
     private companion object {

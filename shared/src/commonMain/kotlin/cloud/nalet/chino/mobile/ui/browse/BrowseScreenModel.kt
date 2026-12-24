@@ -127,7 +127,8 @@ class BrowseScreenModel(
         loadJob = screenModelScope.launch {
             // Whose page it is: the account's signed in as it is asked.
             val owner = owner()
-            val page = attempt { fetchPage(filter, offset) }
+            val asked = container.markOrder.stamp()
+            val page = attempt { fetchPage(filter, offset).map { it.sinceAsked(asked) } }
             _state.update { current ->
                 // Only a page of the filter on screen may land (reload()
                 // cancels this job, but never trust a late resume).
@@ -225,6 +226,7 @@ class BrowseScreenModel(
             val owner = owner()
             val asked = container.markOrder.stamp()
             val pages = attempt { loadFirstPages(rows, pageSize, Item::id) { offset -> fetchPage(q, offset) } }
+                .map { first -> first.copy(paged = first.paged.map { it.sinceAsked(asked) }) }
             pages.onSuccess { first ->
                 KnownBrowse.putList(owner, type, q, first.paged)
                 first.paged.items.forEach { container.markOrder.read(it.id, it.watchedAt != null, asked) }
@@ -251,6 +253,13 @@ class BrowseScreenModel(
                 )
             }
         }
+    }
+
+    /** This item of a list asked for at [asked], with the mark of a write
+     *  taken since: the list may not know of it. */
+    private fun Item.sinceAsked(asked: Int): Item {
+        val watched = container.markOrder.takenSince(id, asked) ?: return this
+        return copy(watchedAt = if (watched) watchedAt ?: "optimistic" else null)
     }
 
     /** runCatching that lets cancellation through: a request cancelled by a
