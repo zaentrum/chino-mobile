@@ -4,6 +4,7 @@ import cafe.adriel.voyager.core.model.ScreenModel
 import cafe.adriel.voyager.core.model.screenModelScope
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.api.ContinueWatchingItem
+import cloud.nalet.chino.mobile.data.api.callsOf
 import cloud.nalet.chino.mobile.data.api.LoadFailure
 import cloud.nalet.chino.mobile.data.api.ProgressBody
 import cloud.nalet.chino.mobile.data.api.Season
@@ -15,7 +16,11 @@ import cloud.nalet.chino.mobile.data.api.sentence
 import cloud.nalet.chino.mobile.data.api.signInRefused
 import cloud.nalet.chino.mobile.data.downloads.Reach
 import cloud.nalet.chino.mobile.data.model.Item
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,6 +83,13 @@ class HomeSectionModel(private val container: AppContainer) : ScreenModel {
 
     init { load() }
 
+    /** The show of the episode [id] on one of Home's rows; null for others. */
+    private fun showOf(state: HomeUiState, id: String): String? {
+        val rows = state as? HomeUiState.Ready ?: return null
+        return (rows.continueWatching + rows.nextUp).firstOrNull { it.id == id }?.parentId
+            ?: (rows.recentMovies + rows.recentSeries + rows.topRated).firstOrNull { it.id == id }?.parentId
+    }
+
     /**
      * Remove an item from the Continue Watching rail. Mirrors chino-web's
      * MediaCard "Remove from Continue Watching" action: POST watched so the
@@ -96,17 +108,21 @@ class HomeSectionModel(private val container: AppContainer) : ScreenModel {
                 heroPlays = heroPlaysOf(current.heroPool, feed),
             )
         }
-        screenModelScope.launch {
+        // Without a duration the removal is a watched mark, in its turn.
+        val turn = if (dur > 0) null else container.markOrder.take(id, watched = true, show = showOf(current, id))
+        val account = container.accountNow()
+        screenModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             // Stamp progress at the end, as a dismiss (web's "dismiss" path),
             // so the CW query drops the row - a finished one - WITHOUT marking
             // a part-watched item fully WATCHED: chino-api marks a title saved
             // at its end watched but for a dismiss, and postWatched would add
             // a green badge + drop it from Zap. Fall back to postWatched only
             // when the duration is unknown.
-            runCatching {
-                if (dur > 0) container.chinoApi.postProgress(id, ProgressBody(positionSec = dur, durationSec = dur, dismiss = true))
-                else container.chinoApi.postWatched(id)
+            withContext(NonCancellable + callsOf(account)) {
+                if (turn != null) turn.run { container.chinoApi.postWatched(id) }
+                else runCatching { container.chinoApi.postProgress(id, ProgressBody(positionSec = dur, durationSec = dur, dismiss = true)) }
             }
+            ensureActive()
             // Refetch the CW feed so Next Up substitutions land and the
             // optimistic drop is reconciled with server truth.
             val key = knownKey()
@@ -156,11 +172,16 @@ class HomeSectionModel(private val container: AppContainer) : ScreenModel {
                 nextUp = current.nextUp.filterNot { it.id == id },
             )
         }
-        screenModelScope.launch {
-            runCatching {
-                if (markWatched) container.chinoApi.postWatched(id)
-                else container.chinoApi.deleteWatched(id)
+        val turn = container.markOrder.take(id, markWatched, shown = wasWatched, show = showOf(current, id))
+        val account = container.accountNow()
+        screenModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable + callsOf(account)) {
+                turn.run {
+                    if (markWatched) container.chinoApi.postWatched(id)
+                    else container.chinoApi.deleteWatched(id)
+                }
             }
+            ensureActive()
             // Reload Home so the rails reconcile with server truth (a marked
             // title leaves the unwatched rails; an un-marked one can return).
             load()

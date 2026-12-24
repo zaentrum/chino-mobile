@@ -335,8 +335,9 @@ class AppContainer(
         return Owner(serverBase, id).takeIf { accountStore.snapshotBlocking().accounts.any { it.id == id } }
     }
 
-    /** The order watched marks are written in, across screens. */
-    val markOrder = MarkOrder()
+    /** The order watched marks are written in, and what the server last had
+     *  of those on their way: every watched write goes through it. */
+    val markOrder = MarkOrder(::accountNow)
 
     /** The likes and watchlist flag; what a press writes goes for the
      *  account of the press, with its own token, and nothing once another
@@ -807,7 +808,9 @@ class AppContainer(
             account = { accountStore.snapshotBlocking().activeAccount?.id },
             server = { serverBase },
             scope = appScope,
-            postWatched = { id, bearer, playedMsAgo -> chinoApi.postWatched(id, bearer, playedMsAgo) },
+            postWatched = { id, bearer, playedMsAgo ->
+                markOrder.write(id) { chinoApi.postWatched(id, bearer, playedMsAgo) }
+            },
             // The token of the account signed in now, renewed if it must be -
             // and only while it is still the one asked about.
             bearerOf = ::bearerWhileActive,

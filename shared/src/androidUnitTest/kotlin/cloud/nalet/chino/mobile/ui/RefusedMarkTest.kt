@@ -20,6 +20,8 @@ import cloud.nalet.chino.mobile.ui.browse.BrowseScreenModel
 import cloud.nalet.chino.mobile.ui.browse.KnownBrowse
 import cloud.nalet.chino.mobile.ui.detail.DetailScreenModel
 import cloud.nalet.chino.mobile.ui.detail.DetailUiState
+import cloud.nalet.chino.mobile.ui.home.HomeSectionModel
+import cloud.nalet.chino.mobile.ui.home.HomeUiState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
@@ -60,7 +62,8 @@ class RefusedMarkTest {
     /** What the server has marked. */
     private val marked: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
 
-    /** The writes refused, "POST film"; nothing of them is written. */
+    /** The writes refused, "POST film", or the second such one alone, "POST
+     *  film 2"; nothing of them is written. */
     private var refused = emptySet<String>()
 
     /** A write is answered once its gate, by the same name, is open. */
@@ -68,6 +71,9 @@ class RefusedMarkTest {
 
     /** The writes asked, with the token they came with. */
     private val writes: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
+    /** The writes taken, in the order the server took them. */
+    private val applied: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
     private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
 
@@ -82,15 +88,18 @@ class RefusedMarkTest {
                     val name = "${request.method} $id"
                     writes += "$name ${request.getHeader("Authorization")?.removePrefix("Bearer ")}"
                     // Longer than a test waits: a held write never answers by itself.
+                    val nth = synchronized(writes) { writes.count { it.startsWith("$name ") } }
                     gates[name]?.await(3 * WAIT_MS, TimeUnit.MILLISECONDS)
-                    if (name in refused) return MockResponse().setResponseCode(502)
+                    if (name in refused || "$name $nth" in refused) return MockResponse().setResponseCode(502)
                     val ids = if (id == "show") listOf("show", "ep1", "ep2") else listOf(id)
                     if (request.method == "POST") marked += ids else marked -= ids.toSet()
+                    applied += name
                     return MockResponse().setResponseCode(204)
                 }
                 return when (path) {
                     "/api/config" -> json("""{"product":"chino","features":{}}""")
                     "/api/v1/me/stream-token" -> json("""{"stream_token":"tok","expires_at":"2099-01-01T00:00:00Z"}""")
+                    "/api/v1/me/continue-watching" -> json("""{"items":[]}""")
                     "/api/v1/genres" -> json("""{"genres":[]}""")
                     "/api/v1/items" -> json("""{"items":[{"id":"film","title":"Paper Tide","type":"movie"${at("film")}}]}""")
                     "/api/v1/items/film" -> json("""{"id":"film","title":"Paper Tide","type":"movie"${at("film")}}""")
@@ -174,12 +183,11 @@ class RefusedMarkTest {
 
     private fun hold(vararg names: String) = names.forEach { gates[it] = CountDownLatch(1) }
 
-    /** Answers the held write [name], and waits until the model is through
-     *  with the press it belongs to. */
-    private fun ScreenModel.answer(name: String) {
-        val before = working()
+    /** Answers the held write [name], and waits until it is through. */
+    private fun answer(name: String) {
+        val before = c.markOrder.pending
         gates.getValue(name).countDown()
-        waitFor { working() == before - 1 }
+        waitFor { c.markOrder.pending == before - 1 }
     }
 
     private fun title(id: String): DetailScreenModel {
@@ -224,8 +232,8 @@ class RefusedMarkTest {
         val model = title("film")
         model.pressTitle()
         model.pressTitle()
-        model.answer("DELETE film")
-        model.answer("POST film")
+        answer("DELETE film")
+        answer("POST film")
         assertEquals(true, model.titleMarked())
     }
 
@@ -237,8 +245,8 @@ class RefusedMarkTest {
         val model = title("show")
         model.pressRow("ep1")
         model.pressRow("ep1")
-        model.answer("DELETE ep1")
-        model.answer("POST ep1")
+        answer("DELETE ep1")
+        answer("POST ep1")
         assertEquals(true, model.rowMarked("ep1"))
     }
 
@@ -249,8 +257,8 @@ class RefusedMarkTest {
         val model = title("film")
         model.pressTitle()
         model.pressTitle()
-        model.answer("POST film")
-        model.answer("DELETE film")
+        answer("POST film")
+        answer("DELETE film")
         assertEquals(false, model.titleMarked())
     }
 
@@ -261,8 +269,8 @@ class RefusedMarkTest {
         val model = grid()
         model.toggleWatched("film")
         model.toggleWatched("film")
-        model.answer("POST film")
-        model.answer("DELETE film")
+        answer("POST film")
+        answer("DELETE film")
         assertEquals(false, model.cardMarked())
         assertEquals(false, keptMarked())
     }
@@ -274,8 +282,8 @@ class RefusedMarkTest {
         val model = title("film")
         model.pressTitle()
         model.pressTitle()
-        model.answer("POST film")
-        model.answer("DELETE film")
+        answer("POST film")
+        answer("DELETE film")
         assertEquals(true, model.titleMarked())
     }
 
@@ -286,8 +294,8 @@ class RefusedMarkTest {
         val model = title("show")
         model.pressRow("ep1")
         model.pressRow("ep1")
-        model.answer("POST ep1")
-        model.answer("DELETE ep1")
+        answer("POST ep1")
+        answer("DELETE ep1")
         assertEquals(true, model.rowMarked("ep1"))
     }
 
@@ -298,8 +306,8 @@ class RefusedMarkTest {
         val model = grid()
         model.toggleWatched("film")
         model.toggleWatched("film")
-        model.answer("POST film")
-        model.answer("DELETE film")
+        answer("POST film")
+        answer("DELETE film")
         assertEquals(true, model.cardMarked())
         assertEquals(true, keptMarked())
     }
@@ -330,7 +338,7 @@ class RefusedMarkTest {
         marked += "film"
         model.refresh()
         waitFor { model.ready.item.watchedAt != null && model.working() == 1 }
-        model.answer("POST film")
+        answer("POST film")
         assertEquals(true, model.titleMarked())
     }
 
@@ -371,7 +379,7 @@ class RefusedMarkTest {
         val model = grid()
         model.toggleWatched("film")
         gates.getValue("DELETE film").countDown()
-        waitFor { writes.size == 3 && model.working() <= 1 }
+        waitFor { writes.size == 3 && c.markOrder.pending == 0 }
         assertEquals(listOf("DELETE", "POST", "DELETE"), writes.map { it.substringBefore(' ') })
         assertEquals(false, "film" in marked)
     }
@@ -396,12 +404,12 @@ class RefusedMarkTest {
         val model = title("film")
         model.pressTitle()
         model.pressTitle()
-        model.answer("DELETE film")
+        answer("DELETE film")
         // Marked again from another device.
         marked += "film"
         model.refresh()
-        waitFor { model.working() == 1 }
-        model.answer("POST film")
+        waitFor { model.working() == 2 }
+        answer("POST film")
         assertEquals(true, model.titleMarked())
     }
 
@@ -413,11 +421,11 @@ class RefusedMarkTest {
         val model = grid()
         model.toggleWatched("film")
         model.toggleWatched("film")
-        model.answer("DELETE film")
+        answer("DELETE film")
         marked += "film"
         model.refresh()
         waitFor { !model.state.value.loading }
-        model.answer("POST film")
+        answer("POST film")
         assertEquals(true, model.cardMarked())
         assertEquals(true, keptMarked())
     }
@@ -435,6 +443,78 @@ class RefusedMarkTest {
         waitFor { scope.children.none() }
         // Answered, the question would have been put away.
         assertEquals(true, model.markAsk.value?.busy)
+    }
+
+    private fun home(): HomeSectionModel {
+        val model = own { HomeSectionModel(c) }
+        waitFor { model.state.value is HomeUiState.Ready && model.working() == 0 }
+        return model
+    }
+
+    /** The film's page: its mark taken off and held, then the page left. */
+    private fun unmarkOnThePageAndLeave() {
+        val page = title("film")
+        page.pressTitle()
+        waitFor { writes.size == 1 }
+        page.leave()
+    }
+
+    @Test
+    fun issue108_aCardOnTheNextScreenGoesBackToWhatTheServerHas() {
+        marked += "film"
+        refused = setOf("DELETE film 2")
+        hold("DELETE film")
+        unmarkOnThePageAndLeave()
+        val model = grid()
+        // Not answered yet, so the grid still reads the film as marked.
+        assertEquals(true, model.cardMarked())
+        model.toggleWatched("film")
+        gates.getValue("DELETE film").countDown()
+        waitFor { writes.size == 2 && c.markOrder.pending == 0 }
+        assertEquals(false, model.cardMarked())
+        assertEquals(false, keptMarked())
+    }
+
+    @Test
+    fun issue108_aPressOnHomeFollowsTheOneStillWaiting() {
+        marked += "film"
+        hold("DELETE film")
+        val page = title("film")
+        page.pressTitle()
+        page.pressTitle()
+        page.leave()
+        val model = home()
+        model.toggleWatched("film")
+        gates.getValue("DELETE film").countDown()
+        waitFor { writes.size == 3 && c.markOrder.pending == 0 }
+        assertEquals(listOf("DELETE", "POST", "DELETE"), writes.map { it.substringBefore(' ') })
+        assertEquals(false, "film" in marked)
+    }
+
+    @Test
+    fun issue108_aRemovalFromContinueWatchingFollowsTheWriteStillOut() {
+        marked += "film"
+        hold("DELETE film")
+        unmarkOnThePageAndLeave()
+        val model = home()
+        // Without a duration the removal is a watched mark.
+        model.removeFromContinueWatching("film")
+        gates.getValue("DELETE film").countDown()
+        waitFor { writes.size == 2 && c.markOrder.pending == 0 }
+        assertEquals(true, "film" in marked)
+    }
+
+    @Test
+    fun issue108_thePlayersMarkFollowsTheWriteStillOut() {
+        marked += "film"
+        hold("DELETE film")
+        unmarkOnThePageAndLeave()
+        c.progressSync.markWatched("film")
+        // Its turn is taken once it is on its way.
+        waitFor { c.markOrder.pending == 2 }
+        gates.getValue("DELETE film").countDown()
+        waitFor { applied.size == 2 }
+        assertEquals(listOf("DELETE film", "POST film"), applied.toList())
     }
 
     private companion object {

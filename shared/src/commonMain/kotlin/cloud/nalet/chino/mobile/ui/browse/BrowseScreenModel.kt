@@ -79,20 +79,6 @@ class BrowseScreenModel(
      *  change cancels it, so a page of the old filter never lands. */
     private var loadJob: Job? = null
 
-    /** A card with mark writes not yet answered. [confirmed] is the mark the
-     *  server last had, which the card shows once they all are. */
-    private class MarkWrites(var confirmed: String?) {
-        var pending = 0
-    }
-
-    /** By title id; none without a write on its way. */
-    private val markWrites = mutableMapOf<String, MarkWrites>()
-
-    /** The writes taken so far, and each id's last: a read asked before it
-     *  is no news of that id. */
-    private var taken = 0
-    private val takenAt = mutableMapOf<String, Int>()
-
     init {
         screenModelScope.launch {
             val owner = owner()
@@ -187,8 +173,8 @@ class BrowseScreenModel(
      * unwatched=true (watched titles stay findable for a rewatch), so the
      * card stays in the grid — we just flip the green watched ✓ badge
      * optimistically by stamping/clearing watchedAt on the local item. The
-     * writes for a title go in the order pressed, for the account signed in at the press,
-     * also once the grid is gone; after a card's last one it shows what the
+     * writes for a title go in the order pressed, for the account of the press,
+     * also once the grid is gone; after the title's last one it shows what the
      * server has, so a write that failed is taken back. The lists the phone
      * keeps ([KnownBrowse]) take the mark the server has once it answers, so
      * the grid it shows without the server is never older than the one on
@@ -198,33 +184,23 @@ class BrowseScreenModel(
         val target = _state.value.items.firstOrNull { it.id == id } ?: return
         val wasWatched = target.watchedAt != null
         val optimistic = if (wasWatched) null else "optimistic"
-        val writes = markWrites.getOrPut(id) { MarkWrites(target.watchedAt) }
-        writes.pending++
+        val turn = container.markOrder.take(id, watched = !wasWatched, shown = wasWatched)
         showMark(id, optimistic)
         val account = container.accountNow()
         val owner = container.config.apiBaseUrl + "|" + (account ?: "")
-        val turn = container.markOrder.take(id)
-        // Started at once, so the turn taken is always given back.
+        // Started at once, so the turn taken is always run.
         screenModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val result = withContext(NonCancellable + callsOf(account)) {
+            withContext(NonCancellable + callsOf(account)) {
                 turn.run {
-                    attempt {
-                        if (wasWatched) container.chinoApi.deleteWatched(id)
-                        else container.chinoApi.postWatched(id)
-                    }
+                    if (wasWatched) container.chinoApi.deleteWatched(id)
+                    else container.chinoApi.postWatched(id)
                 }
+                val mark = if (turn.settledMark()) "optimistic" else null
+                showMark(id, mark)
+                // Every list kept with this title, whichever filter is on
+                // screen now - as the server has it, a page kept meanwhile too.
+                KnownBrowse.markWatched(owner, id, mark)
             }
-            if (result.isSuccess) {
-                writes.confirmed = optimistic
-                takenAt[id] = ++taken
-            }
-            if (--writes.pending == 0) {
-                markWrites.remove(id)
-                showMark(id, writes.confirmed)
-            }
-            // Every list kept with this title, whichever filter is on screen
-            // now - as the server has it, a page kept meanwhile too.
-            KnownBrowse.markWatched(owner, id, writes.confirmed)
         }
     }
 
@@ -247,13 +223,11 @@ class BrowseScreenModel(
         }
         loadJob = screenModelScope.launch {
             val owner = owner()
-            val takenBefore = taken
+            val asked = container.markOrder.stamp()
             val pages = attempt { loadFirstPages(rows, pageSize, Item::id) { offset -> fetchPage(q, offset) } }
             pages.onSuccess { first ->
                 KnownBrowse.putList(owner, type, q, first.paged)
-                first.paged.items.forEach { item ->
-                    if ((takenAt[item.id] ?: 0) <= takenBefore) markWrites[item.id]?.confirmed = item.watchedAt
-                }
+                first.paged.items.forEach { container.markOrder.read(it.id, it.watchedAt != null, asked) }
             }
             val load = browseFirstLoad(
                 pages,
