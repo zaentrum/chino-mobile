@@ -4,7 +4,6 @@ import cloud.nalet.chino.mobile.data.api.ChinoApi
 import cloud.nalet.chino.mobile.data.api.callsOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -13,10 +12,10 @@ import kotlinx.coroutines.withContext
  * In-memory cache of the user's watchlist + likes sets shared across the
  * whole app. Mirrors chino-androidtv's UserFlagsRepository + chino-web's
  * hooks/useUserFlags pattern: one fetch per kind on first access,
- * optimistic toggle, server reconciliation on failure. A toggle is the
- * account's signed in as it is pressed: its write goes with that account's
- * own token, and is not sent once another account is signed in, or nobody
- * is. What is cached is one account's ([KeptPerAccount]): another one signed
+ * optimistic toggle, after a refused write what the server last had
+ * ([OutWrites]). A toggle is the account's signed in as it is pressed: its
+ * write goes with that account's own token, and is not sent once another
+ * account is signed in, or nobody is. What is cached is one account's ([KeptPerAccount]): another one signed
  * in sees none of it, from the first moment.
  */
 class UserFlagsRepository(
@@ -31,20 +30,36 @@ class UserFlagsRepository(
      *  it is not. */
     private val bearerOf: suspend (accountId: String) -> String?,
 ) {
-    /** One account's flags; [watchlistLoaded], [likesLoaded]: the server
-     *  gave them. */
-    private data class Flags(
-        val watchlist: Set<String> = emptySet(),
-        val watchlistLoaded: Boolean = false,
-        val likes: Set<String> = emptySet(),
-        val likesLoaded: Boolean = false,
-    )
+    /** One of the two sets; [loaded]: the server gave it; [out]: the
+     *  titles with writes not answered yet. */
+    private data class Flag(
+        val ids: Set<String> = emptySet(),
+        val loaded: Boolean = false,
+        val out: Map<String, OutWrites> = emptyMap(),
+    ) {
+        fun put(id: String, on: Boolean) = copy(ids = if (on) ids + id else ids - id)
+
+        /** As the server has it, but for the titles with a write still out:
+         *  those keep showing their press. */
+        fun read(items: Set<String>) =
+            copy(ids = items - out.keys + ids.filter { it in out }, loaded = true, out = out.read { it in items })
+
+        fun answered(id: String, entry: Any, present: Boolean, took: Boolean): Flag {
+            val left = out[id]?.answered(entry, present, took) ?: return this
+            return if (left.count > 0) copy(out = out + (id to left)) else put(id, left.server).copy(out = out - id)
+        }
+    }
+
+    /** One account's flags. */
+    private data class Flags(val watchlist: Flag = Flag(), val likes: Flag = Flag())
 
     private val mutex = Mutex()
     private val kept = KeptPerAccount(Flags(), accountNow)
+    private val watchlistTurns = InTurn<Pair<String, String>>()
+    private val likeTurns = InTurn<Pair<String, String>>()
 
-    val watchlist: StateFlow<Set<String>> = kept.now { it.watchlist }
-    val likes: StateFlow<Set<String>> = kept.now { it.likes }
+    val watchlist: StateFlow<Set<String>> = kept.now { it.watchlist.ids }
+    val likes: StateFlow<Set<String>> = kept.now { it.likes.ids }
 
     /** Idempotent — call from screens that need the flags. Returns when
      *  cache is warm. An answer for an account no longer signed in is never
@@ -53,14 +68,14 @@ class UserFlagsRepository(
         mutex.withLock {
             val account = accountNow.value
             withContext(callsOf(account)) {
-                if (!kept.of(account).watchlistLoaded) {
+                if (!kept.of(account).watchlist.loaded) {
                     runCatching { api.getWatchlist().items }.onSuccess { items ->
-                        kept.change(account) { it.copy(watchlist = items.toSet(), watchlistLoaded = true) }
+                        kept.change(account) { it.copy(watchlist = it.watchlist.read(items.toSet())) }
                     }
                 }
-                if (!kept.of(account).likesLoaded) {
+                if (!kept.of(account).likes.loaded) {
                     runCatching { api.getLikes().items }.onSuccess { items ->
-                        kept.change(account) { it.copy(likes = items.toSet(), likesLoaded = true) }
+                        kept.change(account) { it.copy(likes = it.likes.read(items.toSet())) }
                     }
                 }
             }
@@ -73,31 +88,39 @@ class UserFlagsRepository(
         mutex.withLock { kept.clear() }
     }
 
-    fun setWatchlist(itemId: String, present: Boolean) {
-        val account = accountNow.value ?: return
-        fun put(on: Boolean) = kept.change(account) { it.copy(watchlist = if (on) it.watchlist + itemId else it.watchlist - itemId) }
-        put(present)
-        scope.launch {
-            runCatching {
-                val bearer = bearerOf(account) ?: throw NotSignedInNow()
-                if (present) api.addToWatchlist(itemId, bearer) else api.removeFromWatchlist(itemId, bearer)
-            }.onFailure {
-                // Undone in the cache of the account it was pressed for alone.
-                put(!present)
-            }
+    fun setWatchlist(itemId: String, present: Boolean) =
+        press(itemId, present, watchlistTurns, { it.watchlist }, { copy(watchlist = it) }) { bearer ->
+            if (present) api.addToWatchlist(itemId, bearer) else api.removeFromWatchlist(itemId, bearer)
         }
-    }
 
-    fun setLike(itemId: String, present: Boolean) {
-        val account = accountNow.value ?: return
-        fun put(on: Boolean) = kept.change(account) { it.copy(likes = if (on) it.likes + itemId else it.likes - itemId) }
-        put(present)
-        scope.launch {
-            runCatching {
-                val bearer = bearerOf(account) ?: throw NotSignedInNow()
-                if (present) api.addLike(itemId, bearer) else api.removeLike(itemId, bearer)
-            }.onFailure { put(!present) }
+    fun setLike(itemId: String, present: Boolean) =
+        press(itemId, present, likeTurns, { it.likes }, { copy(likes = it) }) { bearer ->
+            if (present) api.addLike(itemId, bearer) else api.removeLike(itemId, bearer)
         }
+
+    private fun press(
+        itemId: String,
+        present: Boolean,
+        turns: InTurn<Pair<String, String>>,
+        flag: (Flags) -> Flag,
+        with: Flags.(Flag) -> Flags,
+        send: suspend (bearer: String) -> Unit,
+    ) {
+        val account = accountNow.value ?: return
+        // In the cache of the account it was pressed for alone.
+        fun change(to: (Flag) -> Flag) = kept.change(account) { it.with(to(flag(it))) }
+        val fresh = Any()
+        var entry = fresh
+        val write = turns.queue(scope, account to itemId) {
+            val took = runCatching { send(bearerOf(account) ?: throw NotSignedInNow()) }.isSuccess
+            change { it.answered(itemId, entry, present, took) }
+        }
+        change {
+            val out = it.out.pressed(itemId, itemId in it.ids, fresh)
+            entry = out.getValue(itemId).entry
+            it.put(itemId, present).copy(out = out)
+        }
+        write.start()
     }
 }
 

@@ -15,7 +15,7 @@ import kotlinx.coroutines.withContext
  * watchlists. Holds the user's list overview (default first) and a per-item
  * membership cache (itemId -> set of listId the item is in). Mirrors the
  * UserFlags pattern: one fetch on first access, optimistic write-through,
- * server reconciliation on failure.
+ * after a refused write what the server last had ([OutWrites]).
  *
  * The legacy single-flag [UserFlagsRepository.watchlist] set stays the
  * "in the DEFAULT list" signal (back-compat /me/watchlist route). The
@@ -46,10 +46,15 @@ class WatchlistsRepository(
         val lists: List<Watchlist> = emptyList(),
         val listsLoaded: Boolean = false,
         val memberships: Map<String, Set<String>> = emptyMap(),
+        /** The title and list pairs with writes not answered yet. */
+        val out: Map<Pair<String, String>, OutWrites> = emptyMap(),
+        /** Those of [out] whose counts were read from the server since. */
+        val recounted: Set<Pair<String, String>> = emptySet(),
     )
 
     private val mutex = Mutex()
     private val kept = KeptPerAccount(Lists(), accountNow)
+    private val turns = InTurn<Pair<String, Pair<String, String>>>()
 
     val lists: StateFlow<List<Watchlist>> = kept.now { it.lists }
 
@@ -66,7 +71,7 @@ class WatchlistsRepository(
             if (kept.of(account).listsLoaded && !force) return null
             return try {
                 val lists = withContext(callsOf(account)) { api.listWatchlists().lists }
-                kept.change(account) { it.copy(lists = lists, listsLoaded = true) }
+                kept.change(account) { it.copy(lists = lists, listsLoaded = true, recounted = it.out.keys) }
                 // An answer for an account no longer signed in is none for
                 // the one that is: the next load asks for that one.
                 if (accountNow.value != account) NotSignedInNow() else null
@@ -112,27 +117,56 @@ class WatchlistsRepository(
         if (missing.isEmpty()) return
         runCatching { withContext(callsOf(account)) { api.getMemberships(missing).memberships } }.onSuccess { fetched ->
             kept.change(account) { now ->
-                now.copy(memberships = missing.associateWith { fetched[it]?.toSet() ?: emptySet() } + now.memberships)
+                val read = missing.associateWith { fetched[it]?.toSet() ?: emptySet() }
+                now.copy(
+                    memberships = read + now.memberships,
+                    out = now.out.read { (item, list) -> read[item]?.contains(list) },
+                )
             }
         }
     }
 
     /** Optimistically toggles [itemId]'s membership in [listId], updating both
      *  the membership cache and the list's item count, then writes through.
-     *  Rolls back on failure. */
+     *  Where refused, back to what the server last had. */
     fun setMembership(itemId: String, listId: String, present: Boolean) {
         val account = accountNow.value ?: return
-        applyMembership(account, itemId, listId, present)
-        scope.launch {
-            runCatching {
+        val pair = itemId to listId
+        val fresh = Any()
+        var entry = fresh
+        val write = turns.queue(scope, account to pair) {
+            val took = runCatching {
                 val bearer = bearerOf(account) ?: throw NotSignedInNow()
                 if (present) api.addItemToList(listId, itemId, bearer)
                 else api.removeItemFromList(listId, itemId, bearer)
-            }.onFailure {
-                // Undone in the cache of the account it was made for alone.
-                applyMembership(account, itemId, listId, !present)
-            }
+            }.isSuccess
+            answered(account, pair, entry, present, took)
         }
+        kept.change(account) { now ->
+            val out = now.out.pressed(pair, listId in now.memberships[itemId].orEmpty(), fresh)
+            entry = out.getValue(pair).entry
+            now.with(itemId, listId, present).copy(out = out)
+        }
+        write.start()
+    }
+
+    /** A write of [pair] was answered, in the cache of the account it was
+     *  made for alone. */
+    private fun answered(account: String, pair: Pair<String, String>, entry: Any, present: Boolean, took: Boolean) {
+        var recount = false
+        kept.change(account) { now ->
+            recount = false
+            val left = now.out[pair]?.answered(entry, present, took) ?: return@change now
+            if (left.count > 0) return@change now.copy(out = now.out + (pair to left))
+            recount = pair in now.recounted
+            val done = now.copy(out = now.out - pair, recounted = now.recounted - pair)
+            // Memberships not known show nothing to put right.
+            // A count read since the press stands: it is not taken back here.
+            if (pair.first in done.memberships) done.with(pair.first, pair.second, left.server, count = !recount) else done
+        }
+        // A count read while the writes were out is not to be reckoned with
+        // here: asked again.
+        if (recount && accountNow.value == account) refreshLists()
     }
 
     /** The account signed in now and its own token, for a write it makes
@@ -142,14 +176,14 @@ class WatchlistsRepository(
         return account to (bearerOf(account) ?: throw NotSignedInNow())
     }
 
-    private fun applyMembership(account: String, itemId: String, listId: String, present: Boolean) = kept.change(account) { now ->
-        val current = now.memberships[itemId] ?: emptySet()
-        if (listId in current == present) return@change now
-        now.copy(
-            memberships = now.memberships + (itemId to if (present) current + listId else current - listId),
+    private fun Lists.with(itemId: String, listId: String, present: Boolean, count: Boolean = true): Lists {
+        val current = memberships[itemId] ?: emptySet()
+        if (listId in current == present) return this
+        return copy(
+            memberships = memberships + (itemId to if (present) current + listId else current - listId),
             // Keep the per-list item count in sync so the lists overview
             // chips don't go stale until the next refresh.
-            lists = now.lists.map { list ->
+            lists = if (!count) lists else lists.map { list ->
                 if (list.id == listId) list.copy(itemCount = (list.itemCount + if (present) 1 else -1).coerceAtLeast(0)) else list
             },
         )
@@ -187,7 +221,12 @@ class WatchlistsRepository(
         val (account, bearer) = writerNow()
         api.deleteWatchlist(listId, bearer)
         kept.change(account) { now ->
-            now.copy(lists = now.lists.filterNot { it.id == listId }, memberships = now.memberships.mapValues { (_, set) -> set - listId })
+            now.copy(
+                lists = now.lists.filterNot { it.id == listId },
+                memberships = now.memberships.mapValues { (_, set) -> set - listId },
+                // A write still out for it has nothing left to show.
+                out = now.out.filterKeys { it.second != listId },
+            )
         }
     }
 }
