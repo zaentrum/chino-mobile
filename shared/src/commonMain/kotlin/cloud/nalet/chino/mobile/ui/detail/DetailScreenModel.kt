@@ -112,21 +112,6 @@ class DetailScreenModel(
     private val _episodeWatched = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val episodeWatched: StateFlow<Map<String, Boolean>> = _episodeWatched.asStateFlow()
 
-    /** A title or a row with mark writes not yet answered. [confirmed] is the
-     *  override for what the server last had (null: as the page read it),
-     *  shown once they all are. */
-    private class MarkWrites(var confirmed: Boolean?) {
-        var pending = 0
-    }
-
-    /** By title or episode id; none without a write on its way. */
-    private val markWrites = mutableMapOf<String, MarkWrites>()
-
-    /** The writes taken so far, and each id's last: a read asked before it
-     *  is no news of that id. */
-    private var taken = 0
-    private val takenAt = mutableMapOf<String, Int>()
-
     /** The viewings of the title the page shows, and of a show's episodes
      *  (6.C27); null until chino-api has said, and where it has no answer. */
     private val _viewings = MutableStateFlow<TitleViewings?>(null)
@@ -271,11 +256,12 @@ class DetailScreenModel(
     }
 
     /**
-     * Shows [id] as [watched] at once and sends [write] after those it has to
-     * follow ([cloud.nalet.chino.mobile.data.MarkOrder]), for the account signed in as it is pressed; then
-     * [answered]. Once [id] has no write left, it shows what the server has:
-     * a write that failed is taken back. A press is sent though the screen is
-     * left while it waits; [answered] is not called then.
+     * Shows [id] as [watched] at once and sends [write] in its turn
+     * ([cloud.nalet.chino.mobile.data.MarkOrder]), for the account signed in
+     * as it is pressed; then [answered]. Once no write for [id] is left, it
+     * shows what the server has: a write that failed is taken back. A press
+     * is sent though the screen is left while it waits; [answered] is not
+     * called then.
      */
     private fun writeMark(
         id: String,
@@ -283,29 +269,23 @@ class DetailScreenModel(
         write: suspend () -> Unit,
         answered: (Result<Unit>) -> Unit,
     ) {
-        val writes = markWrites.getOrPut(id) {
-            MarkWrites(if (id == displayItemId) _watchedOverride.value else _episodeWatched.value[id])
+        val page = _state.value as? DetailUiState.Ready
+        val isTitle = id == displayItemId
+        val shown = if (isTitle) {
+            _watchedOverride.value ?: page?.item?.let { it.watchedAt != null }
+        } else {
+            _episodeWatched.value[id]
+                ?: page?.seasons?.flatMap { it.episodes }?.firstOrNull { it.id == id }?.let { it.watchedAt != null }
         }
-        writes.pending++
+        val turn = container.markOrder.take(id, watched, shown, show = if (isTitle) page?.item?.parentId else displayItemId)
         setWatched(id, watched)
         val account = container.accountNow()
-        val item = (_state.value as? DetailUiState.Ready)?.item
-        val turn = container.markOrder.take(id, show = if (id == displayItemId) item?.parentId else displayItemId)
-        // Started at once, so the turn taken is always given back.
+        // Started at once, so the turn taken is always run.
         screenModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val result = withContext(NonCancellable + callsOf(account)) {
-                turn.run { runCatching { write() } }
-            }
-            if (result.isSuccess) {
-                writes.confirmed = watched
-                takenAt[id] = ++taken
-            }
-            if (--writes.pending == 0) {
-                markWrites.remove(id)
-                setWatched(id, writes.confirmed)
-            }
+            val result = withContext(NonCancellable + callsOf(account)) { turn.run(write) }
             ensureActive()
             answered(result)
+            setWatched(id, turn.settledMark())
         }
     }
 
@@ -325,27 +305,18 @@ class DetailScreenModel(
         loadViewings()
         val shown = _state.value as? DetailUiState.Ready ?: return
         if (id != displayItemId || shown.item.kind != "series") return
-        val episodes = shown.seasons.flatMap { it.episodes }.map { it.id }
-        // A row with a write on its way keeps its press, and goes back to the
-        // show's mark should that fail.
-        episodes.forEach { episode ->
-            markWrites[episode]?.let {
-                it.confirmed = watched
-                takenAt[episode] = ++taken
-            }
-        }
-        _episodeWatched.value = _episodeWatched.value +
-            episodes.filterNot { it in markWrites }.associateWith { watched }
+        // A row with a write on its way keeps its press.
+        _episodeWatched.value = _episodeWatched.value + shown.seasons.flatMap { it.episodes }
+            .filterNot { container.markOrder.isOut(it.id) }
+            .associate { it.id to watched }
         refreshJob?.cancel()
         refreshJob = null
         refresh()
     }
 
-    /** [id]'s override; null: as the page read it. */
-    private fun setWatched(id: String, watched: Boolean?) {
+    private fun setWatched(id: String, watched: Boolean) {
         if (id == displayItemId) _watchedOverride.value = watched
-        else if (watched != null) _episodeWatched.value = _episodeWatched.value + (id to watched)
-        else _episodeWatched.value = _episodeWatched.value - id
+        else _episodeWatched.value = _episodeWatched.value + (id to watched)
     }
 
     private fun Throwable.refusesTheDay(): Boolean =
@@ -467,7 +438,7 @@ class DetailScreenModel(
         if (refreshJob?.isActive == true) return
         val watchedBefore = _watchedOverride.value
         val episodesBefore = _episodeWatched.value
-        val takenBefore = taken
+        val asked = container.markOrder.stamp()
         refreshJob = screenModelScope.launch {
             val fresh = try {
                 fetch(similar = shown.similar, keptSeasons = shown.seasons)
@@ -478,18 +449,16 @@ class DetailScreenModel(
             }
             _state.value = fresh
             loadViewings()
-            // A write still out goes back to what was just read, unless one
-            // has been taken since it was asked for.
-            markWrites.forEach { (id, writes) ->
-                val read = id == displayItemId || fresh.seasons !== shown.seasons
-                if (read && (takenAt[id] ?: 0) <= takenBefore) writes.confirmed = null
-            }
-            if (displayItemId !in markWrites && _watchedOverride.value == watchedBefore) _watchedOverride.value = null
+            // What a write still out goes back to is what was just read.
+            val order = container.markOrder
+            order.read(fresh.item.id, fresh.item.watchedAt != null, asked)
+            if (!order.isOut(displayItemId) && _watchedOverride.value == watchedBefore) _watchedOverride.value = null
             // Where the episodes couldn't be read, the rows kept are the old
             // answer's: the marks made here stay on them.
             if (fresh.seasons !== shown.seasons) {
+                fresh.seasons.flatMap { it.episodes }.forEach { order.read(it.id, it.watchedAt != null, asked) }
                 _episodeWatched.value = _episodeWatched.value.filter { (id, watched) ->
-                    id in markWrites || episodesBefore[id] != watched
+                    order.isOut(id) || episodesBefore[id] != watched
                 }
             }
         }

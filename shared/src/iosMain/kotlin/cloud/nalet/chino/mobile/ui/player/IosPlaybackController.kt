@@ -253,7 +253,7 @@ internal class IosPlaybackController(
             container.appScope.launch {
                 runCatching {
                     val bearer = ownBearer() ?: return@launch
-                    api.postWatched(itemId, bearer)
+                    container.markOrder.write(itemId) { api.postWatched(itemId, bearer) }
                 }
             }
             event("mark_watched", mapOf("at" to (s.positionMs / 1000).toString(), "via" to if (credits) "credits" else "p95"))

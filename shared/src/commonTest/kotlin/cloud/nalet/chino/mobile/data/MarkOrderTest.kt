@@ -12,15 +12,15 @@ import kotlin.test.assertEquals
 class MarkOrderTest {
     @Test
     fun issue108_aShowsAndItsEpisodesWritesKeepPressOrderAndNoOthersWait() = runTest {
-        val order = MarkOrder()
+        val order = MarkOrder { "viewer" }
         val sent = mutableListOf<String>()
         val answered = CompletableDeferred<Unit>()
         val presses = listOf(
-            order.take("ep1", "show") to "ep1",
-            order.take("show") to "show",
-            order.take("ep2", "show") to "ep2",
-            order.take("ep3", "other") to "ep3",
-            order.take("film") to "film",
+            order.take("ep1", true, show = "show") to "ep1",
+            order.take("show", true) to "show",
+            order.take("ep2", true, show = "show") to "ep2",
+            order.take("ep3", true, show = "other") to "ep3",
+            order.take("film", true) to "film",
         ).map { (turn, name) ->
             launch(start = CoroutineStart.UNDISPATCHED) {
                 turn.run {
