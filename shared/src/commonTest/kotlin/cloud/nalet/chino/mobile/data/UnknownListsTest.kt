@@ -114,6 +114,20 @@ class UnknownListsTest {
     }
 
     @Test
+    fun issue112AReadAskedAfterATakenPressIsTheOneThatShows() = runTest(dispatcher) {
+        val lists = repository()
+        lists.setMembership("film", "later", true)
+        advanceUntilIdle()
+        verdicts[0].complete(true)
+        advanceUntilIdle()
+        // Taken out of "later" elsewhere since.
+        memberOf = listOf("old")
+        lists.read()
+
+        assertEquals(setOf("old"), lists.membershipsFor("film"))
+    }
+
+    @Test
     fun issue112ARefusedPressAfterATakenOneLeavesTheTakenOneThroughAStaleRead() = runTest(dispatcher) {
         val lists = repository()
         held = CompletableDeferred()

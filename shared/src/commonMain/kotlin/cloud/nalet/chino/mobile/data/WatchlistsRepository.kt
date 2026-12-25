@@ -50,9 +50,10 @@ class WatchlistsRepository(
         val listsLoaded: Boolean = false,
         val memberships: Map<String, Set<String>> = emptyMap(),
         /** The titles in [memberships], or pressed on, whose lists were not
-         *  read yet: each with the lists the server took a press for. What
-         *  else it has them in is still to be read. */
-        val unread: Map<String, Set<String>> = emptyMap(),
+         *  read yet: each with the lists the server took a press for, each
+         *  with a mark new for every press taken. What else it has them in
+         *  is still to be read. */
+        val unread: Map<String, Map<String, Any>> = emptyMap(),
         /** The title and list pairs with writes not answered yet. */
         val out: Map<Pair<String, String>, OutWrites> = emptyMap(),
         /** Those of [out] whose counts were read from the server since. */
@@ -116,8 +117,8 @@ class WatchlistsRepository(
      *
      *  The fold is NON-clobbering: what a [setMembership] said of a list
      *  before the answer came (open the sheet → tap a list fast) - a write
-     *  still out, or one the server took - stands over the fetched (maybe
-     *  stale) set. Every other list is as fetched. */
+     *  still out, or one the server took since this was asked - stands over
+     *  the fetched (stale) set. Every other list is as fetched. */
     suspend fun warmMemberships(ids: List<String>) {
         val account = accountNow.value
         val known = kept.of(account)
@@ -128,22 +129,26 @@ class WatchlistsRepository(
                 val read = missing.associateWith { fetched[it]?.toSet() ?: emptySet() }
                 val folded = read.mapValues { (item, lists) ->
                     val shown = now.memberships[item]
-                    val taken = now.unread[item]
                     // Read by another call meanwhile.
-                    if (shown != null && taken == null) return@mapValues shown
-                    val pressed = taken.orEmpty() + now.out.keys.filter { it.first == item }.map { it.second }
+                    if (shown != null && item !in now.unread) return@mapValues shown
+                    val pressed = now.takenSince(known, item) + now.out.keys.filter { it.first == item }.map { it.second }
                     lists - pressed + shown.orEmpty().intersect(pressed)
                 }
                 now.copy(
                     memberships = now.memberships + folded,
                     unread = now.unread - read.keys,
                     out = now.out.read { (item, list) ->
-                        read[item]?.contains(list).takeUnless { list in now.unread[item].orEmpty() }
+                        read[item]?.contains(list).takeUnless { list in now.takenSince(known, item) }
                     },
                 )
             }
         }
     }
+
+    /** The lists of the unread [itemId] the server took a press for since
+     *  [asked]: a read asked then may not have them yet. */
+    private fun Lists.takenSince(asked: Lists, itemId: String): Set<String> =
+        unread[itemId].orEmpty().filter { (list, mark) -> asked.unread[itemId]?.get(list) !== mark }.keys
 
     /** Optimistically toggles [itemId]'s membership in [listId], updating both
      *  the membership cache and the list's item count, then writes through.
@@ -165,7 +170,7 @@ class WatchlistsRepository(
         kept.change(account) { now ->
             val out = now.out.pressed(pair, listId in now.memberships[itemId].orEmpty(), fresh)
             entry = out.getValue(pair).entry
-            val unread = if (itemId in now.memberships) now.unread else mapOf(itemId to emptySet<String>()) + now.unread
+            val unread = if (itemId in now.memberships) now.unread else mapOf(itemId to emptyMap<String, Any>()) + now.unread
             now.copy(out = out, unread = unread).with(itemId, listId, present)
         }
         write.start()
@@ -179,7 +184,7 @@ class WatchlistsRepository(
             recount = false
             val left = now.out[pair]?.answered(entry, present, took) ?: return@change now
             val before = now.unread[pair.first]
-            val unread = if (took && before != null) now.unread + (pair.first to before + pair.second) else now.unread
+            val unread = if (took && before != null) now.unread + (pair.first to before + (pair.second to Any())) else now.unread
             if (left.count > 0) return@change now.copy(out = now.out + (pair to left), unread = unread)
             recount = pair in now.recounted
             val done = now.copy(out = now.out - pair, recounted = now.recounted - pair, unread = unread)
@@ -249,7 +254,7 @@ class WatchlistsRepository(
             now.copy(
                 lists = now.lists.filterNot { it.id == listId },
                 memberships = now.memberships.mapValues { (_, set) -> set - listId },
-                unread = now.unread.mapValues { (_, set) -> set - listId },
+                unread = now.unread.mapValues { (_, taken) -> taken - listId },
                 // A write still out for it has nothing left to show.
                 out = now.out.filterKeys { it.second != listId },
             )
