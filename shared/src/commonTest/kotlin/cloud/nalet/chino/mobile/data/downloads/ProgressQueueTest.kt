@@ -1,5 +1,6 @@
 package cloud.nalet.chino.mobile.data.downloads
 
+import cloud.nalet.chino.mobile.data.MarkOrder
 import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.api.FakeServer
 import cloud.nalet.chino.mobile.data.api.ProgressBody
@@ -8,7 +9,12 @@ import cloud.nalet.chino.mobile.data.api.respondText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import kotlinx.io.IOException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
@@ -236,7 +242,7 @@ class ProgressSyncTest {
         account = { account },
         server = { SERVER },
         scope = this,
-        postWatched = { id, bearer, playedMsAgo, _ -> server.api.postWatched(id, bearer, playedMsAgo) },
+        postWatched = { id, bearer, playedMsAgo -> server.api.postWatched(id, bearer, playedMsAgo) },
         // The bearer of the account asked about, while it is signed in.
         bearerOf = { id -> "token-of-$id".takeIf { account == id } },
         onPhone = { _, itemId -> onPhone(itemId) },
@@ -273,6 +279,32 @@ class ProgressSyncTest {
         assertFalse(posted.any { it.second.dismiss })
         assertFalse(sync(store).hasUnsent("film"))
         assertFalse(sync(store).hasPending())
+    }
+
+    @Test
+    fun issue114_aPlayersMarkStoppedBeforeItIsSentGivesUpItsTurn() = runTest {
+        val order = MarkOrder { "anna" }
+        val job = Job()
+        val s = ProgressSync(
+            queue = ProgressQueue(JsonBookStore()),
+            post = { _, _, _ -> },
+            account = { "anna" },
+            server = { SERVER },
+            scope = CoroutineScope(StandardTestDispatcher(testScheduler) + job),
+            order = order,
+            bearerOf = { awaitCancellation() },
+        )
+        // Stopped while its token is asked for.
+        s.markWatched("episode", openedFor = "anna", showId = "show")
+        runCurrent()
+        assertEquals(1, order.pending)
+        job.cancel()
+        runCurrent()
+        assertEquals(0, order.pending)
+        // Stopped before it started.
+        s.markWatched("episode", openedFor = "anna", showId = "show")
+        runCurrent()
+        assertEquals(0, order.pending)
     }
 
     @Test
