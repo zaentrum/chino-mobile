@@ -250,12 +250,15 @@ internal class IosPlaybackController(
         val credits = inCredits(state.segments, s.positionMs)
         if (state.mode.watched && !markedWatched && started && s.playing && reachedWatched(s.positionMs, dur, credits)) {
             markedWatched = true
+            // Its turn now, before the token is asked for: one still to renew
+            // does not lose it its place.
+            val turn = container.markOrder.take(itemId, watched = true, show = state.showId)
             container.appScope.launch {
                 runCatching {
                     val bearer = ownBearer() ?: return@launch
-                    container.markOrder.write(itemId) { api.postWatched(itemId, bearer) }
+                    turn.run { api.postWatched(itemId, bearer) }
                 }
-            }
+            }.invokeOnCompletion { turn.release() }
             event("mark_watched", mapOf("at" to (s.positionMs / 1000).toString(), "via" to if (credits) "credits" else "p95"))
         }
         val now = currentTimeMillis()

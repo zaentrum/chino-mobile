@@ -38,13 +38,17 @@ class MarkOrder(
 
     internal val pending: Int get() = state.value.out.size
 
+    /** Those of [pending] that wait for one taken before them. */
+    internal val waiting: Int get() = state.value.out.count { turn -> turn.before.any { !it.done.isCompleted } }
+
     private fun key(id: String) = "${account()}/$id"
 
     /**
      * A press's place, taken as it is pressed: the title [id] to be marked
      * [watched] or not, an episode's with its show's id [show]. [shown]: the
      * mark the presser showed before, which counts where no write is out;
-     * null where it showed none. A turn taken has to be [Turn.run].
+     * null where it showed none. A turn taken has to be [Turn.run], or
+     * [Turn.release]d.
      */
     fun take(id: String, watched: Boolean, shown: Boolean? = null, show: String? = null): Turn {
         val key = key(id)
@@ -60,10 +64,6 @@ class MarkOrder(
         }
         return turn!!
     }
-
-    /** [write], a mark nobody pressed on a screen (the player's), in its turn. */
-    suspend fun <T> write(id: String, watched: Boolean = true, write: suspend () -> T): T =
-        take(id, watched).run(write).getOrThrow()
 
     /** A write for [id] is out. */
     fun isOut(id: String): Boolean = key(id) in state.value.titles
@@ -90,10 +90,10 @@ class MarkOrder(
         internal val key: String,
         internal val show: String?,
         private val watched: Boolean,
-        private val before: List<Turn>,
+        internal val before: List<Turn>,
         private val settled: CompletableDeferred<Boolean?>,
     ) {
-        private val done = CompletableDeferred<Unit>()
+        internal val done = CompletableDeferred<Unit>()
 
         /** [write], once the writes it comes after are through. */
         suspend fun <T> run(write: suspend () -> T): Result<T> =
@@ -103,6 +103,10 @@ class MarkOrder(
             } finally {
                 leave()
             }
+
+        /** Gives the turn up where nothing is written in it; after [run],
+         *  or a second time, it does nothing. */
+        fun release() = leave()
 
         /** What the server last had of the title, once no write for it is
          *  out: what a screen then shows. */

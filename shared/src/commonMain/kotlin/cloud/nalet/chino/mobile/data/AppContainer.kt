@@ -814,9 +814,8 @@ class AppContainer(
             account = { accountStore.snapshotBlocking().activeAccount?.id },
             server = { serverBase },
             scope = appScope,
-            postWatched = { id, bearer, playedMsAgo ->
-                markOrder.write(id) { chinoApi.postWatched(id, bearer, playedMsAgo) }
-            },
+            order = markOrder,
+            postWatched = { id, bearer, playedMsAgo -> chinoApi.postWatched(id, bearer, playedMsAgo) },
             // The token of the account signed in now, renewed if it must be -
             // and only while it is still the one asked about.
             bearerOf = ::bearerWhileActive,

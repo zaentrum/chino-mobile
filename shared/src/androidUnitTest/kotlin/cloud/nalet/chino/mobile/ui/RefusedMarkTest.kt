@@ -24,6 +24,7 @@ import cloud.nalet.chino.mobile.ui.home.HomeSectionModel
 import cloud.nalet.chino.mobile.ui.home.HomeUiState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -93,10 +94,18 @@ class RefusedMarkTest {
 
     private fun at(id: String) = if (id in marked) ""","watched_at":"2026-11-05T12:00:00Z"""" else ""
 
+    /** The renewals the sign-in service was asked for. */
+    private val renewals = AtomicInteger()
+
     private val web = MockWebServer().apply {
         dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.requestUrl!!.encodedPath
+                if (path == "/token") {
+                    renewals.incrementAndGet()
+                    gates["token"]?.await(3 * WAIT_MS, TimeUnit.MILLISECONDS)
+                    return json("""{"access_token":"tok-anna","refresh_token":"refresh-anna","expires_in":300}""")
+                }
                 if (path.endsWith("/watched")) {
                     val id = path.removeSuffix("/watched").substringAfterLast('/')
                     val name = "${request.method} $id"
@@ -165,8 +174,12 @@ class RefusedMarkTest {
 
     private val c: AppContainer by lazy {
         runBlocking {
-            PlatformServerConfigStoreFactory(app).create()
-                .save(ServerConfig(baseUrl = web.url("/api/").toString(), issuer = web.url("/auth").toString(), clientId = "chino"))
+            PlatformServerConfigStoreFactory(app).create().save(
+                ServerConfig(
+                    baseUrl = web.url("/api/").toString(), issuer = web.url("/auth").toString(), clientId = "chino",
+                    tokenEndpoint = web.url("/token").toString(), userinfoEndpoint = web.url("/userinfo").toString(),
+                ),
+            )
             val kept = PlatformAccountStoreFactory(app).create()
             kept.snapshotBlocking().accounts.forEach { kept.remove(it.id) }
             kept.addOrUpdate(account("ben"))
@@ -550,6 +563,122 @@ class RefusedMarkTest {
         gates.getValue("DELETE film").countDown()
         waitFor { applied.size == 2 }
         assertEquals(listOf("DELETE film", "POST film"), applied.toList())
+    }
+
+    @Test
+    fun issue114_anUnmarkOfTheShowFollowsThePlayersMarkStillOut() {
+        marked += listOf("show", "ep2")
+        hold("POST ep1")
+        val page = title("show")
+        c.progressSync.markWatched("ep1", showId = "show")
+        waitFor { writes.size == 1 }
+        page.pressTitle()
+        assertEquals(1, c.markOrder.waiting)
+        gates.getValue("POST ep1").countDown()
+        waitFor { applied.size == 2 && c.markOrder.pending == 0 }
+        assertEquals(listOf("POST ep1", "DELETE show"), applied.toList())
+        assertEquals(false, "ep1" in marked)
+    }
+
+    @Test
+    fun issue114_thePlayersMarkFollowsAnUnmarkOfTheShowStillOut() {
+        marked += listOf("show", "ep1", "ep2")
+        hold("DELETE show")
+        title("show").pressTitle()
+        waitFor { writes.size == 1 }
+        c.progressSync.markWatched("ep1", showId = "show")
+        waitFor { c.markOrder.pending == 2 }
+        assertEquals(1, c.markOrder.waiting)
+        gates.getValue("DELETE show").countDown()
+        waitFor { applied.size == 2 && c.markOrder.pending == 0 }
+        assertEquals(listOf("DELETE show", "POST ep1"), applied.toList())
+        assertEquals(true, "ep1" in marked)
+    }
+
+    @Test
+    fun issue114_aShowsUnmarkWaitingForThePlayersMarkGoesForItsAccount() {
+        marked += "show"
+        hold("POST ep1")
+        val page = title("show")
+        c.progressSync.markWatched("ep1", showId = "show")
+        waitFor { writes.size == 1 }
+        page.pressTitle()
+        assertEquals(1, c.markOrder.waiting)
+        runBlocking { c.accountStore.setActive("ben") }
+        gates.getValue("POST ep1").countDown()
+        waitFor { applied.size == 2 && c.markOrder.pending == 0 }
+        assertEquals(listOf("POST ep1 tok-anna", "DELETE show tok-anna"), writes.toList())
+        assertEquals(listOf("POST ep1", "DELETE show"), applied.toList())
+    }
+
+    @Test
+    fun issue114_anotherAccountsUnmarkOfTheShowDoesNotWaitForThePlayersMark() {
+        marked += "show"
+        hold("POST ep1")
+        c.progressSync.markWatched("ep1", showId = "show")
+        waitFor { writes.size == 1 }
+        runBlocking { c.accountStore.setActive("ben") }
+        title("show").pressTitle()
+        assertEquals(0, c.markOrder.waiting)
+        waitFor { applied.toList() == listOf("DELETE show") }
+    }
+
+    @Test
+    fun issue114_anUnmarkOfTheShowFollowsAKeptMarkOnItsWay() {
+        marked += "show"
+        // No answer for the player's mark: kept, and sent later.
+        refused = setOf("POST ep1 1")
+        val page = title("show")
+        c.progressSync.markWatched("ep1", showId = "show")
+        waitFor { runBlocking { c.progressSync.hasPending() } }
+        hold("POST ep1")
+        val flush = c.appScope.launch { c.progressSync.flush() }
+        waitFor { writes.size == 2 }
+        page.pressTitle()
+        assertEquals(1, c.markOrder.waiting)
+        gates.getValue("POST ep1").countDown()
+        waitFor { flush.isCompleted && applied.size == 2 && c.markOrder.pending == 0 }
+        assertEquals(listOf("POST ep1", "DELETE show"), applied.toList())
+        assertEquals(false, "ep1" in marked)
+    }
+
+    /** Anna's token runs out; the sign-in service renews it once the gate
+     *  "token" opens. */
+    private fun tokenRunsOut() {
+        hold("token")
+        runBlocking {
+            c.accountStore.addOrUpdate(account("anna").copy(accessToken = "tok-old", refreshToken = "refresh-anna", expiresAtEpochMillis = 0))
+        }
+    }
+
+    @Test
+    fun issue114_anUnmarkOfTheShowFollowsThePlayersMarkStillRenewingItsToken() {
+        marked += "show"
+        val page = title("show")
+        tokenRunsOut()
+        c.progressSync.markWatched("ep1", openedFor = "anna", showId = "show")
+        waitFor { renewals.get() == 1 }
+        page.pressTitle()
+        assertEquals(1, c.markOrder.waiting)
+        gates.getValue("token").countDown()
+        waitFor { applied.size == 2 && c.markOrder.pending == 0 }
+        assertEquals(listOf("POST ep1", "DELETE show"), applied.toList())
+        assertEquals(false, "ep1" in marked)
+    }
+
+    @Test
+    fun issue114_aPlayersMarkGivenUpAfterASwitchHoldsNothingUp() {
+        marked += "show"
+        val page = title("show")
+        tokenRunsOut()
+        c.progressSync.markWatched("ep1", openedFor = "anna", showId = "show")
+        waitFor { renewals.get() == 1 }
+        page.pressTitle()
+        // Switched while the token renews: the player's mark is not sent.
+        runBlocking { c.accountStore.setActive("ben") }
+        gates.getValue("token").countDown()
+        waitFor { applied.size == 1 && c.markOrder.pending == 0 }
+        assertEquals(listOf("DELETE show tok-anna"), writes.toList())
     }
 
     /** Holds the next [reads] answers of [path]. */

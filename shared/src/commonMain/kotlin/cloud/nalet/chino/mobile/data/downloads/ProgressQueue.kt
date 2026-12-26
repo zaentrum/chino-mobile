@@ -1,6 +1,7 @@
 package cloud.nalet.chino.mobile.data.downloads
 
 import cloud.nalet.chino.mobile.currentTimeMillis
+import cloud.nalet.chino.mobile.data.MarkOrder
 import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.api.ProgressBody
 import cloud.nalet.chino.mobile.data.api.callsOf
@@ -43,6 +44,8 @@ data class WatchedMark(
     @SerialName("item_id") val itemId: String,
     @SerialName("at") val atMs: Long,
     val attempts: Int = 0,
+    /** An episode's show: the mark is sent in turn with the show's. */
+    @SerialName("show_id") val showId: String? = null,
 ) {
     fun sameTitle(other: WatchedMark): Boolean =
         lowerHost(server) == lowerHost(other.server) && accountId == other.accountId && itemId == other.itemId
@@ -326,6 +329,8 @@ class ProgressSync(
     /** POSTs a watched mark, with [bearer] where given, and - one sent from
      *  the queue - its age ([playedMsAgo]). */
     private val postWatched: suspend (itemId: String, bearer: String?, playedMsAgo: Long?) -> Unit = { _, _, _ -> },
+    /** The order a watched mark takes its turn in, with the screens' marks. */
+    private val order: MarkOrder = MarkOrder { null },
     /** The bearer of [accountId] while it is the account signed in now; null
      *  once another is (a flush for it then stops). */
     private val bearerOf: suspend (accountId: String) -> String? = { null },
@@ -370,17 +375,33 @@ class ProgressSync(
     }
 
     /** Marks [itemId] watched, in the app's scope: kept and sent later when
-     *  the server cannot be reached. [openedFor]: as for [save]. */
-    fun markWatched(itemId: String, openedFor: String? = null) {
-        scope.launch { runCatching { markWatchedNow(itemId, openedFor) } }
+     *  the server cannot be reached. [openedFor]: as for [save]; [showId]: an
+     *  episode's show. The mark takes its turn ([MarkOrder]) here, as it is
+     *  made: a token still to renew does not lose it its place. */
+    fun markWatched(itemId: String, openedFor: String? = null, showId: String? = null) {
+        val turn = turnOf(itemId, showId)
+        // Given up however the job ends, one that never started too.
+        scope.launch { runCatching { markInTurn(turn, itemId, openedFor, showId) } }
+            .invokeOnCompletion { turn.release() }
     }
 
-    suspend fun markWatchedNow(itemId: String, openedFor: String? = null): SendOutcome? {
+    suspend fun markWatchedNow(itemId: String, openedFor: String? = null, showId: String? = null): SendOutcome? {
+        val turn = turnOf(itemId, showId)
+        return try {
+            markInTurn(turn, itemId, openedFor, showId)
+        } finally {
+            turn.release()
+        }
+    }
+
+    private fun turnOf(itemId: String, showId: String?) = order.take(itemId, watched = true, show = showId)
+
+    private suspend fun markInTurn(turn: MarkOrder.Turn, itemId: String, openedFor: String?, showId: String?): SendOutcome? {
         val accountId = account() ?: return null
         if (openedFor != null && accountId != openedFor) return null
         val bearer = openedFor?.let { ownBearer(it) ?: return null }?.value
-        val m = WatchedMark(server(), accountId, itemId, now())
-        val outcome = sendWatched(m, bearer = bearer, queued = false)
+        val m = WatchedMark(server(), accountId, itemId, now(), showId = showId)
+        val outcome = sendWatched(m, turn, bearer = bearer, queued = false)
         if (outcome == SendOutcome.Retry || outcome == SendOutcome.Wait) {
             if (queue.enqueueWatched(m)) onQueued()
         }
@@ -397,7 +418,7 @@ class ProgressSync(
             server(),
             accountId,
             send = { send(it, bearer, queued = true) },
-            sendWatched = { sendWatched(it, bearer, queued = true) },
+            sendWatched = { sendWatched(it, turnOf(it.itemId, it.showId), bearer, queued = true) },
         )
     }
 
@@ -507,11 +528,11 @@ class ProgressSync(
         sendOutcomeOf(e)
     }
 
-    private suspend fun sendWatched(m: WatchedMark, bearer: String?, queued: Boolean): SendOutcome = try {
+    private suspend fun sendWatched(m: WatchedMark, turn: MarkOrder.Turn, bearer: String?, queued: Boolean): SendOutcome = try {
         // A queued mark goes with its age, as a queued position does: the
         // server marks it watched when it was finished.
         withContext(callsOf(m.accountId)) {
-            postWatched(m.itemId, bearer, if (queued) (now() - m.atMs).coerceAtLeast(0L) else null)
+            turn.run { postWatched(m.itemId, bearer, if (queued) (now() - m.atMs).coerceAtLeast(0L) else null) }.getOrThrow()
         }
         onReach(true)
         SendOutcome.Sent
@@ -521,6 +542,9 @@ class ProgressSync(
         reachOf(e)
         if (e.isNotThere()) onRefused(m.accountId, m.itemId)
         sendOutcomeOf(e)
+    } finally {
+        // Cancelled before it could run.
+        turn.release()
     }
 
     private fun Exception.isNotThere(): Boolean = this is ApiStatusException && (status == 404 || status == 410)
