@@ -115,6 +115,8 @@ class RefusedMarkTest {
                     "/api/v1/me/stream-token" -> json("""{"stream_token":"tok","expires_at":"2099-01-01T00:00:00Z"}""")
                     "/api/v1/me/continue-watching" -> json("""{"items":[]}""")
                     "/api/v1/genres" -> json("""{"genres":[]}""")
+                    // A server with dated viewings.
+                    "/api/v1/me/viewings/months" -> json("""{"months":[]}""")
                     "/api/v1/items" -> {
                         val film = """{"id":"film","title":"Paper Tide","type":"movie"${at("film")}}"""
                         val url = request.requestUrl!!

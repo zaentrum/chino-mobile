@@ -83,6 +83,8 @@ class MarkShowDrawnTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 return when (request.requestUrl?.encodedPath) {
                     "/api/config" -> json("""{"product":"chino","features":{}}""")
+                    // A server with dated viewings: it marks a show's episodes with it.
+                    "/api/v1/me/viewings/months" -> json("""{"months":[]}""")
                     "/api/v1/me/stream-token" -> json("""{"stream_token":"tok","expires_at":"2099-01-01T00:00:00Z"}""")
                     "/api/v1/items/show" -> json("""{"id":"show","title":"Demo Show","type":"series"${watchedAt()}}""")
                     "/api/v1/series/show/episodes" -> if (episodesDown && writes.get() > 0) {
@@ -174,6 +176,8 @@ class MarkShowDrawnTest {
 
     /** Presses the show's control, the first on the page, and answers "today". */
     private fun markShow(control: String = "mark as watched") {
+        // "mark again" shows once the server has said it keeps dated viewings.
+        waitUntil { compose.onAllNodes(hasContentDescription(control)).fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodes(hasContentDescription(control))[0].performScrollTo().performClick()
         waitUntil { shownText("When did you watch it?") }
         compose.onNode(hasText("mark as watched")).performClick()

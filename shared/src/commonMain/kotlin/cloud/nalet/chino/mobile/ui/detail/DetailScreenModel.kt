@@ -132,6 +132,9 @@ class DetailScreenModel(
         // "in >=1 list" without the user opening the sheet first.
         screenModelScope.launch { container.watchlists.warmLists() }
         screenModelScope.launch { container.watchlists.warmMemberships(listOf(itemId)) }
+        // Whether the server keeps dated viewings, asked where it hasn't said:
+        // "mark again" is offered only once it did.
+        screenModelScope.launch { container.datedViewings.check() }
         load()
     }
 
@@ -191,13 +194,13 @@ class DetailScreenModel(
     val markAsk: StateFlow<MarkAsk?> = _markAsk.asStateFlow()
 
     /** Real watched TOGGLE for the detail item. Mirrors chino-web's
-     *  useWatchedToggle: DELETE to un-mark; marking asks the day first
-     *  ([markWatched]). Flips the local override optimistically so the
-     *  Eye/Check button reflects the tap immediately; a write that fails is
-     *  taken back ([writeMark]). */
+     *  useWatchedToggle: DELETE to un-mark; marking asks the day first where
+     *  the server keeps one ([markAsWatched]). Flips the local override
+     *  optimistically so the Eye/Check button reflects the tap immediately; a
+     *  write that fails is taken back ([writeMark]). */
     fun toggleWatched(currentlyWatched: Boolean) {
         if (!currentlyWatched) {
-            _markAsk.value = MarkAsk(displayItemId)
+            markAsWatched(displayItemId)
             return
         }
         val id = displayItemId
@@ -207,13 +210,15 @@ class DetailScreenModel(
     }
 
     /** "mark again" on the marked title: the same question as a first mark. */
-    fun markAgain() {
-        _markAsk.value = MarkAsk(displayItemId)
-    }
+    fun markAgain() = askAgain(displayItemId)
 
     /** "mark again" on a marked episode row. */
-    fun markEpisodeAgain(episodeId: String) {
-        _markAsk.value = MarkAsk(episodeId)
+    fun markEpisodeAgain(episodeId: String) = askAgain(episodeId)
+
+    /** A server without dated viewings replaces the date of a title marked
+     *  again: nothing is asked of it, nor of one that hasn't said. */
+    private fun askAgain(id: String) {
+        if (container.datedViewings.kept.value == true) _markAsk.value = MarkAsk(id)
     }
 
     /** Per-episode watched toggle for the series episode list. Same
@@ -221,11 +226,43 @@ class DetailScreenModel(
      *  back on failure. Mirrors chino-web's EpisodeRow. */
     fun toggleEpisodeWatched(episodeId: String, currentlyWatched: Boolean) {
         if (!currentlyWatched) {
-            _markAsk.value = MarkAsk(episodeId)
+            markAsWatched(episodeId)
             return
         }
         writeMark(episodeId, watched = false, write = { container.chinoApi.deleteWatched(episodeId) }) { result ->
             if (result.isSuccess) loadViewings()
+        }
+    }
+
+    /** The titles pressed to be marked while the server was being asked. */
+    private val deciding = mutableSetOf<String>()
+
+    /**
+     * [id] pressed to be marked as watched. A server with dated viewings asks
+     * the day (16.C30). One without them would record today whatever day was
+     * chosen, so the mark goes at once, with no day; so does it where the
+     * server, asked now, still doesn't say. For the account that pressed.
+     */
+    private fun markAsWatched(id: String) {
+        if (container.datedViewings.kept.value == true) {
+            _markAsk.value = MarkAsk(id)
+            return
+        }
+        if (!deciding.add(id)) return
+        val account = container.accountNow()
+        // At once where the server has said; a press is kept though the
+        // screen is left while the server is asked.
+        screenModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val kept = withContext(NonCancellable + callsOf(account)) { container.datedViewings.check() }
+            deciding.remove(id)
+            if (container.accountNow() != account) return@launch
+            if (kept == true) {
+                _markAsk.value = MarkAsk(id)
+            } else {
+                writeMark(id, watched = true, write = { container.chinoApi.postWatched(id) }) { result ->
+                    if (result.isSuccess) marked(id, watched = true)
+                }
+            }
         }
     }
 
@@ -296,19 +333,22 @@ class DetailScreenModel(
 
     /**
      * chino-api has written a mark, or taken one off, for [id]. A show's is
-     * its episodes' too (6.C28): their rows take it at once, and the page is
-     * asked for again, for the checks, where the rows and the first button
-     * resume, and the viewings. A refresh already under way may have been
-     * answered before the write, so it is dropped.
+     * its episodes' too (6.C28) where the server keeps dated viewings: their
+     * rows take it at once. A server without them marks the show alone, and
+     * the rows stay. The page is asked for again, for the checks, where the
+     * rows and the first button resume, and the viewings. A refresh already
+     * under way may have been answered before the write, so it is dropped.
      */
     private fun marked(id: String, watched: Boolean) {
         loadViewings()
         val shown = _state.value as? DetailUiState.Ready ?: return
         if (id != displayItemId || shown.item.kind != "series") return
-        // A row with a write on its way keeps its press.
-        _episodeWatched.value = _episodeWatched.value + shown.seasons.flatMap { it.episodes }
-            .filterNot { container.markOrder.isOut(it.id) }
-            .associate { it.id to watched }
+        if (container.datedViewings.kept.value == true) {
+            // A row with a write on its way keeps its press.
+            _episodeWatched.value = _episodeWatched.value + shown.seasons.flatMap { it.episodes }
+                .filterNot { container.markOrder.isOut(it.id) }
+                .associate { it.id to watched }
+        }
         refreshJob?.cancel()
         refreshJob = null
         refresh()

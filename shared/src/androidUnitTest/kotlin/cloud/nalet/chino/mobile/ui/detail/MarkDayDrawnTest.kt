@@ -80,6 +80,8 @@ class MarkDayDrawnTest {
                 return when {
                     path == "/api/config" -> json("""{"product":"chino","features":{}}""")
                     path == "/api/v1/me/stream-token" -> json("""{"stream_token":"tok","expires_at":"2099-01-01T00:00:00Z"}""")
+                    // A server with dated viewings.
+                    path == "/api/v1/me/viewings/months" -> json("""{"months":[]}""")
                     path == "/api/v1/items/film" -> json(movie)
                     path == "/api/v1/items/show" -> json("""{"id":"show","title":"Demo Show","type":"series","year":2019}""")
                     path == "/api/v1/series/show/episodes" ->

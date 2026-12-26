@@ -97,6 +97,8 @@ class ViewingsDrawnTest {
                     path == "/api/v1/items/film" -> json(movie)
                     path == "/api/v1/items/show" -> json("""{"id":"show","title":"Demo Show","type":"series","year":2019,"description":"An invented show."}""")
                     path == "/api/v1/series/show/episodes" -> json("""{"seasons":[{"season":1,"episodes":[$episodes]}]}""")
+                    // A server with dated viewings.
+                    path == "/api/v1/me/viewings/months" -> json("""{"months":[]}""")
                     path.endsWith("/viewings") -> {
                         asked += path to url.queryParameter("tz")
                         held?.await(60, TimeUnit.SECONDS)
