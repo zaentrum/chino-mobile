@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cafe.adriel.voyager.core.model.rememberScreenModel
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.core.screen.ScreenKey
 import cafe.adriel.voyager.core.screen.uniqueScreenKey
@@ -163,8 +164,13 @@ class WatchHistoryScreen : Screen {
         // A server without dated viewings has no months to count: its list
         // of titles instead. The months asked for below say whether it has.
         val dated by container.datedViewings.kept.collectAsState()
+        // Opened on a server that said it has none: asked again, it may have
+        // been updated since. Where nothing was said, the months ask.
+        LaunchedEffect(Unit) {
+            if (container.datedViewings.kept.value == false) container.datedViewings.check()
+        }
         if (dated == false) {
-            PlainWatchHistory()
+            PlainWatchHistory(rememberScreenModel { PlainHistoryModel(container) })
             return
         }
 
@@ -176,7 +182,9 @@ class WatchHistoryScreen : Screen {
         // Offered only where the server says it ranks a history. The history
         // by date is read without waiting for that answer.
         val features by container.serverReach.features.collectAsState()
-        val offersMostWatched = features?.historyMostWatched == true
+        // No choice above the page until the server is known to keep dated
+        // viewings: the list without them has none.
+        val offersMostWatched = dated == true && features?.historyMostWatched == true
         val view = if (offersMostWatched) chosenView else HistoryView.ByDate
         LaunchedEffect(Unit) {
             if (container.serverReach.features.value == null) runCatching { container.serverReach.check() }
@@ -451,7 +459,7 @@ class WatchHistoryScreen : Screen {
                     Column {
                         ProfileHeader(onBack = { nav.pop() }, title = WATCH_HISTORY)
                         if (offersMostWatched) HistoryViewChoice(value = view, onChange = { chosenView = it })
-                        HistoryKindChoice(value = kind, onChange = { kind = it })
+                        if (dated == true) HistoryKindChoice(value = kind, onChange = { kind = it })
                         if (view == HistoryView.MostWatched) HistoryPeriodChoice(value = period, onChange = { period = it })
                     }
                 }

@@ -42,7 +42,13 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import android.os.Looper
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.performScrollToIndex
 import org.junit.After
+import org.robolectric.Shadows.shadowOf
+import java.time.Duration
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -83,6 +89,12 @@ class ServerWithoutViewingsDrawnTest {
     @Volatile private var monthsHeld: CountDownLatch? = null
     private val monthsAsked = CopyOnWriteArrayList<String>()
 
+    /** What /api/config says of a ranked history. */
+    @Volatile private var ranks = false
+
+    /** While set, the watched list waits for it. */
+    @Volatile private var listHeld: CountDownLatch? = null
+
     /** The titles marked. The server marks what it is sent, and no more. */
     private val marked = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
@@ -122,7 +134,7 @@ class ServerWithoutViewingsDrawnTest {
                 val who = request.getHeader("Authorization")?.removePrefix("Bearer tok-").orEmpty()
                 paths += path
                 return when {
-                    path == "/api/config" -> json("""{"product":"chino","features":{}}""")
+                    path == "/api/config" -> json("""{"product":"chino","features":{"history_most_watched":$ranks}}""")
                     path == "/api/v1/me/stream-token" -> json("""{"stream_token":"tok","expires_at":"2099-01-01T00:00:00Z"}""")
                     path == "/api/v1/me/viewings/months" -> {
                         monthsAsked += url.query.orEmpty()
@@ -138,6 +150,7 @@ class ServerWithoutViewingsDrawnTest {
                     )
                     path == "/api/v1/me/watched" -> {
                         writes += Sent("GET", path, url.query, "")
+                        listHeld?.await(60, TimeUnit.SECONDS)
                         json("""{"items":[${watched[who].orEmpty().joinToString(",")}]}""")
                     }
                     path == "/api/v1/items/film" -> json("""{"id":"film","title":"Demo Film","type":"movie","year":2019${at("film")}}""")
@@ -170,6 +183,7 @@ class ServerWithoutViewingsDrawnTest {
     fun tearDown() {
         monthsHeld?.countDown()
         rereadHeld?.countDown()
+        listHeld?.countDown()
         web.shutdown()
     }
 
@@ -422,5 +436,149 @@ class ServerWithoutViewingsDrawnTest {
             Thread.sleep(50)
         }
         assertTrue(sent().isEmpty(), "${sent().map { it.path }}")
+    }
+
+    /** Lets [millis] pass for what waits on the main thread. */
+    private fun pass(millis: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(millis))
+
+    private fun open(screen: Screen) {
+        compose.runOnUiThread { nav.replaceAll(screen) }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun issue121_aPressOnASilentServerIsTodaysAfterTwoSeconds() {
+        monthsHeld = CountDownLatch(1)
+        page(DetailScreen("film"))
+        press("mark as watched")
+        pass(1_500)
+        assertTrue(sent().isEmpty(), "sent before the two seconds")
+        pass(600)
+        waitUntil { sent().isNotEmpty() }
+        assertEquals("", sent().single().body)
+        assertTrue(!shownText(ASK))
+    }
+
+    @Test
+    fun issue121_aPressWithTheServersNoWaitsForNothing() {
+        page(DetailScreen("film"))
+        waitForTheWord()
+        // The server says nothing from here on.
+        monthsHeld = CountDownLatch(1)
+        press("mark as watched")
+        waitUntil { sent().isNotEmpty() }
+        assertEquals("/api/v1/me/items/film/watched", sent().single().path)
+        assertEquals(1, monthsAsked.size)
+    }
+
+    @Test
+    fun issue121_aPressIsTodaysWhereThePageWasLeftBeforeTheServersYes() {
+        months = 200
+        monthsHeld = CountDownLatch(1)
+        page(DetailScreen("film"))
+        press("mark as watched")
+        open(Away())
+        monthsHeld!!.countDown()
+        waitUntil { sent().isNotEmpty() }
+        assertEquals("POST", sent().single().method)
+        assertEquals("", sent().single().body)
+    }
+
+    @Test
+    fun issue121_aSecondPressDoesNotTakeTheFirstOnesQuestion() {
+        months = 200
+        monthsHeld = CountDownLatch(1)
+        page(DetailScreen("show"))
+        waitUntil { shownText("Season 1") }
+        compose.onNode(hasText("Season 1")).performScrollTo().performClick()
+        waitUntil { shownText("Second Episode") }
+        // The show's, then the second row's.
+        press("mark as watched")
+        compose.onAllNodes(hasContentDescription("mark as watched"))[2].performScrollTo().performClick()
+        compose.waitForIdle()
+        monthsHeld!!.countDown()
+        waitUntil { shownText(ASK) }
+        compose.onNode(hasText("mark as watched")).performClick()
+        waitUntil { sent().isNotEmpty() && !shownText(ASK) }
+        assertEquals(listOf("/api/v1/me/items/show/watched"), sent().map { it.path })
+    }
+
+    @Test
+    fun issue121_theHistoryOpenedAgainAfterAnUpdateIsByMonth() {
+        page(WatchHistoryScreen())
+        waitUntil { shownText("Demo Film") }
+        months = 200
+        open(WatchHistoryScreen())
+        waitUntil { shownText("Dated Film") }
+        assertEquals(true, container.datedViewings.kept.value)
+    }
+
+    @Test
+    fun issue121_aTitlesPageShownAgainAfterAnUpdateOffersMarkAgain() {
+        marked += "film"
+        page(DetailScreen("film"))
+        waitForTheWord()
+        waitUntil { named("watched") == 1 }
+        assertEquals(0, named("mark again"))
+        months = 200
+        compose.runOnUiThread { nav.push(Away()) }
+        compose.waitForIdle()
+        compose.runOnUiThread { nav.pop() }
+        waitUntil { named("mark again") == 1 }
+    }
+
+    @Test
+    fun issue121_theListStandsWhereItWasLeft() {
+        watched = mapOf(
+            "anna" to (1..60).map {
+                val n = it.toString().padStart(3, '0')
+                """{"id":"m$n","title":"Demo Row $n","type":"movie","year":2019,"watched_at":"2026-11-05T12:00:00Z"}"""
+            },
+        )
+        page(WatchHistoryScreen())
+        waitUntil { shownText("Demo Row 001") }
+        // After the header, the 45th row is at 45.
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(45)
+        waitUntil { shownText("Demo Row 045") }
+        compose.onNode(hasText("Demo Row 045", substring = true)).performClick()
+        compose.waitForIdle()
+        assertTrue(!shownText("Demo Row 045"), "still on the history")
+        // The list is read again on the way back, and not waited for.
+        listHeld = CountDownLatch(1)
+        compose.runOnUiThread { nav.pop() }
+        compose.waitForIdle()
+        compose.onNode(hasText("Demo Row 045", substring = true)).assertIsDisplayed()
+        assertTrue(!shownText("Demo Row 001"))
+        waitUntil { writes.count { it.path == "/api/v1/me/watched" } == 2 }
+    }
+
+    @Test
+    fun issue121_anOlderServerThatRanksOffersNoChoiceAboveItsList() {
+        ranks = true
+        monthsHeld = CountDownLatch(1)
+        page(WatchHistoryScreen())
+        waitUntil { container.serverReach.features.value?.historyMostWatched == true }
+        compose.waitForIdle()
+        fun noChoice() = assertTrue(!shownText("most watched") && !shownText("by date") && !shownText("movies"))
+        noChoice()
+        monthsHeld!!.countDown()
+        waitUntil { shownText("Demo Film") }
+        noChoice()
+    }
+
+    @Test
+    fun issue121_theHistoryHearsTheServerThroughTheAppsOneAnswer() {
+        page(WatchHistoryScreen())
+        waitUntil { shownText("Demo Film") }
+        assertEquals(false, container.datedViewings.kept.value)
+    }
+
+    @Test
+    fun issue121_aTitlesPageHearsTheServerThroughTheAppsOneAnswer() {
+        months = 200
+        marked += "film"
+        page(DetailScreen("film"))
+        waitUntil { named("mark again") == 1 }
+        assertEquals(true, container.datedViewings.kept.value)
     }
 }

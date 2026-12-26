@@ -224,7 +224,10 @@ class RefusedMarkTest {
 
     private fun title(id: String): DetailScreenModel {
         val model = own { DetailScreenModel(c, id) }
-        waitFor { model.state.value is DetailUiState.Ready && model.working() == 0 }
+        // The server's yes is waited for by itself: what a model starts as it
+        // is made runs in another scope than [working] reads, and a press
+        // before the yes asks its day only once the yes is there.
+        waitFor { model.state.value is DetailUiState.Ready && model.working() == 0 && c.datedViewings.kept.value == true }
         return model
     }
 

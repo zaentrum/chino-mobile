@@ -18,7 +18,6 @@ import cloud.nalet.chino.mobile.data.addons.Renewal
 import cloud.nalet.chino.mobile.data.downloads.Reach
 import cloud.nalet.chino.mobile.data.model.acceptLanguage
 import cloud.nalet.chino.mobile.preferredLanguageTags
-import cloud.nalet.chino.mobile.timeZoneId
 import cloud.nalet.chino.mobile.data.api.ChinoApi
 import cloud.nalet.chino.mobile.data.api.HttpClientFactory
 import cloud.nalet.chino.mobile.data.api.callAccountOr
@@ -337,8 +336,9 @@ class AppContainer(
     }
 
     /** Whether the connected server keeps dated viewings: asked of it, by its
-     *  months of the history, and kept for this graph. */
-    val datedViewings: DatedViewings by lazy { DatedViewings { chinoApi.viewingMonths("all", timeZoneId()) } }
+     *  months of the history, and kept for this graph. In UTC, a zone every
+     *  server knows: the months themselves aren't read here. */
+    val datedViewings: DatedViewings by lazy { DatedViewings { chinoApi.viewingMonths("all", "UTC") } }
 
     /** The order watched marks are written in, and what the server last had
      *  of those on their way: every watched write goes through it. A show's

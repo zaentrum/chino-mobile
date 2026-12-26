@@ -25,8 +25,8 @@ import kotlin.test.assertNull
 
 /**
  * #121: the app's graph asks the connected server whether it keeps dated
- * viewings, once in each start: a server updated since is noticed at the next
- * one with the same sign-in, and another server is asked for itself.
+ * viewings, in UTC: a yes stands for that start, a no is asked again, and
+ * another server is asked for itself.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -96,17 +96,37 @@ class DatedViewingsOfAServerTest {
     private fun AppContainer.ask() = runBlocking { datedViewings.check() }
 
     @Test
-    fun issue121_anOlderServerIsAskedOnceForTheMonthsInTheViewersZone() {
+    fun issue121_anOlderServerIsAskedForTheMonthsInUtc() {
         val old = server(404)
         connect(old)
         signedIn()
+        val was = TimeZone.getDefault()
+        try {
+            // A device in a zone of its own.
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kathmandu"))
+            assertEquals(false, start().ask())
+        } finally {
+            TimeZone.setDefault(was)
+        }
+        val (path, token) = old.asked.single()
+        assertEquals("/api/v1/me/viewings/months?kind=all&tz=UTC", path)
+        assertEquals("Bearer tok-anna", token)
+    }
+
+    @Test
+    fun issue121_aServerUpdatedWhileTheAppRunsIsNoticedAtTheNextQuestion() {
+        val server = server(404)
+        connect(server)
+        signedIn()
         val c = start()
         assertEquals(false, c.ask())
+        // A question that fails leaves the no.
+        server.months = 500
         assertEquals(false, c.ask())
-        val (path, token) = old.asked.single()
-        val zone = java.net.URLEncoder.encode(TimeZone.getDefault().id, "UTF-8")
-        assertEquals("/api/v1/me/viewings/months?kind=all&tz=$zone", path)
-        assertEquals("Bearer tok-anna", token)
+        server.months = 200
+        assertEquals(true, c.ask())
+        assertEquals(true, c.ask())
+        assertEquals(3, server.asked.size)
     }
 
     @Test
@@ -114,14 +134,32 @@ class DatedViewingsOfAServerTest {
         val server = server(404)
         connect(server)
         signedIn()
-        val first = start()
-        assertEquals(false, first.ask())
+        assertEquals(false, start().ask())
         server.months = 200
-        // What the server said stands for the start that asked it.
-        assertEquals(false, first.ask())
         graphs.end()
         assertEquals(true, start().ask())
         assertEquals(listOf("Bearer tok-anna", "Bearer tok-anna"), server.asked.map { it.second })
+    }
+
+    @Test
+    fun issue121_theAppsOrderOfWritesTakesAShowsMarkAsItsEpisodesOnlyOnAServerThatMarksThem() {
+        for (status in listOf(404, 200)) {
+            val server = server(status)
+            connect(server)
+            signedIn()
+            val c = start()
+            c.ask()
+            val show = c.markOrder.take("show", true)
+            // Pressed after the show's, so it is out while the show's is taken.
+            val episode = c.markOrder.take("ep1", false, shown = true, show = "show")
+            val asked = c.markOrder.stamp()
+            runBlocking {
+                show.run {}
+                assertEquals(if (status == 200) true else null, c.markOrder.takenSince("ep1", asked), "months $status")
+                episode.run {}
+            }
+            graphs.end()
+        }
     }
 
     @Test
@@ -140,14 +178,14 @@ class DatedViewingsOfAServerTest {
 
     @Test
     fun issue121_anotherAccountOfTheSameServerIsNotAskedAgain() {
-        val old = server(404)
-        connect(old)
+        val new = server(200)
+        connect(new)
         signedIn()
         val c = start()
-        assertEquals(false, c.ask())
+        assertEquals(true, c.ask())
         runBlocking { c.accountStore.setActive("ben") }
-        assertEquals(false, c.ask())
-        assertEquals(1, old.asked.size)
+        assertEquals(true, c.ask())
+        assertEquals(1, new.asked.size)
     }
 
     @Test

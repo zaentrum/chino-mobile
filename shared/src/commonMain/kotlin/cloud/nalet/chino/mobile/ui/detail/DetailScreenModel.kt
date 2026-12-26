@@ -15,6 +15,7 @@ import cloud.nalet.chino.mobile.data.downloads.DownloadStatus
 import cloud.nalet.chino.mobile.data.model.Item
 import cloud.nalet.chino.mobile.data.model.TitleViewings
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -24,6 +25,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -237,31 +239,50 @@ class DetailScreenModel(
     /** The titles pressed to be marked while the server was being asked. */
     private val deciding = mutableSetOf<String>()
 
+    /** The page is shown again: a server that had no dated viewings may have
+     *  been updated since ([cloud.nalet.chino.mobile.data.DatedViewings]). */
+    fun shownAgain() {
+        screenModelScope.launch { container.datedViewings.check() }
+    }
+
     /**
      * [id] pressed to be marked as watched. A server with dated viewings asks
      * the day (16.C30). One without them would record today whatever day was
-     * chosen, so the mark goes at once, with no day; so does it where the
-     * server, asked now, still doesn't say. For the account that pressed.
+     * chosen, so the mark goes at once, with no day. Where the server has said
+     * nothing yet, it is waited for a moment
+     * ([cloud.nalet.chino.mobile.data.PRESS_WAIT_MS]), then the mark is
+     * today's. For the account that pressed.
      */
     private fun markAsWatched(id: String) {
-        if (container.datedViewings.kept.value == true) {
-            _markAsk.value = MarkAsk(id)
-            return
+        when (container.datedViewings.kept.value) {
+            true -> _markAsk.value = MarkAsk(id)
+            false -> markToday(id)
+            null -> askThenMark(id)
         }
+    }
+
+    private fun markToday(id: String, scope: CoroutineScope = screenModelScope) {
+        writeMark(id, watched = true, write = { container.chinoApi.postWatched(id) }, scope = scope) { result ->
+            if (result.isSuccess) marked(id, watched = true)
+        }
+    }
+
+    private fun askThenMark(id: String) {
         if (!deciding.add(id)) return
         val account = container.accountNow()
-        // At once where the server has said; a press is kept though the
-        // screen is left while the server is asked.
+        // A press is kept though the page is left while the server is asked.
         screenModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val kept = withContext(NonCancellable + callsOf(account)) { container.datedViewings.check() }
+            val kept = withContext(NonCancellable + callsOf(account)) { container.datedViewings.checkForAPress() }
+            // The earliest press still waiting is the one the question is for.
+            val first = deciding.first() == id
             deciding.remove(id)
             if (container.accountNow() != account) return@launch
-            if (kept == true) {
-                _markAsk.value = MarkAsk(id)
-            } else {
-                writeMark(id, watched = true, write = { container.chinoApi.postWatched(id) }) { result ->
-                    if (result.isSuccess) marked(id, watched = true)
-                }
+            when {
+                // No day to ask of a server not known to keep one, and nobody
+                // to ask on a page that was left: today.
+                kept != true || !isActive -> markToday(id, scope = this)
+                // Else this press marks nothing: one question at a time.
+                first && _markAsk.value == null -> _markAsk.value = MarkAsk(id)
             }
         }
     }
@@ -298,12 +319,13 @@ class DetailScreenModel(
      * as it is pressed; then [answered]. Once no write for [id] is left, it
      * shows what the server has: a write that failed is taken back. A press
      * is sent though the screen is left while it waits; [answered] is not
-     * called then.
+     * called then. [scope] is the page's, or that of a press that outlived it.
      */
     private fun writeMark(
         id: String,
         watched: Boolean,
         write: suspend () -> Unit,
+        scope: CoroutineScope = screenModelScope,
         answered: (Result<Unit>) -> Unit,
     ) {
         val page = _state.value as? DetailUiState.Ready
@@ -318,7 +340,7 @@ class DetailScreenModel(
         setWatched(id, watched)
         val account = container.accountNow()
         // Started at once, so the turn taken is always run.
-        screenModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val result = withContext(NonCancellable + callsOf(account)) { turn.run(write) }
             ensureActive()
             answered(result)

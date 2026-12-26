@@ -174,6 +174,7 @@ class DetailScreen(private val itemId: String) : Screen {
             if (!shownBefore) {
                 shownBefore = true
             } else {
+                model.shownAgain()
                 delay(REFRESH_ON_RETURN_DELAY_MS)
                 model.refresh()
             }
