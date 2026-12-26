@@ -160,6 +160,14 @@ class WatchHistoryScreen : Screen {
         val scope = rememberCoroutineScope()
         val activeAccount by container.accountStore.activeAccount.collectAsState(initial = null)
 
+        // A server without dated viewings has no months to count: its list
+        // of titles instead. The months asked for below say whether it has.
+        val dated by container.datedViewings.kept.collectAsState()
+        if (dated == false) {
+            PlainWatchHistory()
+            return
+        }
+
         // The three choices are saved: they hold while a title's page is open.
         var kind by rememberSaveable { mutableStateOf(HistoryKind.All) }
         // 16.C32: by date when the page opens, "most watched" for all time.
@@ -203,7 +211,7 @@ class WatchHistoryScreen : Screen {
             failure = null
             seriesTitles = emptyMap()
             val got = try {
-                container.chinoApi.viewingMonths(kind.param, zone).months
+                container.datedViewings.asked { container.chinoApi.viewingMonths(kind.param, zone) }.months
                     .filter { it.count > 0 }
                     .map { HistoryMonth(it.month, it.count) }
             } catch (e: CancellationException) {
@@ -774,6 +782,8 @@ internal fun HistoryRow(
     /** "change day" and "delete" in the row's menu; null for both: no menu. */
     onChangeDay: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    /** The row's month, where no heading says it ([PlainWatchHistory]). */
+    month: String? = null,
 ) {
     val isEpisode = item.kind == "episode"
     Row(
@@ -857,6 +867,9 @@ internal fun HistoryRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (month != null) {
+                Text(text = month, color = ChinoMuted, fontSize = 12.sp)
             }
             if (note != null) {
                 Text(text = note, color = ChinoWarning, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
