@@ -49,6 +49,11 @@ class WatchlistsRepository(
         val lists: List<Watchlist> = emptyList(),
         val listsLoaded: Boolean = false,
         val memberships: Map<String, Set<String>> = emptyMap(),
+        /** The titles in [memberships], or pressed on, whose lists were not
+         *  read yet: each with the lists the server took a press for, each
+         *  with a mark new for every press taken. What else it has them in
+         *  is still to be read. */
+        val unread: Map<String, Map<String, Any>> = emptyMap(),
         /** The title and list pairs with writes not answered yet. */
         val out: Map<Pair<String, String>, OutWrites> = emptyMap(),
         /** Those of [out] whose counts were read from the server since. */
@@ -63,7 +68,8 @@ class WatchlistsRepository(
 
     /** itemId -> the set of list ids the item currently belongs to (caller's
      *  lists only). Absent keys are simply "unknown / not yet fetched"; an
-     *  empty set means "in no list". Seeded lazily by [warmMemberships]. */
+     *  empty set means "in no list". Seeded lazily by [warmMemberships]. A
+     *  title pressed on before that shows the presses alone until then. */
     val memberships: StateFlow<Map<String, Set<String>>> = kept.now { it.memberships }
 
     /** Loads the list overview once. Idempotent. Why it didn't load, where
@@ -105,29 +111,44 @@ class WatchlistsRepository(
     /** The set of list ids [itemId] is in, or null when unknown. */
     fun membershipsFor(itemId: String): Set<String>? = memberships.value[itemId]
 
-    /** Fetches memberships for [ids] not already cached and folds them into
+    /** Fetches memberships for [ids] not already read and folds them into
      *  the cache. Items the server omits map to the empty set so the "saved"
      *  badge can resolve to false without a second round-trip.
      *
-     *  The fold is NON-clobbering: an optimistic [setMembership] made while
-     *  the fetch was in flight (open the sheet → tap a list fast) writes the
-     *  id into the cache, so at fold time only ids still ABSENT are written
-     *  — the fetched (stale) set never overwrites the user's toggle. */
+     *  The fold is NON-clobbering: what a [setMembership] said of a list
+     *  before the answer came (open the sheet → tap a list fast) - a write
+     *  still out, or one the server took since this was asked - stands over
+     *  the fetched (stale) set. Every other list is as fetched. */
     suspend fun warmMemberships(ids: List<String>) {
         val account = accountNow.value
-        val known = kept.of(account).memberships
-        val missing = ids.filter { it !in known }
+        val known = kept.of(account)
+        val missing = ids.filter { it !in known.memberships || it in known.unread }
         if (missing.isEmpty()) return
         runCatching { withContext(callsOf(account)) { api.getMemberships(missing).memberships } }.onSuccess { fetched ->
             kept.change(account) { now ->
                 val read = missing.associateWith { fetched[it]?.toSet() ?: emptySet() }
+                val folded = read.mapValues { (item, lists) ->
+                    val shown = now.memberships[item]
+                    // Read by another call meanwhile.
+                    if (shown != null && item !in now.unread) return@mapValues shown
+                    val pressed = now.takenSince(known, item) + now.out.keys.filter { it.first == item }.map { it.second }
+                    lists - pressed + shown.orEmpty().intersect(pressed)
+                }
                 now.copy(
-                    memberships = read + now.memberships,
-                    out = now.out.read { (item, list) -> read[item]?.contains(list) },
+                    memberships = now.memberships + folded,
+                    unread = now.unread - read.keys,
+                    out = now.out.read { (item, list) ->
+                        read[item]?.contains(list).takeUnless { list in now.takenSince(known, item) }
+                    },
                 )
             }
         }
     }
+
+    /** The lists of the unread [itemId] the server took a press for since
+     *  [asked]: a read asked then may not have them yet. */
+    private fun Lists.takenSince(asked: Lists, itemId: String): Set<String> =
+        unread[itemId].orEmpty().filter { (list, mark) -> asked.unread[itemId]?.get(list) !== mark }.keys
 
     /** Optimistically toggles [itemId]'s membership in [listId], updating both
      *  the membership cache and the list's item count, then writes through.
@@ -149,7 +170,8 @@ class WatchlistsRepository(
         kept.change(account) { now ->
             val out = now.out.pressed(pair, listId in now.memberships[itemId].orEmpty(), fresh)
             entry = out.getValue(pair).entry
-            now.with(itemId, listId, present).copy(out = out)
+            val unread = if (itemId in now.memberships) now.unread else mapOf(itemId to emptyMap<String, Any>()) + now.unread
+            now.copy(out = out, unread = unread).with(itemId, listId, present)
         }
         write.start()
     }
@@ -161,12 +183,14 @@ class WatchlistsRepository(
         kept.change(account) { now ->
             recount = false
             val left = now.out[pair]?.answered(entry, present, took) ?: return@change now
-            if (left.count > 0) return@change now.copy(out = now.out + (pair to left))
+            val before = now.unread[pair.first]
+            val unread = if (took && before != null) now.unread + (pair.first to before + (pair.second to Any())) else now.unread
+            if (left.count > 0) return@change now.copy(out = now.out + (pair to left), unread = unread)
             recount = pair in now.recounted
-            val done = now.copy(out = now.out - pair, recounted = now.recounted - pair)
+            val done = now.copy(out = now.out - pair, recounted = now.recounted - pair, unread = unread)
             // Memberships not known show nothing to put right.
             // A count read since the press stands: it is not taken back here.
-            if (pair.first in done.memberships) done.with(pair.first, pair.second, left.server, count = !recount) else done
+            if (pair.first in done.memberships || pair.first in unread) done.with(pair.first, pair.second, left.server, count = !recount) else done
         }
         // A count read while the writes were out is not to be reckoned with
         // here: asked again.
@@ -183,8 +207,10 @@ class WatchlistsRepository(
     private fun Lists.with(itemId: String, listId: String, present: Boolean, count: Boolean = true): Lists {
         val current = memberships[itemId] ?: emptySet()
         if (listId in current == present) return this
+        val next = if (present) current + listId else current - listId
         return copy(
-            memberships = memberships + (itemId to if (present) current + listId else current - listId),
+            // Not read yet and in none of the lists pressed: not known.
+            memberships = if (next.isEmpty() && itemId in unread) memberships - itemId else memberships + (itemId to next),
             // Keep the per-list item count in sync so the lists overview
             // chips don't go stale until the next refresh.
             lists = if (!count) lists else lists.map { list ->
@@ -228,6 +254,7 @@ class WatchlistsRepository(
             now.copy(
                 lists = now.lists.filterNot { it.id == listId },
                 memberships = now.memberships.mapValues { (_, set) -> set - listId },
+                unread = now.unread.mapValues { (_, taken) -> taken - listId },
                 // A write still out for it has nothing left to show.
                 out = now.out.filterKeys { it.second != listId },
             )
