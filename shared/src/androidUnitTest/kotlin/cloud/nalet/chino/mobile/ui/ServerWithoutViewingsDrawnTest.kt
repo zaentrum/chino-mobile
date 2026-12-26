@@ -454,7 +454,11 @@ class ServerWithoutViewingsDrawnTest {
         pass(1_500)
         assertTrue(sent().isEmpty(), "sent before the two seconds")
         pass(600)
-        waitUntil { sent().isNotEmpty() }
+        // Sooner than the client would give up on the held question, 8 s.
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(isRoot()).fetchSemanticsNodes()
+            sent().isNotEmpty()
+        }
         assertEquals("", sent().single().body)
         assertTrue(!shownText(ASK))
     }
