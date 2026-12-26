@@ -18,6 +18,7 @@ import cloud.nalet.chino.mobile.data.addons.Renewal
 import cloud.nalet.chino.mobile.data.downloads.Reach
 import cloud.nalet.chino.mobile.data.model.acceptLanguage
 import cloud.nalet.chino.mobile.preferredLanguageTags
+import cloud.nalet.chino.mobile.timeZoneId
 import cloud.nalet.chino.mobile.data.api.ChinoApi
 import cloud.nalet.chino.mobile.data.api.HttpClientFactory
 import cloud.nalet.chino.mobile.data.api.callAccountOr
@@ -335,9 +336,14 @@ class AppContainer(
         return Owner(serverBase, id).takeIf { accountStore.snapshotBlocking().accounts.any { it.id == id } }
     }
 
+    /** Whether the connected server keeps dated viewings: asked of it, by its
+     *  months of the history, and kept for this graph. */
+    val datedViewings: DatedViewings by lazy { DatedViewings { chinoApi.viewingMonths("all", timeZoneId()) } }
+
     /** The order watched marks are written in, and what the server last had
-     *  of those on their way: every watched write goes through it. */
-    val markOrder = MarkOrder(::accountNow)
+     *  of those on their way: every watched write goes through it. A show's
+     *  mark is its episodes' only where the server marks them with it. */
+    val markOrder = MarkOrder(marksEpisodes = { datedViewings.kept.value == true }, account = ::accountNow)
 
     /** The likes and watchlist flag; what a press writes goes for the
      *  account of the press, with its own token, and nothing once another

@@ -34,4 +34,18 @@ class MarkOrderTest {
         presses.joinAll()
         assertEquals(listOf("ep1", "ep3", "film", "show", "ep2"), sent)
     }
+
+    @Test
+    fun issue121_aShowsMarkIsItsEpisodesOnlyWhereTheServerMarksThemWithIt() = runTest {
+        for (marksThem in listOf(false, true)) {
+            val order = MarkOrder(marksEpisodes = { marksThem }) { "viewer" }
+            val show = order.take("show", true)
+            // Pressed after the show's, so it is out while the show's is taken.
+            val episode = order.take("ep1", false, shown = true, show = "show")
+            val asked = order.stamp()
+            show.run {}
+            assertEquals(if (marksThem) true else null, order.takenSince("ep1", asked), "marks them: $marksThem")
+            episode.run {}
+        }
+    }
 }

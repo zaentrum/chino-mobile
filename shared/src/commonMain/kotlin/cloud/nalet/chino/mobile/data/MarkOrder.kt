@@ -12,7 +12,11 @@ import kotlinx.coroutines.flow.updateAndGet
  * show's and its episodes' for each other; nothing else. Titles are told
  * apart by [account], the one signed in at the press.
  */
-class MarkOrder(private val account: () -> String?) {
+class MarkOrder(
+    /** Whether the server marks a show's episodes with the show (6.C28). */
+    private val marksEpisodes: () -> Boolean = { true },
+    private val account: () -> String?,
+) {
     /** A title with writes out. [confirmed]: the mark the server last had,
      *  null while nobody has said; [settled] gets it once none is out. */
     private data class Title(val confirmed: Boolean?, val settled: CompletableDeferred<Boolean?>)
@@ -104,10 +108,12 @@ class MarkOrder(private val account: () -> String?) {
          *  out: what a screen then shows. */
         suspend fun settledMark(): Boolean = settled.await() ?: false
 
-        /** A show's mark is its episodes' too (6.C28). */
+        /** A show's mark is its episodes' too (6.C28), where the server
+         *  marks them with it. */
         private fun wasTaken() = state.update { now ->
             val stamp = now.taken + 1
-            val marked = (now.out.filter { it.show == key }.map { it.key } + key)
+            val episodes = if (marksEpisodes()) now.out.filter { it.show == key }.map { it.key } else emptyList()
+            val marked = (episodes + key)
                 .mapNotNull { k -> now.titles[k]?.let { k to it.copy(confirmed = watched) } }
             now.copy(
                 titles = now.titles + marked,
