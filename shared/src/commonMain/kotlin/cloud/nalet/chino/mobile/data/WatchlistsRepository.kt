@@ -42,6 +42,9 @@ class WatchlistsRepository(
     /** [accountId]'s own token while it is the account signed in; null once
      *  it is not. */
     private val bearerOf: suspend (accountId: String) -> String?,
+    /** The writer of the watchlist flag, which writes the default list too:
+     *  the two take turns on a title. */
+    flags: UserFlagsRepository? = null,
 ) {
     /** One account's lists ([listsLoaded]: the server gave them) and what
      *  is known of which title is in which. */
@@ -58,6 +61,7 @@ class WatchlistsRepository(
     private val mutex = Mutex()
     private val kept = KeptPerAccount(Lists(), accountNow)
     private val turns = InTurn<Pair<String, Pair<String, String>>>()
+    private val defaultTurns = flags?.watchlistTurns ?: InTurn()
 
     val lists: StateFlow<List<Watchlist>> = kept.now { it.lists }
 
@@ -137,7 +141,7 @@ class WatchlistsRepository(
         val pair = itemId to listId
         val fresh = Any()
         var entry = fresh
-        val write = turns.queue(scope, account to pair) { waits ->
+        val send: suspend (Boolean) -> Unit = { waits ->
             val took = runCatching {
                 sendPress(account, waits, bearerOf) { bearer ->
                     if (present) api.addItemToList(listId, itemId, bearer)
@@ -145,6 +149,11 @@ class WatchlistsRepository(
                 }
             }.isSuccess
             answered(account, pair, entry, present, took)
+        }
+        val write = if (kept.of(account).lists.any { it.id == listId && it.isDefault }) {
+            defaultTurns.queue(scope, account to itemId, send)
+        } else {
+            turns.queue(scope, account to pair, send)
         }
         kept.change(account) { now ->
             val out = now.out.pressed(pair, listId in now.memberships[itemId].orEmpty(), fresh)

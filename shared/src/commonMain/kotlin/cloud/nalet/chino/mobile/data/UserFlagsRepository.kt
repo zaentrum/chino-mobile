@@ -57,7 +57,9 @@ class UserFlagsRepository(
 
     private val mutex = Mutex()
     private val kept = KeptPerAccount(Flags(), accountNow)
-    private val watchlistTurns = InTurn<Pair<String, String>>()
+    /** By account and title; a write of the default list takes its turn
+     *  here too ([WatchlistsRepository]). */
+    internal val watchlistTurns = InTurn<Pair<String, String>>()
     private val likeTurns = InTurn<Pair<String, String>>()
 
     val watchlist: StateFlow<Set<String>> = kept.now { it.watchlist.ids }
