@@ -11,7 +11,7 @@ data class AppSettings(
     val autoSkipIntro: Boolean = true,
     val autoSkipCredits: Boolean = true,
     val autoPlayNext: Boolean = true,
-    val countdownSec: Int = 5,
+    val countdownSec: Int = 3,
     /** ISO 639 code (eng, deu, …) or "orig" to leave the source default. The
      *  player feeds this to ExoPlayer's preferredAudioLanguage so the closest
      *  matching audio track is auto-selected on first load. Mirrors chino-

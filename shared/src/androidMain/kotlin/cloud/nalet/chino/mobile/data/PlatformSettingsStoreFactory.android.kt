@@ -23,7 +23,7 @@ private class AndroidSettingsStore(context: Context) : SettingsStore {
             autoSkipIntro = p[KEY_SKIP_INTRO] ?: true,
             autoSkipCredits = p[KEY_SKIP_CREDITS] ?: true,
             autoPlayNext = p[KEY_AUTOPLAY_NEXT] ?: true,
-            countdownSec = p[KEY_COUNTDOWN_SEC] ?: 5,
+            countdownSec = p[KEY_COUNTDOWN_SEC] ?: 3,
             preferredAudioLang = p[KEY_AUDIO_LANG] ?: "eng",
             preferredSubLang = p[KEY_SUB_LANG] ?: "off",
         )

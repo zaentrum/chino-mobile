@@ -24,7 +24,13 @@ private class IosSettingsStore(private val defaults: NSUserDefaults) : SettingsS
 
     // All values are written at once here: only one that differs from the
     // first value before is a choice.
-    override val chosen: Flow<PlaybackChoices> = state.map(::choicesDifferingFrom)
+    // The countdown is a choice once its select set it: before there was one,
+    // the value written with the others was nobody's.
+    override val chosen: Flow<PlaybackChoices> = state.map { kept ->
+        choicesDifferingFrom(kept).copy(countdown = kept.countdownSec.takeIf { countdownPicked() })
+    }
+
+    private fun countdownPicked() = defaults.boolForKey(KEY_COUNTDOWN_PICKED)
 
     private val book = MutableStateFlow(defaults.stringForKey(KEY_PLAYBACK_BOOK))
     override val playbackBook: Flow<String?> = book.asStateFlow()
@@ -37,7 +43,10 @@ private class IosSettingsStore(private val defaults: NSUserDefaults) : SettingsS
     override suspend fun setAutoSkipIntro(v: Boolean) = update { it.copy(autoSkipIntro = v) }
     override suspend fun setAutoSkipCredits(v: Boolean) = update { it.copy(autoSkipCredits = v) }
     override suspend fun setAutoPlayNext(v: Boolean) = update { it.copy(autoPlayNext = v) }
-    override suspend fun setCountdownSec(v: Int) = update { it.copy(countdownSec = v.coerceIn(1, 15)) }
+    override suspend fun setCountdownSec(v: Int) {
+        defaults.setBool(true, KEY_COUNTDOWN_PICKED)
+        update { it.copy(countdownSec = v.coerceIn(1, 15)) }
+    }
     override suspend fun setPreferredAudioLang(v: String) = update { it.copy(preferredAudioLang = v) }
     override suspend fun setPreferredSubLang(v: String) = update { it.copy(preferredSubLang = v) }
 
@@ -61,7 +70,7 @@ private class IosSettingsStore(private val defaults: NSUserDefaults) : SettingsS
             autoSkipIntro = bool(KEY_SKIP_INTRO, true),
             autoSkipCredits = bool(KEY_SKIP_CREDITS, true),
             autoPlayNext = bool(KEY_AUTOPLAY_NEXT, true),
-            countdownSec = int(KEY_COUNTDOWN_SEC, 5),
+            countdownSec = if (defaults.boolForKey(KEY_COUNTDOWN_PICKED)) int(KEY_COUNTDOWN_SEC, 3) else 3,
             preferredAudioLang = str(KEY_AUDIO_LANG, "eng"),
             preferredSubLang = str(KEY_SUB_LANG, "off"),
         )
@@ -81,6 +90,7 @@ private class IosSettingsStore(private val defaults: NSUserDefaults) : SettingsS
         const val KEY_SKIP_CREDITS = "binge_auto_skip_credits"
         const val KEY_AUTOPLAY_NEXT = "binge_auto_play_next"
         const val KEY_COUNTDOWN_SEC = "binge_countdown_sec"
+        const val KEY_COUNTDOWN_PICKED = "binge_countdown_picked"
         const val KEY_AUDIO_LANG = "audio_preferred_lang"
         const val KEY_SUB_LANG = "subtitles_preferred_lang"
         const val KEY_PLAYBACK_BOOK = "account_playback"
