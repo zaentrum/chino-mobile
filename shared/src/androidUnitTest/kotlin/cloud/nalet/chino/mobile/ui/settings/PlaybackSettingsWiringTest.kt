@@ -21,6 +21,7 @@ import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.PlatformServerConfigStoreFactory
 import cloud.nalet.chino.mobile.data.PlatformSettingsStoreFactory
+import cloud.nalet.chino.mobile.data.PlaybackBook
 import cloud.nalet.chino.mobile.data.ServerConfig
 import cloud.nalet.chino.mobile.data.readBook
 import cloud.nalet.chino.mobile.data.auth.Account
@@ -29,8 +30,10 @@ import cloud.nalet.chino.mobile.data.auth.PlatformAccountStoreFactory
 import cloud.nalet.chino.mobile.data.auth.PlatformTokenStoreFactory
 import cloud.nalet.chino.mobile.data.auth.SignInLauncher
 import cloud.nalet.chino.mobile.data.auth.SignInResult
+import cloud.nalet.chino.mobile.data.downloads.PlanResult
 import cloud.nalet.chino.mobile.drawnActivityRule
 import cloud.nalet.chino.mobile.ui.downloads.signOutOfThisPhone
+import cloud.nalet.chino.mobile.ui.player.PlayChoice
 import cloud.nalet.chino.mobile.waitUntilIdle
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -48,7 +51,9 @@ import org.robolectric.annotation.Config
 import java.util.Collections
 import java.util.UUID
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
+import kotlinx.serialization.json.Json
 
 /**
  * Where the app reads the playback settings of the account (change 16.C34):
@@ -87,6 +92,11 @@ class PlaybackSettingsWiringTest {
                     request.path == "/api/v1/me/settings" && request.method == "PATCH" && refuses ->
                         json("""{"error":"auto_play_next_invalid"}""").setResponseCode(400)
                     request.path == "/api/v1/me/settings" -> json(settingsOfAll)
+                    request.path == "/api/v1/me/stream-token" -> json("""{"stream_token":"TOKEN"}""")
+                    request.path == "/api/v1/items/film" -> json("""{"id":"film","title":"A Film","type":"movie"}""")
+                    request.path == "/api/v1/items/film/play/info" -> json("""{"mode":"packaged","duration_ms":7200000}""")
+                    request.path.orEmpty().startsWith("/api/v1/items/film/play/master.m3u8") ->
+                        MockResponse().setBody(MASTER)
                     else -> MockResponse().setResponseCode(404)
                 }
             }
@@ -146,6 +156,40 @@ class PlaybackSettingsWiringTest {
             c.accountStore.addOrUpdate(account(anna), setActive = true)
         }
         return c
+    }
+
+    @Test
+    fun whatPlaysAndDownloadsGoesByTheAccountAndNotByThePhonesOwn() {
+        val c = phone()
+        settingsOfAll = settingsOfAll.replace("\"audio_language\":\"original\"", "\"audio_language\":\"fr\"")
+        runBlocking {
+            c.settings.setPreferredAudioLang("ita")
+            c.playbackSettings.refresh().join()
+
+            assertEquals("fr", c.playSettings(PlayChoice()).preferredAudioLang)
+            assertEquals("fr", c.downloadAudio(anna))
+            assertEquals("fr", c.downloadAudioAsItChanges.first())
+            val plan = assertIs<PlanResult.Ready>(c.planDownload("film", 720, anna)).plan
+            assertEquals(listOf("de", "fr"), plan.audios.mapNotNull { it.language }.sorted())
+            c.settings.setPreferredAudioLang("orig")
+        }
+    }
+
+    @Test
+    fun aDeletedAccountEndsItsOwnPartAlone() {
+        val c = phone()
+        flag = false
+        runBlocking {
+            // A server without the settings, where a sign-out would leave the
+            // choice open to those signed in later.
+            c.settings.updatePlaybackBook {
+                Json.encodeToString(PlaybackBook.serializer(), PlaybackBook(takeOver = listOf(anna, ben)))
+            }
+            c.forgetDeletedAccount(anna)
+        }
+        val book = readBook(runBlocking { c.settings.playbackBook.first() })
+        assertEquals(listOf(ben), book.takeOver)
+        assertEquals(false, book.reopened)
     }
 
     private fun draw(what: @Composable () -> Unit) {
@@ -247,5 +291,16 @@ class PlaybackSettingsWiringTest {
         val book = readBook(runBlocking { c.settings.playbackBook.first() })
         assertEquals(emptyList(), book.accounts.keys.filter { anna in it })
         assertNotEquals(true, book.takeOver?.contains(anna))
+    }
+
+    private companion object {
+        val MASTER = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,URI="a0/playlist.m3u8",GROUP-ID="audio",LANGUAGE="de",NAME="Deutsch",DEFAULT=YES,CHANNELS="2"
+            #EXT-X-MEDIA:TYPE=AUDIO,URI="a1/playlist.m3u8",GROUP-ID="audio",LANGUAGE="fr",NAME="Français",DEFAULT=NO,CHANNELS="2"
+            #EXT-X-MEDIA:TYPE=AUDIO,URI="a2/playlist.m3u8",GROUP-ID="audio",LANGUAGE="it",NAME="Italiano",DEFAULT=NO,CHANNELS="2"
+            #EXT-X-STREAM-INF:BANDWIDTH=3000000,CODECS="hvc1.1.2.L93.90,mp4a.40.2",RESOLUTION=1280x720,AUDIO="audio"
+            v0/playlist.m3u8
+        """.trimIndent()
     }
 }

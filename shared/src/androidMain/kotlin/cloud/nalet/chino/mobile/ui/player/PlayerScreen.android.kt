@@ -136,6 +136,7 @@ import cloud.nalet.chino.mobile.cast.CastMediaInput
 import cloud.nalet.chino.mobile.cast.CastSubtitleStart
 import cloud.nalet.chino.mobile.cast.ChinoCast
 import cloud.nalet.chino.mobile.cast.LocalAgain
+import cloud.nalet.chino.mobile.cast.castAtOpening
 import cloud.nalet.chino.mobile.cast.handoffStartMs
 import cloud.nalet.chino.mobile.cast.handoffSubtitle
 import cloud.nalet.chino.mobile.cast.localAgainAfterCast
@@ -328,7 +329,7 @@ actual class PlayerScreen actual constructor(
                     when (val local = cloud.nalet.chino.mobile.downloads.downloadedSession(appContext, container, itemId, fromStart, resumeSec)) {
                         is cloud.nalet.chino.mobile.downloads.LocalPlay.Ready -> {
                             val languages = languagesAsk.await()
-                            ready = downloadedPlayState(local.session, itemId, base, caps, playChoice, container.accountPlayback(playChoice), languages)
+                            ready = downloadedPlayState(local.session, itemId, base, caps, playChoice, container.playSettings(playChoice), languages)
                             // A device is connected, and the server can't be
                             // reached: here, from the phone, and it says so.
                             if (local.session.castAside) container.toasts.tryEmit(Toast(playingHereToast(device), ToastKind.Information))
@@ -501,7 +502,7 @@ actual class PlayerScreen actual constructor(
                 // /play/info says plays first with them (chino-web's pick):
                 // what the default subtitle rule reads, as on iOS.
                 val serverLanguages = languagesAsk.await()
-                val settings = container.accountPlayback(playChoice)
+                val settings = container.playSettings(playChoice)
                 val firstAudio = playChoice.firstAudio(info?.audioTracks.orEmpty())
                 ready = PlayState(
                     itemId = itemId,
@@ -513,7 +514,7 @@ actual class PlayerScreen actual constructor(
                     resumeMs = startMs,
                     writable = playerMode.progress && mayWriteProgress(resume),
                     audioPref = settings.preferredAudioLang,
-                    audioWanted = playChoice.wanted(),
+                    choice = playChoice,
                     subtitlePref = settings.preferredSubLang,
                     firstAudioLang = firstAudio?.language,
                     title = extra?.heading ?: composePlayerTitle(item, seriesTitle),
@@ -537,13 +538,7 @@ actual class PlayerScreen actual constructor(
                 // this player closes once it does. Before the player is
                 // built, so it never starts here.
                 if (ChinoCast.connectedSession() != null) {
-                    castStart = CastHandoff(
-                        startMs = startMs,
-                        playing = true,
-                        audioLang = firstAudio?.language,
-                        subtitle = CastSubtitleStart.Auto(settings.preferredSubLang),
-                        restart = fromStart,
-                    )
+                    castStart = castAtOpening(startMs, settings, firstAudio, fromStart)
                 }
                 // The scrub previews once the player is up, not before it: a
                 // title's thumbnails.vtt can take chino-stream many seconds
@@ -569,7 +564,7 @@ actual class PlayerScreen actual constructor(
                 }
                 if (here != null) {
                     container.serverReach.report(answered = false)
-                    ready = downloadedPlayState(here.session, itemId, container.config.apiBaseUrl.trimEnd('/'), CodecCaps.queryParam(appContext), playChoice, container.accountPlayback(playChoice), container.subtitleLanguages.current)
+                    ready = downloadedPlayState(here.session, itemId, container.config.apiBaseUrl.trimEnd('/'), CodecCaps.queryParam(appContext), playChoice, container.playSettings(playChoice), container.subtitleLanguages.current)
                     container.toasts.tryEmit(Toast(playingHereToast(device), ToastKind.Information))
                 } else {
                     // The reason in words; the status under details.
@@ -641,7 +636,7 @@ actual class PlayerScreen actual constructor(
                                     ChinoCast.dismissFailure()
                                     container.toasts.tryEmit(Toast(playingHereToast(device), ToastKind.Information))
                                 }
-                                downloadedPlayState(here.session, itemId, streamed.base, streamed.caps, playChoice, container.accountPlayback(playChoice), streamed.serverSubtitleLanguages)
+                                downloadedPlayState(here.session, itemId, streamed.base, streamed.caps, playChoice, container.playSettings(playChoice), streamed.serverSubtitleLanguages)
                                     .copy(resumeMs = again.startMs, autoPlay = again.autoplay)
                             } else {
                                 streamed.copy(resumeMs = again.startMs, autoPlay = again.autoplay)
@@ -713,9 +708,9 @@ private data class PlayState(
     val writable: Boolean,
     /** Settings' audio language ("orig" = the title's own) as playback started. */
     val audioPref: String,
-    /** The language the player is asked for: [audioPref], or for "orig" the
-     *  one the title was made in, where it is marked ([PlayChoice.wanted]). */
-    val audioWanted: String?,
+    /** What was chosen as the title was opened: the player is asked for its
+     *  audio ([preferAudioOf]). */
+    val choice: PlayChoice,
     /** Settings' subtitle language, or "off". */
     val subtitlePref: String,
     /** The language of the audio that plays first ([preferredAudioTrack]);
@@ -799,7 +794,7 @@ private fun downloadedPlayState(
     firstAudioLang = playChoice.firstAudio(local.title.info?.audioTracks.orEmpty())?.language
         ?: local.title.audioLanguages.firstOrNull(),
     // Read after it: the track just found says which language that is.
-    audioWanted = playChoice.wanted(),
+    choice = playChoice,
     title = local.heading,
     info = local.title.info,
     segments = local.title.segments,
@@ -932,16 +927,6 @@ private fun subtitleMenuOf(tracks: List<SubtitleTrack>, subtitlePref: String, au
 /** How long a title played from the phone waits for the server's subtitle
  *  languages before its menu goes without them. */
 private const val DOWNLOAD_LANGUAGES_WAIT_MS = 1_500L
-
-/** The server's subtitle languages for a title played from the phone: asked
- *  as a streamed title asks them (once a session), for a moment at most,
- *  where the server can be reached - so the menu has its languages and
- *  "more languages" as online; without the server - out of reach, an ask
- *  that fails or takes too long - what the session knows of them. */
-/** The settings [choice] plays by: those of the account signed in as the
- *  title was opened. Read from the phone, asking the server nothing. */
-private suspend fun cloud.nalet.chino.mobile.data.AppContainer.accountPlayback(choice: PlayChoice): cloud.nalet.chino.mobile.data.AppSettings =
-    choice.settings { playbackSettings.of(accountNow()) }
 
 private suspend fun subtitleLanguagesForDownload(container: cloud.nalet.chino.mobile.data.AppContainer): List<String> {
     if (container.serverReach.state.value == cloud.nalet.chino.mobile.data.downloads.Reach.Unreachable) return container.subtitleLanguages.current
@@ -1373,12 +1358,7 @@ private fun PlaybackSurface(
             // audio's language whenever text is on — the rule decides when
             // a forced track comes on.
             it.trackSelectionParameters = it.trackSelectionParameters.buildUpon()
-                .apply {
-                    val audioPref = state.audioWanted.orEmpty()
-                    if (audioPref.isNotBlank() && !audioPref.equals("orig", ignoreCase = true)) {
-                        setPreferredAudioLanguage(audioPref)
-                    }
-                }
+                .preferAudioOf(state.choice)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 .setIgnoredTextSelectionFlags(C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_FORCED)
                 .build()

@@ -46,6 +46,7 @@ import cloud.nalet.chino.mobile.feedback.BugReporter
 import cloud.nalet.chino.mobile.feedback.backgroundFailures
 import cloud.nalet.chino.mobile.feedback.PendingReportStore
 import cloud.nalet.chino.mobile.ui.components.Toast
+import cloud.nalet.chino.mobile.ui.player.PlayChoice
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
@@ -70,6 +71,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.flow.Flow
 
 /**
  * Hand-rolled DI graph for the mobile client. Mirrors chino-androidtv's
@@ -741,19 +743,28 @@ class AppContainer(
         )
     }
 
+    /** What the title opened with [choice] plays by: the settings of the
+     *  account signed in, as they were at its first look. */
+    suspend fun playSettings(choice: PlayChoice): AppSettings = choice.settings { playbackSettings.of(accountNow()) }
+
+    /** The audio language a download of [accountId] keeps beside the original. */
+    suspend fun downloadAudio(accountId: String?): String = playbackSettings.of(accountId).preferredAudioLang
+
+    /** That of the account signed in, as it changes: what the sizes a page
+     *  and the settings say are of. */
+    val downloadAudioAsItChanges: Flow<String> get() = playbackSettings.current.map { it.preferredAudioLang }
+
+    /** A download of [itemId] worked out for [accountId]: what a page's start
+     *  and a queued download both take. */
+    suspend fun planDownload(itemId: String, quality: Int, accountId: String?): PlanResult =
+        downloadPlanner.plan(itemId = itemId, quality = quality, audioPref = downloadAudio(accountId))
+
     /** Downloads asked for on a page: worked out and started in the app's
      *  scope, so leaving the page stops none of them. */
     val downloadStarts: DownloadStarts by lazy {
         DownloadStarts(appScope, accountSignedIn) { itemId ->
             val d = downloads ?: return@DownloadStarts null
-            val prefs = playbackSettings.of(callAccountOr(::accountNow))
-            when (
-                val r = downloadPlanner.plan(
-                    itemId = itemId,
-                    quality = d.preferences.value.quality,
-                    audioPref = prefs.preferredAudioLang,
-                )
-            ) {
+            when (val r = planDownload(itemId, d.preferences.value.quality, callAccountOr(::accountNow))) {
                 is PlanResult.Ready -> {
                     d.start(r.plan)
                     null

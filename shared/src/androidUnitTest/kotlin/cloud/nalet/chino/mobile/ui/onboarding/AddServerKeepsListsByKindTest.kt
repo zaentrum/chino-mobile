@@ -5,12 +5,16 @@ import android.os.Looper
 import cloud.nalet.chino.mobile.AppConfig
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.KeptContributions
+import cloud.nalet.chino.mobile.data.KeptPlayback
 import cloud.nalet.chino.mobile.data.PlatformServerConfigStoreFactory
 import cloud.nalet.chino.mobile.data.PlatformSettingsStoreFactory
+import cloud.nalet.chino.mobile.data.PlaybackBook
+import cloud.nalet.chino.mobile.data.PlaybackChoices
 import cloud.nalet.chino.mobile.data.ServerConfigStore
 import cloud.nalet.chino.mobile.data.auth.Account
 import cloud.nalet.chino.mobile.data.auth.PlatformAccountStoreFactory
 import cloud.nalet.chino.mobile.data.auth.PlatformTokenStoreFactory
+import cloud.nalet.chino.mobile.data.readBook
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -29,6 +33,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.Json
 
 /**
  * Connecting to a server keeps what its /api/config said of lists by kind
@@ -120,6 +126,13 @@ class AddServerKeepsListsByKindTest {
                 setActive = true,
             )
             c.serverConfigStore.saveWatchlistByKind(base, "anna", true)
+            // What of her playback settings waits to be sent.
+            c.settings.updatePlaybackBook {
+                Json.encodeToString(
+                    PlaybackBook.serializer(),
+                    PlaybackBook(takeOver = listOf("anna"), accounts = mapOf("$base\nanna" to KeptPlayback(waiting = PlaybackChoices(audio = "fr")))),
+                )
+            }
             // Her list of what the addons add, kept from an earlier start.
             c.serverConfigStore.saveContributions(KeptContributions(base, "anna", "\"t1\"", "{}"))
         }
@@ -132,6 +145,9 @@ class AddServerKeepsListsByKindTest {
         assertTrue(c.accountStore.snapshotBlocking().accounts.isEmpty())
         assertNull(c.serverConfigStore.watchlistByKindBlocking(base, "anna"))
         assertNull(c.serverConfigStore.contributionsBlocking())
+        val book = readBook(runBlocking { c.settings.playbackBook.first() })
+        assertEquals(emptyMap(), book.accounts)
+        assertEquals(emptyList(), book.takeOver)
         assertEquals(true, c.serverConfigStore.watchlistKindsBlocking(base))
     }
 

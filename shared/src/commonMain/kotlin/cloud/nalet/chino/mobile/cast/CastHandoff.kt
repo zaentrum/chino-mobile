@@ -1,7 +1,9 @@
 package cloud.nalet.chino.mobile.cast
 
+import cloud.nalet.chino.mobile.data.AppSettings
 import cloud.nalet.chino.mobile.data.api.ProgressResponse
 import cloud.nalet.chino.mobile.data.api.SidecarSubtitle
+import cloud.nalet.chino.mobile.data.api.TrackInfo
 import cloud.nalet.chino.mobile.ui.player.SESSION_MARGIN_MS
 import cloud.nalet.chino.mobile.ui.player.isSdhSubtitle
 import cloud.nalet.chino.mobile.ui.player.sidecarForced
@@ -35,6 +37,16 @@ data class CastHandoff(
     /** The phone says where the TV starts - its player hands over where it
      *  is, or Play from start - even where the TV plays the title already. */
     val restart: Boolean,
+)
+
+/** What a title opened while casting hands to the TV: from [startMs], with the
+ *  audio and by the subtitle setting it would have started with here. */
+fun castAtOpening(startMs: Long, settings: AppSettings, firstAudio: TrackInfo?, fromStart: Boolean) = CastHandoff(
+    startMs = startMs,
+    playing = true,
+    audioLang = firstAudio?.language,
+    subtitle = CastSubtitleStart.Auto(settings.preferredSubLang),
+    restart = fromStart,
 )
 
 /**

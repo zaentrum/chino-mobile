@@ -57,7 +57,7 @@ fun DownloadSettings() {
     // viewer's language keeps; without an answer, the usual three, without
     // sizes.
     val offered by produceState<List<DownloadQuality>?>(null) {
-        val audioPref = runCatching { container.playbackSettings.current.first().preferredAudioLang }.getOrNull()
+        val audioPref = runCatching { container.downloadAudioAsItChanges.first() }.getOrNull()
         value = runCatching { container.downloadPlanner.qualities(audioPref) }.getOrDefault(emptyList())
     }
     val qualities = (offered?.takeIf { it.isNotEmpty() } ?: FALLBACK.map { DownloadQuality(it, null) })

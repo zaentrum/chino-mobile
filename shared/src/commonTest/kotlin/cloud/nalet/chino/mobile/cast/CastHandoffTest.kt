@@ -1,7 +1,9 @@
 package cloud.nalet.chino.mobile.cast
 
+import cloud.nalet.chino.mobile.data.AppSettings
 import cloud.nalet.chino.mobile.data.api.ProgressResponse
 import cloud.nalet.chino.mobile.data.api.SidecarSubtitle
+import cloud.nalet.chino.mobile.data.api.TrackInfo
 import cloud.nalet.chino.mobile.ui.player.ResumeInput
 import cloud.nalet.chino.mobile.ui.player.SESSION_MARGIN_MS
 import cloud.nalet.chino.mobile.ui.player.resumeStartSec
@@ -121,5 +123,13 @@ class CastHandoffTest {
         val playing = CastHandoff(startMs = 754_000, playing = true, audioLang = "eng", subtitle = auto, restart = true)
         assertEquals(LocalAgain(startMs = 754_000, autoplay = false), localAgainAfterCast(playing))
         assertEquals(LocalAgain(startMs = 754_000, autoplay = false), localAgainAfterCast(playing.copy(playing = false)))
+    }
+
+    @Test
+    fun aTitleOpenedWhileCastingGoesByWhatWasChosenForIt() {
+        assertEquals(
+            CastHandoff(startMs = 61_000, playing = true, audioLang = "jpn", subtitle = CastSubtitleStart.Auto("fr"), restart = true),
+            castAtOpening(61_000, AppSettings(preferredSubLang = "fr"), TrackInfo(language = "jpn"), fromStart = true),
+        )
     }
 }

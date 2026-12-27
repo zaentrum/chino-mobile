@@ -271,7 +271,7 @@ private suspend fun loadPlayState(
     val sidecars = async {
         if (mode.sidecarSubtitles) runCatching { api.itemSubtitles(itemId).subtitles }.getOrDefault(emptyList()) else emptyList()
     }
-    val settings = playChoice.settings { container.playbackSettings.of(container.accountNow()) }
+    val settings = container.playSettings(playChoice)
 
     val it = item.await()
     val playInfo = info.await()
