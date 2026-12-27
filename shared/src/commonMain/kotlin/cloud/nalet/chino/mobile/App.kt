@@ -34,6 +34,7 @@ import cloud.nalet.chino.mobile.ui.auth.WhosWatchingAfterAWhile
 import cloud.nalet.chino.mobile.ui.auth.WhosWatchingOnceTheServerAnswers
 import cloud.nalet.chino.mobile.ui.auth.keepOpenedWithoutTheServer
 import cloud.nalet.chino.mobile.ui.auth.lockHolds
+import cloud.nalet.chino.mobile.ui.settings.PlaybackSettingsReading
 import cloud.nalet.chino.mobile.ui.components.personPresses
 import cloud.nalet.chino.mobile.ui.downloads.ProvideDeviceKind
 import cloud.nalet.chino.mobile.ui.shell.Section
@@ -116,6 +117,8 @@ fun App(
     val boot by produceState<BootState?>(initialValue = null) {
         value = withContext(Dispatchers.Default) {
             val accts = container.accountStore.snapshotBlocking()
+            // Who is on the phone as the update first runs (change 16.C34).
+            container.playbackSettings.noteAccounts()
             var configured = container.serverConfigStore.current()?.isConfigured == true
             if (!configured && accts.accounts.isNotEmpty()) {
                 container.serverConfigStore.save(container.buildDefaultServerConfig())
@@ -227,6 +230,8 @@ fun App(
                     // (19.8): once signed in, in front again, and every five
                     // minutes while in front.
                     ContributionsReading()
+                    // The account's playback settings, read the same way.
+                    PlaybackSettingsReading()
                     // Short confirmations, over whichever screen shows.
                     cloud.nalet.chino.mobile.ui.components.ToastHost(container.toasts)
                 }

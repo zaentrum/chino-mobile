@@ -73,6 +73,11 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.data.AppSettings
+import cloud.nalet.chino.mobile.data.PlaybackChoices
+import cloud.nalet.chino.mobile.data.PlaybackField
+import cloud.nalet.chino.mobile.data.api.LoadFailure
+import cloud.nalet.chino.mobile.data.sentAudio
+import cloud.nalet.chino.mobile.data.sentSubtitles
 import cloud.nalet.chino.mobile.data.auth.Account
 import cloud.nalet.chino.mobile.feedback.captureScreenshot
 import cloud.nalet.chino.mobile.ui.auth.AccountPickerScreen
@@ -87,9 +92,10 @@ import kotlinx.coroutines.launch
 
 /**
  * Settings tab — binge ergonomics + display preferences. Mirrors chino-
- * web's SettingsPage section. Stored in SettingsStore (DataStore on
- * Android, NSUserDefaults on iOS). Lives inline in the bottom-nav so
- * users don't lose home context to reach it.
+ * web's SettingsPage section. The playback settings are the account's where
+ * the server keeps them ([cloud.nalet.chino.mobile.data.PlaybackSettings]),
+ * else the phone's own. Lives inline in the bottom-nav so users don't lose
+ * home context to reach it.
  */
 @Composable
 fun SettingsSection(
@@ -100,7 +106,12 @@ fun SettingsSection(
     val container = LocalAppContainer.current
     val nav = LocalNavigator.currentOrThrow
     val scope = rememberCoroutineScope()
-    val s: AppSettings by container.settings.flow.collectAsState(initial = AppSettings())
+    // The account's where the server keeps them, else the phone's own; read
+    // again as settings open.
+    val playback = container.playbackSettings
+    val s: AppSettings by playback.current.collectAsState(initial = AppSettings())
+    LaunchedEffect(container) { playback.refresh() }
+    val refused by playback.refused.collectAsState()
     val activeAccount by container.accountStore.activeAccount.collectAsState(initial = null)
     // Current connected-server origin for the "Change server" row subtitle.
     val serverHost = container.serverConfig?.baseUrl
@@ -240,7 +251,7 @@ fun SettingsSection(
             ToggleRow(
                 label = "Auto-skip intros & recaps",
                 value = s.autoSkipIntro,
-                onChange = { v -> scope.launch { container.settings.setAutoSkipIntro(v) } },
+                onChange = { v -> playback.press(PlaybackChoices(skipIntro = v)) { container.settings.setAutoSkipIntro(v) } },
             )
             ToggleRow(
                 label = "Auto-skip credits",
@@ -250,8 +261,11 @@ fun SettingsSection(
             ToggleRow(
                 label = "Auto-play next episode",
                 value = s.autoPlayNext,
-                onChange = { v -> scope.launch { container.settings.setAutoPlayNext(v) } },
+                onChange = { v -> playback.press(PlaybackChoices(playNext = v)) { container.settings.setAutoPlayNext(v) } },
             )
+            refused[activeAccount?.id]
+                ?.takeIf { it == PlaybackField.SkipIntro || it == PlaybackField.PlayNext }
+                ?.let { SettingNotSaved(LoadFailure.NotAccepted) }
             // Right after binge watching, where the server keeps Separate
             // movies and shows and fills a list by kind (section 16.4.7):
             // the account's choice, read again as settings open.
@@ -317,8 +331,11 @@ fun SettingsSection(
                 name = "audio language",
                 value = s.preferredAudioLang,
                 choices = audioSettingChoices(s.preferredAudioLang),
-                onSelect = { code -> scope.launch { container.settings.setPreferredAudioLang(code) } },
+                onSelect = { code ->
+                    playback.press(PlaybackChoices(audio = sentAudio(code))) { container.settings.setPreferredAudioLang(code) }
+                },
             )
+            if (refused[activeAccount?.id] == PlaybackField.Audio) SettingNotSaved(LoadFailure.NotAccepted)
 
             Box(modifier = Modifier.padding(top = 12.dp))
             SectionHeading("Subtitles")
@@ -336,8 +353,11 @@ fun SettingsSection(
                 name = "subtitle language",
                 value = s.preferredSubLang,
                 choices = subtitleSettingChoices(serverSubtitleLanguages, s.preferredSubLang, cloud.nalet.chino.mobile.preferredLanguageTags().firstOrNull()),
-                onSelect = { code -> scope.launch { container.settings.setPreferredSubLang(code) } },
+                onSelect = { code ->
+                    playback.press(PlaybackChoices(subtitles = sentSubtitles(code))) { container.settings.setPreferredSubLang(code) }
+                },
             )
+            if (refused[activeAccount?.id] == PlaybackField.Subtitles) SettingNotSaved(LoadFailure.NotAccepted)
 
             // What the server's addons add (19.10): last, where about follows.
             AddonsGroup()
