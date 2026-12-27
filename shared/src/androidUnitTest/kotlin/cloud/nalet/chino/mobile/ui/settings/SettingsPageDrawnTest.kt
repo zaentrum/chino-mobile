@@ -288,6 +288,48 @@ class SettingsPageDrawnTest {
     }
 
     @Test
+    fun change16_C34_everyControlOfThePageSendsItsOwnFieldAlone() {
+        open()
+        waitForThePage()
+
+        /** What [press] makes the page send: one change, [body]. */
+        fun sends(body: String, press: () -> Unit) {
+            val before = patches.size
+            compose.waitForIdle()
+            press()
+            waitFor { patches.size > before }
+            compose.waitForIdle()
+            assertEquals(listOf(body), patches.drop(before))
+        }
+
+        fun choose(field: String, value: String) {
+            compose.onNodeWithContentDescription(field).performScrollTo().performClick()
+            compose.onNode(hasText(value) and radio).performScrollTo().performClick()
+        }
+
+        fun flip(name: String) {
+            waitFor { runCatching { line(name).assertIsEnabled() }.isSuccess }
+            line(name).performScrollTo().performClick()
+        }
+
+        sends("""{"audio_language":"de"}""") { choose(AUDIO_LABEL, "German") }
+        sends("""{"subtitle_language":"de"}""") { choose(SUBTITLES_LABEL, "German") }
+        sends("""{"auto_skip_intro":false}""") { flip(AUTO_SKIP_INTROS) }
+        sends("""{"auto_play_next":false}""") { flip(AUTO_PLAY_NEXT) }
+        sends("""{"countdown_seconds":10}""") { choose(COUNTDOWN_LABEL, "10 s") }
+        sends("""{"watchlist_by_kind":true}""") { flip(SEPARATE_MOVIES_AND_SHOWS) }
+        for ((row, key) in listOf(
+            "continue watching" to "continue-watching",
+            "next up" to "next-up",
+            "recently added movies" to "recently-added-movies",
+            "recently added shows" to "recently-added-shows",
+            "top rated" to "top-rated",
+        )) {
+            sends("""{"home_rows_hidden":{"add":["$key"],"remove":[]}}""") { flip(row) }
+        }
+    }
+
+    @Test
     fun change16_C4_withoutTheFlagTheCountdownAndSwitchesAreThePhonesOwn() {
         features = """{"watchlist_kinds":true,"home_rows":true,"feedback":true}"""
         val c = open()

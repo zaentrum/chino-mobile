@@ -1,6 +1,8 @@
 package cloud.nalet.chino.mobile.data
 
 import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -12,12 +14,11 @@ import kotlinx.coroutines.flow.map
 private val Context.settingsDataStore by preferencesDataStore(name = "chino_settings")
 
 actual class PlatformSettingsStoreFactory(private val context: Context) {
-    actual fun create(): SettingsStore = AndroidSettingsStore(context.applicationContext)
+    actual fun create(): SettingsStore = AndroidSettingsStore(context.applicationContext.settingsDataStore)
 }
 
-private class AndroidSettingsStore(context: Context) : SettingsStore {
-    private val ds = context.settingsDataStore
-
+/** The phone's settings in [ds]; a test hands in an empty one of its own. */
+internal class AndroidSettingsStore(private val ds: DataStore<Preferences>) : SettingsStore {
     override val flow: Flow<AppSettings> = ds.data.map { p ->
         AppSettings(
             autoSkipIntro = p[KEY_SKIP_INTRO] ?: true,

@@ -42,6 +42,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -72,6 +73,11 @@ class PlaybackSettingsWiringTest {
     val compose = drawnActivityRule<ComponentActivity>()
 
     private val app = RuntimeEnvironment.getApplication() as Application
+
+    /** The app drawn whole sets the image loader: none left by an earlier test. */
+    @Before
+    @OptIn(coil3.annotation.DelicateCoilApi::class)
+    fun newImageLoader() = coil3.SingletonImageLoader.reset()
 
     private data class Seen(val method: String, val path: String, val authorization: String?, val body: String)
 
