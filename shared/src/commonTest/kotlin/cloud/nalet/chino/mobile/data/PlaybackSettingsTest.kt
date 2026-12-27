@@ -863,6 +863,112 @@ class PlaybackSettingsTest {
         assertEquals("deu", settings.of(null).preferredAudioLang)
     }
 
+    // ---- A server set back to an earlier version -------------------------
+
+    @Test
+    fun aPressThatFindsTheServerSetBackStaysOnTheScreen() = runTest {
+        val phone = Phone()
+        val route = Route()
+        val server = server(phone, route)
+        val settings = settings(phone, server)
+        start(settings)
+        phone.config = false
+        route.older()
+
+        press(settings, PlaybackChoices(audio = "fr")) { phone.store.setPreferredAudioLang("fra") }
+
+        assertEquals("fra", settings.of("anna").preferredAudioLang)
+    }
+
+    @Test
+    fun aLaterPressOnThePhonesSettingWinsAfterTheUpdate() = runTest {
+        val phone = Phone()
+        val route = Route()
+        val server = server(phone, route)
+        val settings = settings(phone, server)
+        start(settings)
+        phone.config = false
+        route.older()
+        press(settings, PlaybackChoices(audio = "fr")) { phone.store.setPreferredAudioLang("fra") }
+
+        press(settings, PlaybackChoices(audio = "es")) { phone.store.setPreferredAudioLang("spa") }
+        // A field with nothing waiting is the phone's alone.
+        press(settings, PlaybackChoices(playNext = false)) { phone.store.setAutoPlayNext(false) }
+        assertEquals("spa", settings.of("anna").preferredAudioLang)
+
+        upgraded(phone, route, settings)
+        assertEquals("\"es\"", route.of("anna")["audio_language"])
+        assertNull(route.of("anna")["auto_play_next"])
+        assertEquals("es", settings.of("anna").preferredAudioLang)
+    }
+
+    @Test
+    fun thePressThatFindsTheServerSetBackDoesNotUndoALaterOne() = runTest {
+        val phone = Phone()
+        val route = Route()
+        val server = server(phone, route)
+        val settings = settings(phone, server)
+        start(settings)
+        val held = CompletableDeferred<Unit>()
+        route.patch = { held.await(); respondJson("""{"error":"setting_unknown"}""", HttpStatusCode.BadRequest) }
+        press(settings, PlaybackChoices(audio = "fr")) { phone.store.setPreferredAudioLang("fra") }
+
+        // Heard meanwhile that it keeps none; the person presses again.
+        phone.config = false
+        phone.said.value = false
+        runCurrent()
+        press(settings, PlaybackChoices(audio = "es")) { phone.store.setPreferredAudioLang("spa") }
+        held.complete(Unit)
+        runCurrent()
+
+        assertEquals("spa", settings.of("anna").preferredAudioLang)
+    }
+
+    // ---- The server heard late ------------------------------------------
+
+    @Test
+    fun aFirstAnswerThatComesLateIsFollowedByARead() = runTest {
+        val phone = Phone()
+        phone.config = null
+        val route = Route()
+        route.of("anna")["audio_language"] = "\"en\""
+        val server = server(phone, route)
+        val settings = settings(phone, server)
+        start(settings)
+        assertTrue(server.requests.isEmpty())
+
+        phone.said.value = true
+        runCurrent()
+
+        assertEquals("en", settings.of("anna").preferredAudioLang)
+    }
+
+    @Test
+    fun aServerUpdatedWhileTheAppRunsIsReadAtOnce() = runTest {
+        val phone = Phone()
+        phone.config = false
+        val route = Route()
+        route.of("anna")["audio_language"] = "\"en\""
+        val server = server(phone, route)
+        val settings = settings(phone, server)
+        start(settings)
+
+        phone.said.value = true
+        runCurrent()
+
+        assertEquals("en", settings.of("anna").preferredAudioLang)
+    }
+
+    @Test
+    fun aRefreshThatHearsTheServerReadsOnce() = runTest {
+        val phone = Phone()
+        val server = server(phone, Route())
+        val settings = settings(phone, server)
+        start(settings)
+
+        assertEquals(1, server.requests.count { it.method == HttpMethod.Get })
+    }
+
     // ---- What plays -----------------------------------------------------
 
     @Test

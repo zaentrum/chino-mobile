@@ -53,6 +53,15 @@ data class PlaybackChoices(
     val playNext: Boolean? = null,
     val countdown: Int? = null,
 ) {
+    /** These, with [change]'s value for each field that is in both. */
+    fun replacedBy(change: PlaybackChoices) = PlaybackChoices(
+        audio?.let { change.audio ?: it },
+        subtitles?.let { change.subtitles ?: it },
+        skipIntro?.let { change.skipIntro ?: it },
+        playNext?.let { change.playNext ?: it },
+        countdown?.let { change.countdown ?: it },
+    )
+
     /** These, and [other]'s where nothing is chosen here. */
     fun or(other: PlaybackChoices) = PlaybackChoices(
         audio ?: other.audio,
@@ -260,6 +269,9 @@ class PlaybackSettings(
 
     private val languagesHeard = MutableStateFlow(0)
 
+    /** The [refresh]es under way. */
+    private val refreshing = MutableStateFlow(0)
+
     private val _refused = MutableStateFlow<Map<String, PlaybackField>>(emptyMap())
 
     /** By account, the field whose change the server refused, until that
@@ -274,6 +286,9 @@ class PlaybackSettings(
             said.filterNotNull().collect { on ->
                 edit { it.copy(offered = it.offered + (server to on)) }
                 noteAccounts()
+                // Heard late, or updated while the app runs: read at once,
+                // unless a refresh, which reads, asked.
+                if (on && refreshing.value == 0) accounts().second?.let(::read)
             }
         }
         // The server answering again: what got no answer goes now.
@@ -350,41 +365,62 @@ class PlaybackSettings(
     /**
      * [change], made by the person on the settings screen for the account
      * signed in: kept for it and sent, where the server keeps the settings;
-     * else [onPhone] sets it as the phone's own.
+     * else [onPhone] sets it as the phone's own - also where the server is
+     * found to keep none as this change is sent.
      */
     fun press(change: PlaybackChoices, onPhone: suspend () -> Unit): Job =
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val account = accounts().second
             // Taken in the order pressed.
             val kept = writes.withLock {
-                if (account == null || !offeredIn(book.first())) return@withLock false
-                _refused.update { it - account }
+                if (account == null) return@withLock false
+                val offered = offeredIn(book.first())
+                if (offered) _refused.update { it - account }
                 write { b ->
                     val key = key(account)
-                    val before = b.accounts[key] ?: KeptPlayback()
-                    b.copy(accounts = b.accounts + (key to before.copy(waiting = change.or(before.waiting))))
+                    val before = b.accounts[key] ?: if (offered) KeptPlayback() else return@write b
+                    // On the phone's own setting, what still waits of the field
+                    // is this later choice.
+                    val waiting = if (offered) change.or(before.waiting) else before.waiting.replacedBy(change)
+                    b.copy(accounts = b.accounts + (key to before.copy(waiting = waiting)))
                 }
-                true
+                offered
             }
             if (!kept) return@launch onPhone()
-            sync(account!!, read = false)
+            sync(account!!, read = false).join()
+            val after = book.first()
+            val waiting = after.accounts[key(account)]?.waiting ?: PlaybackChoices()
+            // Found as it went that the server keeps none: the screen shows the
+            // phone's own again, which is to hold this choice - unless a later
+            // one has taken its place.
+            if (!offeredIn(after) && PlaybackField.entries.all { waiting[it] == null || change[it] == null || waiting[it] == change[it] }) {
+                onPhone()
+            }
         }
 
     /** At the app's start, its return to the front, another account chosen
      *  and settings opening: asks the server what it offers, then sends what
      *  waits for the account signed in and reads its settings. */
-    fun refresh(): Job = scope.launch {
-        noteAccounts()
-        val active = accounts().second ?: return@launch
-        askServer()
-        if (!offeredIn(book.first())) return@launch
-        // Who is signed in as the server keeps the settings.
-        noteAccounts()
+    fun refresh(): Job {
+        refreshing.update { it + 1 }
+        val job = scope.launch {
+            val active = accounts().second ?: return@launch
+            askServer()
+            if (!offeredIn(book.first())) return@launch
+            // Where nobody was there as the server was found: this one.
+            noteAccounts()
+            read(active).join()
+        }
+        job.invokeOnCompletion { refreshing.update { it - 1 } }
+        return job
+    }
+
+    private fun read(accountId: String): Job = scope.launch {
         launch {
             askServerLanguages()
             languagesHeard.update { it + 1 }
         }
-        sync(active, read = true).join()
+        sync(accountId, read = true).join()
     }
 
     private fun turn(accountId: String): Mutex =
