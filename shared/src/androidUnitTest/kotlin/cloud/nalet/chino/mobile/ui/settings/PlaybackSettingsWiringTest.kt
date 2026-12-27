@@ -31,6 +31,7 @@ import cloud.nalet.chino.mobile.data.auth.SignInLauncher
 import cloud.nalet.chino.mobile.data.auth.SignInResult
 import cloud.nalet.chino.mobile.drawnActivityRule
 import cloud.nalet.chino.mobile.ui.downloads.signOutOfThisPhone
+import cloud.nalet.chino.mobile.waitUntilIdle
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
@@ -160,7 +161,10 @@ class PlaybackSettingsWiringTest {
         CompositionLocalProvider(LocalAppContainer provides c, LocalSignInLauncher provides NoSignIn) { Navigator(SettingsHost) }
     }
 
-    private fun waitFor(what: () -> Boolean) = compose.waitUntil(20_000) {
+    /** Most of what is waited for here is at the server or in the store, which
+     *  no look at the screen says: each look takes the main thread's turn
+     *  first, so what the app wrote reaches its screens ([waitUntilIdle]). */
+    private fun waitFor(what: () -> Boolean) = compose.waitUntilIdle(20_000) {
         compose.mainClock.advanceTimeBy(250)
         what()
     }
