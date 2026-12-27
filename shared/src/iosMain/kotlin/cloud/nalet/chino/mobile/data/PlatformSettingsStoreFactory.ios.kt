@@ -3,6 +3,8 @@ package cloud.nalet.chino.mobile.data
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.updateAndGet
 import platform.Foundation.NSUserDefaults
 
 /**
@@ -19,6 +21,18 @@ actual class PlatformSettingsStoreFactory(private val suiteName: String) {
 private class IosSettingsStore(private val defaults: NSUserDefaults) : SettingsStore {
     private val state = MutableStateFlow(readSnapshot())
     override val flow: Flow<AppSettings> = state.asStateFlow()
+
+    // All values are written at once here: only one that differs from the
+    // first value before is a choice.
+    override val chosen: Flow<PlaybackChoices> = state.map(::choicesDifferingFrom)
+
+    private val book = MutableStateFlow(defaults.stringForKey(KEY_PLAYBACK_BOOK))
+    override val playbackBook: Flow<String?> = book.asStateFlow()
+
+    override suspend fun updatePlaybackBook(change: (String?) -> String?) {
+        val next = book.updateAndGet(change)
+        if (next == null) defaults.removeObjectForKey(KEY_PLAYBACK_BOOK) else defaults.setObject(next, KEY_PLAYBACK_BOOK)
+    }
 
     override suspend fun setAutoSkipIntro(v: Boolean) = update { it.copy(autoSkipIntro = v) }
     override suspend fun setAutoSkipCredits(v: Boolean) = update { it.copy(autoSkipCredits = v) }
@@ -69,5 +83,6 @@ private class IosSettingsStore(private val defaults: NSUserDefaults) : SettingsS
         const val KEY_COUNTDOWN_SEC = "binge_countdown_sec"
         const val KEY_AUDIO_LANG = "audio_preferred_lang"
         const val KEY_SUB_LANG = "subtitles_preferred_lang"
+        const val KEY_PLAYBACK_BOOK = "account_playback"
     }
 }

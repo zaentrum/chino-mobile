@@ -48,6 +48,9 @@ data class ServerFeatures(
      *  was watched (change 16.C32): without it the watch history offers no
      *  "most watched". Off where the server doesn't say. */
     @SerialName("history_most_watched") val historyMostWatched: Boolean = false,
+    /** The account keeps audio, subtitles, auto-skip intros, auto-play next
+     *  and the countdown (change 16.C34): without it they are the phone's. */
+    @SerialName("playback_settings") val playbackSettings: Boolean = false,
 )
 
 @Serializable

@@ -285,6 +285,33 @@ class AppContainer(
 
     val settings: SettingsStore by lazy { settingsStoreFactory.create() }
 
+    /** Audio, subtitles, auto-skip intros, auto-play next and the countdown
+     *  as they apply: the account's where the server keeps them (change
+     *  16.C34), else the phone's own ([settings]). */
+    val playbackSettings: PlaybackSettings by lazy {
+        PlaybackSettings(
+            api = chinoApi,
+            store = settings,
+            server = serverBase,
+            scope = appScope,
+            said = serverReach.features.map { it?.playbackSettings }
+                .stateIn(appScope, SharingStarted.Eagerly, serverReach.features.value?.playbackSettings),
+            askServer = { serverReach.check() },
+            answers = serverReach.answers,
+            accounts = {
+                val state = accountStore.snapshotBlocking()
+                state.accounts.map { it.id } to state.activeAccount?.id
+            },
+            activeAccountId = accountStore.activeAccountId,
+            bearerOf = ::bearerWhileActive,
+            serverLanguages = { subtitleLanguages.heard },
+            askServerLanguages = { subtitleLanguages.answered() },
+            phoneLanguage = { preferredLanguageTags().firstOrNull() },
+            // The flow above follows the server's answer a moment later.
+            saidNow = { serverReach.features.value?.playbackSettings },
+        )
+    }
+
     /** The clock the account lock's 15 minutes away are measured on: one
      *  that goes on while the phone sleeps and that no change of the phone's
      *  clock moves. A test sets its own. */
@@ -666,6 +693,7 @@ class AppContainer(
         // The copy of its choices goes with it, once it is no longer signed
         // in: no read begun meanwhile brings the copy back.
         accountSettings.forget(accountId)
+        playbackSettings.forget(accountId, deleted = true)
         // Its list of what the addons add, too (19.8).
         contributions.forget(accountId)
         if (!wasActive) return false
@@ -718,7 +746,7 @@ class AppContainer(
     val downloadStarts: DownloadStarts by lazy {
         DownloadStarts(appScope, accountSignedIn) { itemId ->
             val d = downloads ?: return@DownloadStarts null
-            val prefs = settings.flow.first()
+            val prefs = playbackSettings.of(callAccountOr(::accountNow))
             when (
                 val r = downloadPlanner.plan(
                     itemId = itemId,

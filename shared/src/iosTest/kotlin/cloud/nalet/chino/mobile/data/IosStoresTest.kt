@@ -2,6 +2,7 @@ package cloud.nalet.chino.mobile.data
 
 import cloud.nalet.chino.mobile.data.auth.Account
 import cloud.nalet.chino.mobile.data.auth.PlatformAccountStoreFactory
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import platform.Foundation.NSUserDefaults
 import kotlin.random.Random
@@ -19,7 +20,7 @@ class IosStoresTest {
     @AfterTest
     fun wipe() {
         val defaults = NSUserDefaults(suiteName = suite)
-        for (key in listOf("blob_v1", "server_config_v1")) defaults.removeObjectForKey(key)
+        for (key in listOf("blob_v1", "server_config_v1", "account_playback", "binge_auto_skip_intro", "binge_auto_skip_credits", "binge_auto_play_next", "binge_countdown_sec", "audio_preferred_lang", "subtitles_preferred_lang")) defaults.removeObjectForKey(key)
     }
 
     private val server = ServerConfig(baseUrl = "https://media.example.org/api/", issuer = "https://id.example.org/realms/m", clientId = "chino-mobile")
@@ -42,6 +43,21 @@ class IosStoresTest {
         // A relaunch: fresh stores over the same suite.
         assertEquals(server, PlatformServerConfigStoreFactory(suite).create().current())
         assertEquals("viewer-1", PlatformAccountStoreFactory(suite).create().snapshotBlocking().activeAccount?.id)
+    }
+
+    @Test
+    fun aValueAsItWasFirstIsNoChoiceMadeAndTheAccountsSettingsAreKept() = runTest {
+        val first = PlatformSettingsStoreFactory(suite).create()
+        // One press writes every value: only the pressed one is a choice.
+        first.setPreferredAudioLang("deu")
+        first.updatePlaybackBook { "kept" }
+
+        val relaunched = PlatformSettingsStoreFactory(suite).create()
+        assertEquals(PlaybackChoices(audio = "de"), relaunched.chosen.first())
+        assertEquals("kept", relaunched.playbackBook.first())
+
+        relaunched.updatePlaybackBook { null }
+        assertNull(PlatformSettingsStoreFactory(suite).create().playbackBook.first())
     }
 
     @Test

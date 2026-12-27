@@ -29,6 +29,29 @@ private class AndroidSettingsStore(context: Context) : SettingsStore {
         )
     }
 
+    // A key is there once the person set it: a choice.
+    override val chosen: Flow<PlaybackChoices> = ds.data.map { p ->
+        PlaybackChoices(
+            audio = p[KEY_AUDIO_LANG]?.let(::sentAudio),
+            subtitles = p[KEY_SUB_LANG]?.let(::sentSubtitles),
+            skipIntro = p[KEY_SKIP_INTRO],
+            playNext = p[KEY_AUTOPLAY_NEXT],
+            countdown = p[KEY_COUNTDOWN_SEC]?.coerceIn(1, 15),
+        )
+    }
+
+    override val playbackBook: Flow<String?> = ds.data.map { it[KEY_PLAYBACK_BOOK] }
+
+    override suspend fun updatePlaybackBook(change: (String?) -> String?) {
+        ds.edit { p ->
+            val before = p[KEY_PLAYBACK_BOOK]
+            val after = change(before)
+            if (after != before) {
+                if (after == null) p.remove(KEY_PLAYBACK_BOOK) else p[KEY_PLAYBACK_BOOK] = after
+            }
+        }
+    }
+
     override suspend fun setAutoSkipIntro(v: Boolean) { ds.edit { it[KEY_SKIP_INTRO] = v } }
     override suspend fun setAutoSkipCredits(v: Boolean) { ds.edit { it[KEY_SKIP_CREDITS] = v } }
     override suspend fun setAutoPlayNext(v: Boolean) { ds.edit { it[KEY_AUTOPLAY_NEXT] = v } }
@@ -43,5 +66,6 @@ private class AndroidSettingsStore(context: Context) : SettingsStore {
         val KEY_COUNTDOWN_SEC = intPreferencesKey("binge_countdown_sec")
         val KEY_AUDIO_LANG = stringPreferencesKey("audio_preferred_lang")
         val KEY_SUB_LANG = stringPreferencesKey("subtitles_preferred_lang")
+        val KEY_PLAYBACK_BOOK = stringPreferencesKey("account_playback")
     }
 }

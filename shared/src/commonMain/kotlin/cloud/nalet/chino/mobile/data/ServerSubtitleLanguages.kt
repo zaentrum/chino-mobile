@@ -60,7 +60,10 @@ class ServerSubtitleLanguages(
     /** What the server said, without asking: this session's answer, else
      *  the one kept on the phone from an earlier one - a title playing from
      *  the phone, with no server to ask. */
-    val current: List<String> get() = known ?: kept.orEmpty()
+    val current: List<String> get() = heard.orEmpty()
+
+    /** [current], or null where the server never said. */
+    val heard: List<String>? get() = known ?: kept
 
     /** The languages for a title playing from the phone: what the server
      *  answers within [waitMs] - none for one that names none - else what

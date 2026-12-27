@@ -3,10 +3,9 @@ package cloud.nalet.chino.mobile.data
 import kotlinx.coroutines.flow.Flow
 
 /**
- * Per-device playback ergonomics — mirrors chino-androidtv's SettingsStore +
- * chino-web's lib/settings.ts binge group (intro/credits skip, auto-play
- * next, countdown). Stored locally on each device because these are touch /
- * remote behaviour preferences, not user-account state.
+ * The playback settings as they apply. The phone's own, as [SettingsStore]
+ * holds them, where the server keeps none; else the account's
+ * ([PlaybackSettings]), all but auto-skip credits.
  */
 data class AppSettings(
     val autoSkipIntro: Boolean = true,
@@ -30,6 +29,17 @@ interface SettingsStore {
     suspend fun setCountdownSec(v: Int)
     suspend fun setPreferredAudioLang(v: String)
     suspend fun setPreferredSubLang(v: String)
+
+    /** The choice made on this phone, in the form the server takes it
+     *  (section 16.4.9, "A choice made before"): a value that is only the
+     *  default is none. */
+    val chosen: Flow<PlaybackChoices>
+
+    /** What the phone keeps for the settings of the accounts, as text
+     *  ([PlaybackBook]); null before anything was kept. */
+    val playbackBook: Flow<String?>
+
+    suspend fun updatePlaybackBook(change: (String?) -> String?)
 }
 
 expect class PlatformSettingsStoreFactory {
