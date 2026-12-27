@@ -68,17 +68,20 @@ fun subtitleSettingChoices(serverLanguages: List<String>?, current: String, devi
 internal fun phoneLanguage(device: String?): String =
     listOf(normalizeLang(device), scriptFor(device)).filter { it.isNotEmpty() }.joinToString("-")
 
-/** The languages the audio setting offers besides "Original": the server
- *  names no audio languages, so these are the app's, as before. */
-private val AUDIO_LANGUAGES = listOf("eng", "deu", "fra", "spa", "ita", "jpn", "por", "nld")
-
 /**
- * The audio setting's choices (docs/chino playback, "The audio setting"):
- * "Original", then the app's languages, named as the player's audio menu
- * names them; the [current] setting where it is none of them, after them.
+ * The audio setting's choices (section 16.4.1): "Original", then the person's
+ * own languages - the one set, the phone's ([device]) - then every other in
+ * alphabetical order, as no server names the languages of its audio; each
+ * named as the player's audio menu names it.
  */
-fun audioSettingChoices(current: String): List<LanguageChoice> =
-    withCurrent(listOf(LanguageChoice(AUDIO_ORIGINAL, "Original")) + AUDIO_LANGUAGES.map { LanguageChoice(it, languageName(it)) }, current)
+fun audioSettingChoices(current: String, device: String? = null): List<LanguageChoice> {
+    val every = everyLanguage().map { LanguageChoice(it, languageName(it)) }
+    val own = listOf(current.takeUnless { it.trim().equals(AUDIO_ORIGINAL, ignoreCase = true) }.orEmpty(), normalizeLang(device))
+        .filter { languageTag(it).isNotEmpty() }
+        .map { code -> every.firstOrNull { isChosen(code, it.code) } ?: LanguageChoice(code, languageName(code)) }
+        .distinctBy { it.name }
+    return listOf(LanguageChoice(AUDIO_ORIGINAL, "Original")) + own + every.filter { e -> own.none { it.name == e.name } }
+}
 
 /** [choices] with the [current] value after them, named, where it is none
  *  of them and names a language. */

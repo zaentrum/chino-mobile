@@ -100,13 +100,16 @@ class LanguageSettingsTest {
     private fun everyLanguageNames() = cloud.nalet.chino.mobile.ui.player.everyLanguage(scripts = true).map(::languageName)
 
     @Test
-    fun theAudioSettingOffersOriginalThenTheAppsLanguagesNamedAsThePlayersAudioMenuNamesThem() {
-        val choices = audioSettingChoices(current = "eng")
-        assertEquals("Original", choices.first().name)
-        assertEquals(listOf("English", "German", "French", "Spanish", "Italian", "Japanese", "Portuguese", "Dutch"), names(choices.drop(1)))
-        // One set elsewhere stays shown.
-        assertEquals("Chinese", audioSettingChoices(current = "zho").last().name)
-        assertEquals(choices, audioSettingChoices(current = "orig"))
+    fun change16_C3_theAudioSettingOffersOriginalThenThePersonsOwnLanguagesThenEveryOther() {
+        val every = cloud.nalet.chino.mobile.ui.player.everyLanguage().map(::languageName)
+        // Nothing set and no phone's language: every language alphabetically.
+        assertEquals(listOf("Original") + every, names(audioSettingChoices(current = "orig")))
+        // The one set and the phone's first, each once, then the others.
+        val own = audioSettingChoices(current = "jpn", device = "de-CH")
+        assertEquals(listOf("Original", "Japanese", "German"), names(own).take(3))
+        assertEquals(every - setOf("Japanese", "German"), names(own).drop(3))
+        assertEquals(listOf("Original", "German"), names(audioSettingChoices(current = "deu", device = "de")).take(2))
+        assertEquals(1, names(audioSettingChoices(current = "deu", device = "de")).count { it == "German" })
     }
 
     private data class Track(val lang: String, val forced: Boolean = false)
