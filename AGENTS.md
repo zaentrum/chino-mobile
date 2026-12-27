@@ -29,8 +29,10 @@ each developer's own. `tools/gen_lucide.py` writes the vendored Lucide icons.
 
 A release (`:androidApp:bundleRelease`) stops without `VERSION_CODE`, and it is
 signed only with `SIGNING_KEYSTORE_FILE`, `SIGNING_KEYSTORE_PASSWORD`,
-`SIGNING_KEY_ALIAS` and `SIGNING_KEY_PASSWORD` set. The `android-release` job
-builds one when started by hand, with the keystore held as repository secrets.
+`SIGNING_KEY_ALIAS` and `SIGNING_KEY_PASSWORD` set. The workflow `play-internal.yml`, started by hand on
+main and approved by its reviewer, builds one with the next version code and
+puts it on Google Play's internal testing track (`tools/play_internal.py`, the
+same file in both apps: a release keeps the other app's bundle on the track).
 
 ## Test
 
@@ -101,7 +103,7 @@ against; `FakeServer` serves the tests only.
   asks the server for and which tracks it picks.
 - Casting: the tests drive fakes of the Cast SDK's client; no TV is asked.
 - Downloads under Android's background limits: only as Robolectric models them.
-- The signed release build: by hand only, with the keystore secrets.
+- The signed release build: only in `play-internal.yml`.
 
 ## Before a pull request
 
