@@ -117,8 +117,6 @@ fun App(
     val boot by produceState<BootState?>(initialValue = null) {
         value = withContext(Dispatchers.Default) {
             val accts = container.accountStore.snapshotBlocking()
-            // Who is on the phone as the update first runs (change 16.C34).
-            container.playbackSettings.noteAccounts()
             var configured = container.serverConfigStore.current()?.isConfigured == true
             if (!configured && accts.accounts.isNotEmpty()) {
                 container.serverConfigStore.save(container.buildDefaultServerConfig())

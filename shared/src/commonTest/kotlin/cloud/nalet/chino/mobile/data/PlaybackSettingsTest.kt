@@ -29,6 +29,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -543,7 +544,7 @@ class PlaybackSettingsTest {
     }
 
     @Test
-    fun theAccountsThereAsTheUpdateFirstRunsTakeItAndOneAddedLaterDoesNot() = runTest {
+    fun theAccountsThereAsTheServerIsFirstFoundTakeItAndOneAddedLaterDoesNot() = runTest {
         val phone = Phone("anna", "ben")
         phone.store.chosen.value = older
         val route = Route()
@@ -569,7 +570,9 @@ class PlaybackSettingsTest {
         val route = Route()
         val server = server(phone, route)
         val settings = settings(phone, server)
-        settings.noteAccounts()
+        // Found keeping them with nobody signed in.
+        phone.said.value = true
+        runCurrent()
 
         phone.ids = listOf("anna")
         phone.active.value = "anna"
@@ -583,6 +586,51 @@ class PlaybackSettingsTest {
     }
 
     @Test
+    fun anAccountAddedOnAnOlderServerBeforeOneThatKeepsIsFoundTakesItToo() = runTest {
+        val phone = Phone("anna")
+        phone.config = false
+        phone.store.chosen.value = older
+        val route = Route()
+        val server = server(phone, route)
+        val settings = settings(phone, server)
+        settings.noteAccounts()
+        start(settings)
+        phone.ids = listOf("anna", "ben")
+        phone.active.value = "ben"
+        start(settings)
+
+        phone.config = true
+        start(settings)
+        assertEquals("\"de\"", route.of("ben")["audio_language"])
+        phone.active.value = "anna"
+        start(settings)
+        assertEquals("\"de\"", route.of("anna")["audio_language"])
+    }
+
+    @Test
+    fun withNobodyThereAsItIsFoundTheFirstAloneHasItAlsoWhereItsSendFails() = runTest {
+        val phone = Phone(ids = arrayOf())
+        phone.store.chosen.value = older
+        val route = Route()
+        val server = server(phone, route)
+        val settings = settings(phone, server)
+        phone.said.value = true
+        runCurrent()
+
+        phone.ids = listOf("anna")
+        phone.active.value = "anna"
+        route.patch = { throw IOException("no connection") }
+        start(settings)
+        phone.ids = listOf("anna", "ben")
+        phone.active.value = "ben"
+        route.patch = null
+        start(settings)
+
+        assertTrue(route.of("ben").isEmpty())
+        assertEquals("orig", settings.of("ben").preferredAudioLang)
+    }
+
+    @Test
     fun anAppThatWroteEverySettingSendsOnlyWhatDiffersFromItsFirstValue() {
         assertEquals(PlaybackChoices(), choicesDifferingFrom(AppSettings()))
         assertEquals(
@@ -593,8 +641,35 @@ class PlaybackSettingsTest {
 
     // ---- Signing out on a server without the settings --------------------
 
+    /** A server that keeps no settings, as it answers the route. */
+    private fun Route.older() {
+        get = { respondJson("""{"watchlist_by_kind":false}""") }
+        patch = { respondJson("""{"error":"setting_unknown"}""", HttpStatusCode.BadRequest) }
+    }
+
+    private fun Route.newer() {
+        get = null
+        patch = null
+    }
+
+    /** Found keeping them by the accounts on [phone], none of whose sends
+     *  arrives; then set back to an earlier version. */
+    private fun TestScope.foundThenRolledBack(phone: Phone, route: Route, settings: PlaybackSettings) {
+        route.patch = { throw IOException("no connection") }
+        start(settings)
+        phone.config = false
+        route.older()
+        start(settings)
+    }
+
+    private fun TestScope.upgraded(phone: Phone, route: Route, settings: PlaybackSettings) {
+        phone.config = true
+        route.newer()
+        start(settings)
+    }
+
     @Test
-    fun aSignOutOnAServerWithoutTheSettingsUsesNothingUp() = runTest {
+    fun aSignOutBeforeTheServerIsFoundUsesNothingUp() = runTest {
         val phone = Phone("anna")
         phone.config = false
         phone.store.chosen.value = older
@@ -611,25 +686,44 @@ class PlaybackSettingsTest {
         phone.active.value = "ben"
         start(settings)
 
-        phone.config = true
+        upgraded(phone, route, settings)
+        assertEquals("\"de\"", route.of("ben")["audio_language"])
+    }
+
+    @Test
+    fun aSignOutFromARolledBackServerUsesNothingUpWhereNobodyHasTakenIt() = runTest {
+        val phone = Phone("anna")
+        phone.store.chosen.value = older
+        val route = Route()
+        val server = server(phone, route)
+        val settings = settings(phone, server)
+        foundThenRolledBack(phone, route, settings)
+
+        phone.ids = emptyList()
+        phone.active.value = null
+        settings.forget("anna")
+        phone.ids = listOf("ben")
+        phone.active.value = "ben"
         start(settings)
+
+        upgraded(phone, route, settings)
         assertEquals("\"de\"", route.of("ben")["audio_language"])
     }
 
     @Test
     fun withNobodyLeftTheFirstToSignInAfterwardsTakesIt() = runTest {
         val phone = Phone("anna")
-        phone.config = false
         phone.store.chosen.value = older
         val route = Route()
         val server = server(phone, route)
         val settings = settings(phone, server)
-        start(settings)
+        foundThenRolledBack(phone, route, settings)
         phone.ids = emptyList()
         phone.active.value = null
         settings.forget("anna")
 
         phone.config = true
+        route.newer()
         phone.said.value = true
         runCurrent()
         phone.ids = listOf("carl")
@@ -641,22 +735,99 @@ class PlaybackSettingsTest {
     @Test
     fun aDeletedAccountEndsOnlyItsOwnClaim() = runTest {
         val phone = Phone("anna", "ben")
+        phone.store.chosen.value = older
+        val route = Route()
+        val server = server(phone, route)
+        val settings = settings(phone, server)
+        foundThenRolledBack(phone, route, settings)
+        phone.ids = listOf("ben", "carl")
+        phone.active.value = "carl"
+        settings.forget("anna", deleted = true)
+
+        upgraded(phone, route, settings)
+        assertTrue(route.of("carl").isEmpty())
+        phone.active.value = "ben"
+        start(settings)
+        assertEquals("\"de\"", route.of("ben")["audio_language"])
+    }
+
+    // ---- Once taken over -------------------------------------------------
+
+    /** Rolled back, Ben (who was there) signs out, Carl (who was not) is in,
+     *  and the server is updated: whether Carl got anything. */
+    private suspend fun TestScope.carlGetsSomethingAfterARollback(
+        phone: Phone,
+        route: Route,
+        settings: PlaybackSettings,
+    ): Boolean {
         phone.config = false
+        route.older()
+        start(settings)
+        phone.ids = listOf("anna", "carl")
+        phone.active.value = "carl"
+        settings.forget("ben")
+        start(settings)
+        upgraded(phone, route, settings)
+        return route.of("carl").isNotEmpty()
+    }
+
+    @Test
+    fun onceAnAccountHasTakenItASignOutOpensItToNobody() = runTest {
+        val phone = Phone("anna", "ben")
         phone.store.chosen.value = older
         val route = Route()
         val server = server(phone, route)
         val settings = settings(phone, server)
         start(settings)
-        phone.ids = listOf("ben", "carl")
-        phone.active.value = "carl"
-        settings.forget("anna", deleted = true)
 
-        phone.config = true
+        assertFalse(carlGetsSomethingAfterARollback(phone, route, settings))
+    }
+
+    @Test
+    fun anAccountThatHadTheServerKeepOneValueHasTakenIt() = runTest {
+        val phone = Phone("anna", "ben")
+        phone.store.chosen.value = older
+        val route = Route()
+        route.patch = { if ("audio" in bodyText(it)) null else throw IOException("no connection") }
+        val server = server(phone, route)
+        val settings = settings(phone, server)
         start(settings)
-        assertTrue(route.of("carl").isEmpty())
+
+        assertFalse(carlGetsSomethingAfterARollback(phone, route, settings))
+    }
+
+    @Test
+    fun anAccountReadWithNothingToSendHasTakenIt() = runTest {
+        val phone = Phone("anna", "ben")
+        phone.store.chosen.value = older
+        val route = Route()
+        route.of("anna").putAll(
+            mapOf("audio_language" to "\"fr\"", "subtitle_language" to "\"fr\"", "auto_play_next" to "true"),
+        )
+        val server = server(phone, route)
+        val settings = settings(phone, server)
+        start(settings)
+
+        assertFalse(carlGetsSomethingAfterARollback(phone, route, settings))
+    }
+
+    @Test
+    fun aValueKeptForAnAccountThatLeftMeanwhileHasBeenTaken() = runTest {
+        val phone = Phone("anna", "ben")
+        phone.store.chosen.value = older
+        val route = Route()
+        val held = CompletableDeferred<Unit>()
+        route.patch = { held.await(); null }
+        val server = server(phone, route)
+        val settings = settings(phone, server)
+        start(settings)
+        phone.ids = listOf("ben")
         phone.active.value = "ben"
-        start(settings)
-        assertEquals("\"de\"", route.of("ben")["audio_language"])
+        settings.forget("anna")
+        held.complete(Unit)
+        runCurrent()
+
+        assertTrue(readBook(phone.store.playbackBook.value).taken)
     }
 
     @Test

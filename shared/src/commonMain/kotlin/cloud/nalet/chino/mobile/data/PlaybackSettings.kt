@@ -138,27 +138,29 @@ data class KeptPlayback(
 /**
  * Everything the phone keeps for change 16.C34. [takeOver]: the accounts that
  * may still take over the choice made on this phone before; null until the
- * update has run once. [firstToSignIn]: there was no account then, so the
- * first one is. [reopened]: a claimant signed out while the server kept no
- * settings, so once it does, those signed in then have the claim too.
- * [done]: the accounts that have taken it over. [accounts] by server and account; [offered]: whether each
- * server said it keeps the settings, the last time it said.
+ * app first finds a server that keeps the settings. [firstToSignIn]: there
+ * was no account then, so the first one is. [taken]: an account has taken the
+ * choice over. [reopened]: with nobody having taken it, a claimant signed out
+ * of a server that keeps no settings, so those signed in when one is found
+ * again have the claim too. [accounts] by server and account; [offered]:
+ * whether each server said it keeps the settings, the last time it said.
  */
 @Serializable
 data class PlaybackBook(
     val takeOver: List<String>? = null,
     val firstToSignIn: Boolean = false,
     val reopened: Boolean = false,
-    val done: List<String> = emptyList(),
+    val taken: Boolean = false,
     val accounts: Map<String, KeptPlayback> = emptyMap(),
     val offered: Map<String, Boolean> = emptyMap(),
 ) {
     /** The accounts on the phone, [active] among them, heard of; [keeps]:
      *  whether the connected server keeps the settings. */
     fun noting(ids: List<String>, active: String?, keeps: Boolean): PlaybackBook = when {
-        takeOver == null -> copy(takeOver = ids, firstToSignIn = ids.isEmpty())
+        // Those signed in as the app first finds that the server keeps them.
+        takeOver == null -> if (keeps) copy(takeOver = ids, firstToSignIn = ids.isEmpty()) else this
         reopened && keeps -> {
-            val claim = (takeOver + ids).distinct() - done.toSet()
+            val claim = (takeOver + ids).distinct()
             copy(takeOver = claim, firstToSignIn = claim.isEmpty(), reopened = false)
         }
         firstToSignIn && ids.isNotEmpty() -> copy(takeOver = listOf(active ?: ids.first()), firstToSignIn = false)
@@ -166,15 +168,19 @@ data class PlaybackBook(
     }
 
     fun mayTakeOver(accountId: String): Boolean =
-        firstToSignIn || takeOver?.contains(accountId) == true || (reopened && accountId !in done)
+        firstToSignIn || takeOver?.contains(accountId) == true || reopened
 
-    /** [accountId]'s claim ended by its leaving the phone. A sign-out while
-     *  the server keeps no settings ([keeps] false) leaves the choice to be
-     *  taken over; a deleted account's claim just ends. */
+    /** [accountId]'s claim ended by its leaving the phone. While nobody has
+     *  taken the choice over, a sign-out from a server that keeps no settings
+     *  ([keeps] false) leaves it to be taken; a deleted account's claim, and a
+     *  sign-out from one that keeps them, end that account's part alone. */
     fun without(accountId: String, keeps: Boolean, deleted: Boolean): PlaybackBook = copy(
         takeOver = takeOver?.minus(accountId),
-        reopened = reopened || (!deleted && !keeps && mayTakeOver(accountId)),
+        reopened = reopened || (!deleted && !keeps && !taken && mayTakeOver(accountId)),
     )
+
+    /** An account has taken the choice over: it opens for no one else. */
+    fun markTaken() = copy(taken = true, reopened = false)
 }
 
 private val bookJson = Json { ignoreUnknownKeys = true }
@@ -421,6 +427,7 @@ class PlaybackSettings(
             if (known[field] != null || book.first().accounts[key(accountId)]?.waiting?.get(field) != null) continue
             when (val sent = send(accountId, field, value)) {
                 is Sent.Kept -> {
+                    edit { it.markTaken() }
                     known = sent.settings
                     keep(accountId, since) { it.copy(known = sent.settings) }
                 }
@@ -430,7 +437,7 @@ class PlaybackSettings(
         }
         edit { b ->
             if ((left.value[accountId] ?: 0) != since) b
-            else b.copy(takeOver = b.takeOver.orEmpty() - accountId, firstToSignIn = false, done = b.done + accountId)
+            else b.markTaken().copy(takeOver = b.takeOver.orEmpty() - accountId, firstToSignIn = false)
         }
         return true
     }

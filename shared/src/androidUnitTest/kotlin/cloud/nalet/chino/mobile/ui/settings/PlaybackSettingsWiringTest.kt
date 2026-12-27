@@ -76,17 +76,13 @@ class PlaybackSettingsWiringTest {
 
     @Volatile private var refuses = false
 
-    /** The server gives no answer to /api/config. */
-    @Volatile private var down = false
-
-    @Volatile private var settingsOfAll = """{"watchlist_by_kind":false,"audio_language":null,"subtitle_language":"off","auto_skip_intro":true,"auto_play_next":true,"countdown_seconds":null}"""
+    @Volatile private var settingsOfAll = """{"watchlist_by_kind":false,"audio_language":"original","subtitle_language":"off","auto_skip_intro":true,"auto_play_next":true,"countdown_seconds":null}"""
 
     private val web = MockWebServer().apply {
         dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 seen += Seen(request.method.orEmpty(), request.path.orEmpty(), request.getHeader("Authorization"), request.body.readUtf8())
                 return when {
-                    request.path == "/api/config" && down -> MockResponse().setResponseCode(503)
                     request.path == "/api/config" -> json("""{"product":"chino","features":{"playback_settings":$flag}}""")
                     request.path == "/api/v1/me/settings" && request.method == "PATCH" && refuses ->
                         json("""{"error":"auto_play_next_invalid"}""").setResponseCode(400)
@@ -145,7 +141,7 @@ class PlaybackSettingsWiringTest {
             ),
         )
         runBlocking {
-            // The book of an earlier test goes: the update has not run here.
+            // The book of an earlier test goes: no server was found here yet.
             c.settings.updatePlaybackBook { null }
             c.accountStore.addOrUpdate(account(anna), setActive = true)
         }
@@ -200,26 +196,6 @@ class PlaybackSettingsWiringTest {
     }
 
     @Test
-    fun theAccountsThereAsTheAppStartsAreNotedAndNoLaterOne() {
-        val c = phone()
-        // Anna is on the phone and nobody is open, and the server says nothing:
-        // only the app's start can note who is there.
-        down = true
-        runBlocking {
-            c.accountStore.addOrUpdate(account(ben), setActive = true)
-            c.accountStore.remove(ben)
-            c.settings.setPreferredSubLang("off")
-        }
-        draw { App(container = c, signInLauncher = NoSignIn) }
-        waitFor { runBlocking { c.settings.playbackBook.first() }?.contains(anna) == true }
-        runBlocking { c.accountStore.addOrUpdate(account(ben), setActive = true) }
-        compose.waitForIdle()
-
-        val book = runBlocking { c.settings.playbackBook.first() }.orEmpty()
-        assertNotEquals(true, book.contains(ben))
-    }
-
-    @Test
     fun openingSettingsReadsThemAndASwitchSendsItsFieldAlone() {
         val c = phone()
         openSettings(c)
@@ -262,7 +238,7 @@ class PlaybackSettingsWiringTest {
     @Test
     fun aSignOutTakesTheAccountsValuesOffThePhoneAndAPlayGoesByTheOpenAccounts() {
         val c = phone()
-        settingsOfAll = settingsOfAll.replace("\"audio_language\":null", "\"audio_language\":\"fr\"")
+        settingsOfAll = settingsOfAll.replace("\"audio_language\":\"original\"", "\"audio_language\":\"fr\"")
         runBlocking {
             c.playbackSettings.refresh().join()
             assertEquals("fr", c.playbackSettings.of(anna).preferredAudioLang)
