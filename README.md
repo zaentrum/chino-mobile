@@ -586,7 +586,7 @@ secret) for the app. Its id is what the server advertises as
 
 ### Delete Account
 
-Settings → Account → **Delete Account** deletes the signed-in account on the
+**delete account** on the account page deletes the signed-in account on the
 server — its watch progress, lists, likes and watch history there, and the
 sign-in itself — with `DELETE /api/v1/me` and the account's bearer, after a
 destructive dialog that says so. Only a `200` signs the account out on the

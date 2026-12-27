@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -35,7 +35,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.semantics.Role
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import cloud.nalet.chino.mobile.data.auth.Account
+import cloud.nalet.chino.mobile.ui.auth.AccountPickerScreen
+import cloud.nalet.chino.mobile.ui.auth.AuthScreen
+import cloud.nalet.chino.mobile.ui.components.DangerButton
+import cloud.nalet.chino.mobile.ui.components.DefaultButton
+import cloud.nalet.chino.mobile.ui.settings.DeleteAccountDialog
+import com.composables.icons.lucide.Trash2
+import com.composables.icons.lucide.Users
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +86,9 @@ class ProfileScreen : Screen {
         val activeAccount by container.accountStore.activeAccount.collectAsState(initial = null)
 
         val signOut = rememberSignOut()
+        // Delete account: the one active when the question opened, held here so
+        // it keeps naming it while it is signed out underneath.
+        var deleteTarget by remember { mutableStateOf<Account?>(null) }
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
@@ -97,22 +110,74 @@ class ProfileScreen : Screen {
                     Column {
                         ProfileHeader(onBack = { nav.pop() })
                         IdentityCard(
-                            displayName = activeAccount?.displayName ?: "Account",
+                            displayName = activeAccount?.displayName.orEmpty(),
                             email = activeAccount?.email.orEmpty(),
                         )
                         // Under who is signed in (16.C21).
                         activeAccount?.let { AccountLockGroup(it, Modifier.padding(top = 16.dp)) }
-                        SignOutItem(enabled = !signOut.running, onClick = signOut::press, modifier = Modifier.padding(top = 16.dp))
+                        // What ends a sign-in (16.C12): across the width on a
+                        // phone held upright.
+                        Column(
+                            modifier = Modifier
+                                .padding(top = 16.dp)
+                                .then(if (isWide) Modifier.widthIn(max = 360.dp) else Modifier)
+                                .fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            DefaultButton(
+                                label = SWITCH_ACCOUNT,
+                                icon = Lucide.Users,
+                                onClick = { nav.push(AccountPickerScreen()) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            DefaultButton(
+                                label = SIGN_OUT,
+                                icon = Lucide.LogOut,
+                                enabled = !signOut.running,
+                                onClick = signOut::press,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            // Asked first; signed out only once the server
+                            // deleted it.
+                            DangerButton(
+                                label = DELETE_ACCOUNT,
+                                icon = Lucide.Trash2,
+                                onClick = { deleteTarget = activeAccount },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                         SignOutQuestion(signOut)
                     }
                 }
             }
         }
+        deleteTarget?.let { account ->
+            DeleteAccountDialog(
+                account = account,
+                serverHost = container.serverConfig?.baseUrl
+                    ?.substringAfter("://")
+                    ?.substringBefore("/")
+                    ?.takeIf { it.isNotBlank() },
+                onDismiss = { deleteTarget = null },
+                // Deleted and signed out: back to the start, as sign out goes -
+                // the picker when others remain, Auth when this was the last.
+                onSignedOut = { othersRemain ->
+                    deleteTarget = null
+                    if (othersRemain) nav.replaceAll(AccountPickerScreen()) else nav.replaceAll(AuthScreen())
+                },
+            )
+        }
     }
 }
 
+/* The account page's words (section 16.9). */
+internal const val ACCOUNT_TITLE = "account"
+internal const val SWITCH_ACCOUNT = "switch account"
+internal const val SIGN_OUT = "sign out"
+internal const val DELETE_ACCOUNT = "delete account"
+
 @Composable
-internal fun ProfileHeader(onBack: () -> Unit, title: String = "Account") {
+internal fun ProfileHeader(onBack: () -> Unit, title: String = ACCOUNT_TITLE) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -146,16 +211,10 @@ internal fun ProfileHeader(onBack: () -> Unit, title: String = "Account") {
 
 @Composable
 private fun IdentityCard(displayName: String, email: String) {
-    // Mirrors web's identity card: #161B22 fill, #30363D hairline, avatar +
-    // name/email. On a phone the row stays single-line; the name and the
-    // email truncate. Sign out is an item of its own, last ([SignOutItem]).
+    // Who is signed in (figure 16.14): the avatar, the name and the email
+    // address, both cut to one line.
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RectangleShape)
-            .background(ChinoSurface)
-            .border(width = 1.dp, color = ChinoBorder, shape = RectangleShape)
-            .padding(16.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -179,32 +238,5 @@ private fun IdentityCard(displayName: String, email: String) {
                 )
             }
         }
-    }
-}
-
-/**
- * Sign out: last of the account's items, in a box of its own, its icon and
- * its word. It takes no press while a sign-out runs.
- */
-@Composable
-private fun SignOutItem(enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(ChinoSurface)
-            .border(width = 1.dp, color = ChinoBorder, shape = RectangleShape)
-            .heightIn(min = 48.dp)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Icon(
-            imageVector = Lucide.LogOut,
-            contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(20.dp),
-        )
-        Text(text = "Sign out", color = Color.White, fontSize = 15.sp)
     }
 }

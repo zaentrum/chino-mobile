@@ -1,7 +1,5 @@
 package cloud.nalet.chino.mobile.ui.profile
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,9 +19,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,15 +41,14 @@ import cloud.nalet.chino.mobile.ui.auth.REMOVE_CODE
 import cloud.nalet.chino.mobile.ui.auth.SET_A_CODE
 import cloud.nalet.chino.mobile.ui.auth.TRY_AGAIN
 import cloud.nalet.chino.mobile.ui.components.DefaultButton
+import cloud.nalet.chino.mobile.ui.components.GroupCard
 import cloud.nalet.chino.mobile.ui.components.QuietButton
 import cloud.nalet.chino.mobile.ui.components.asPress
-import cloud.nalet.chino.mobile.ui.theme.ChinoBorder
 import cloud.nalet.chino.mobile.ui.theme.ChinoCloudBlue
 import cloud.nalet.chino.mobile.ui.theme.ChinoFg
 import cloud.nalet.chino.mobile.ui.theme.ChinoFg2
 import cloud.nalet.chino.mobile.ui.theme.ChinoMono
 import cloud.nalet.chino.mobile.ui.theme.ChinoMuted
-import cloud.nalet.chino.mobile.ui.theme.ChinoSurface
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -105,21 +99,7 @@ fun AccountLockGroup(account: Account, modifier: Modifier = Modifier) {
     }
 
     if (group == LockGroup.Hidden) return
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(ChinoSurface)
-            .border(1.dp, ChinoBorder, RectangleShape),
-    ) {
-        Text(
-            text = ACCOUNT_LOCK_TITLE,
-            color = ChinoFg,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            style = ChinoMono,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).semantics { heading() },
-        )
-        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(ChinoBorder))
+    GroupCard(ACCOUNT_LOCK_TITLE, modifier) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (val shown = group) {
                 LockGroup.Loading -> Box(modifier = Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.CenterStart) {

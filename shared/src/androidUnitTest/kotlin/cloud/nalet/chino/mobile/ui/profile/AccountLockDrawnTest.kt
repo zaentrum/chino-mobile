@@ -413,7 +413,7 @@ class AccountLockDrawnTest {
         compose.waitUntilOrSay(30_000) { server.meAsked.contains("alex") }
         // The group shows while the server is asked, and goes with its answer.
         compose.waitUntilOrSay(30_000) { !shown(ACCOUNT_LOCK_TITLE) }
-        assertTrue(compose.onAllNodes(hasText("Sign out")).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(compose.onAllNodes(hasText("sign out")).fetchSemanticsNodes().isNotEmpty())
     }
 
     @Test
