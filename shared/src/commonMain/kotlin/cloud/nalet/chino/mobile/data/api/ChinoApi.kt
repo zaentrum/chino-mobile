@@ -278,6 +278,20 @@ class ChinoApi(private val http: HttpClient) {
             asAccount(bearer)
         }.body()
 
+    /** GET /v1/me/settings as it came, with [bearer]: the playback settings
+     *  are read from it field by field, so that a field a server doesn't
+     *  name is told from one nobody chose (null). */
+    suspend fun playbackSettings(bearer: String): JsonObject =
+        http.get("v1/me/settings") { asAccount(bearer) }.body()
+
+    /** PATCH /v1/me/settings with [change], the fields it names alone. */
+    suspend fun changePlaybackSettings(change: JsonObject, bearer: String): JsonObject =
+        http.patch("v1/me/settings") {
+            contentType(ContentType.Application.Json)
+            setBody(change)
+            asAccount(bearer)
+        }.body()
+
     /** DELETE /v1/me: deletes the signed-in person's data and their account
      *  — the app stores ask every app that makes accounts to offer it. The
      *  bearer rides in the Authorization header, as on every call (chino-api
@@ -766,6 +780,8 @@ data class TrackInfo(
     val name: String? = null,
     val default: Boolean = false,
     val forced: Boolean = false,
+    /** An audio track in the title's original language (change 12.C10). */
+    val original: Boolean = false,
     val channels: Int? = null,
     /** The audio group the track is in (its GROUP-ID), for a client served
      *  the 5.1 companions next to the stereo tracks (`eac3` in its caps): the

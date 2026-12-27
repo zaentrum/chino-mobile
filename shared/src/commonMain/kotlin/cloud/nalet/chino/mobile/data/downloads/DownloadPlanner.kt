@@ -11,6 +11,7 @@ import cloud.nalet.chino.mobile.feedback.BugReporter
 import cloud.nalet.chino.mobile.feedback.backgroundFailures
 import cloud.nalet.chino.mobile.ui.player.AUTO_QUALITY
 import cloud.nalet.chino.mobile.ui.player.buildMasterUrl
+import cloud.nalet.chino.mobile.ui.player.wantedAudio
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -102,7 +103,7 @@ class DownloadPlanner(
                 val master = probe.masterText?.let(::parseHlsMaster)
                 val variant = master?.let { pickVariant(it.variants, quality) }
                 val bytes = variant?.let {
-                    val audios = pickAudios(master.audiosOf(it), audioPref)
+                    val audios = pickAudios(master.audiosOf(it), wantedAudio(audioPref, probe.info.audioTracks))
                     estimateBytes(it, audioCount = audios.size.coerceAtLeast(1), durationMs = probe.info.durationMs ?: durationMs)
                 }
                 DownloadOffer.Available(bytes)
@@ -197,7 +198,7 @@ class DownloadPlanner(
                         segsAsk.cancel()
                         savedAsk.cancel()
                     }
-                val audios = pickAudios(master.audiosOf(variant), audioPref)
+                val audios = pickAudios(master.audiosOf(variant), wantedAudio(audioPref, probe.info.audioTracks))
                 val item = itemAsk.await()
                 // An episode's series by its title: the downloads screen's
                 // heading for it, read now - the phone has no other source.

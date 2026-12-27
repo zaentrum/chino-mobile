@@ -1,5 +1,6 @@
 package cloud.nalet.chino.mobile.ui.player
 
+import cloud.nalet.chino.mobile.data.AppSettings
 import cloud.nalet.chino.mobile.data.api.SidecarSubtitle
 import cloud.nalet.chino.mobile.data.api.TrackInfo
 import cloud.nalet.chino.mobile.data.api.artworkUrl
@@ -448,5 +449,40 @@ fun preferredAudioTrack(tracks: List<TrackInfo>, audioPref: String?): TrackInfo?
     if (tracks.isEmpty()) return null
     val want = if (audioPref.isNullOrBlank() || audioPref.equals("orig", ignoreCase = true)) "" else normalizeLang(audioPref)
     if (want.isNotEmpty()) tracks.firstOrNull { normalizeLang(it.language) == want }?.let { return it }
+    if (isOriginal(audioPref)) {
+        val marked = tracks.filter { it.original }
+        (marked.firstOrNull { it.default } ?: marked.firstOrNull())?.let { return it }
+    }
     return tracks.firstOrNull { it.default } ?: tracks.first()
+}
+
+private fun isOriginal(audioPref: String?): Boolean = audioPref.equals("orig", ignoreCase = true)
+
+/** The language to ask a player or a download for, of [audioPref]: for
+ *  "orig" the one the play info marks as the title's original (change
+ *  12.C10), else [audioPref] itself. */
+fun wantedAudio(audioPref: String?, tracks: List<TrackInfo>): String? =
+    if (!isOriginal(audioPref)) audioPref
+    else preferredAudioTrack(tracks, audioPref)?.takeIf { it.original && !it.language.isNullOrBlank() }?.language ?: audioPref
+
+/**
+ * The settings and the first audio track one opening of a title plays by.
+ * What is playing keeps them: a title that loads again - "try again", back
+ * from the TV - neither takes a setting changed meanwhile, nor changes its
+ * audio because its play info did not come that time.
+ */
+class PlayChoice {
+    private var kept: AppSettings? = null
+    private var first: TrackInfo? = null
+
+    suspend fun settings(now: suspend () -> AppSettings): AppSettings = kept ?: now().also { kept = it }
+
+    fun firstAudio(tracks: List<TrackInfo>): TrackInfo? {
+        if (tracks.isNotEmpty()) first = preferredAudioTrack(tracks, kept?.preferredAudioLang)
+        return first
+    }
+
+    /** The language to ask the player for ([wantedAudio]), by the track
+     *  [firstAudio] last found. */
+    fun wanted(): String? = wantedAudio(kept?.preferredAudioLang, listOfNotNull(first))
 }

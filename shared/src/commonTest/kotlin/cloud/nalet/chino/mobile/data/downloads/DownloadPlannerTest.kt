@@ -53,6 +53,9 @@ class DownloadPlannerTest {
             }
             path.endsWith("/v1/items/film/play/info") ->
                 respondJson("""{"mode":"packaged","duration_ms":7200000,"audio_tracks":[{"language":"deu","name":"Deutsch","default":true}]}""")
+            path.endsWith("/v1/items/marked/play/info") ->
+                respondJson("""{"mode":"packaged","duration_ms":7200000,"audio_tracks":[{"language":"deu","default":true},{"language":"eng","original":true}]}""")
+            path.endsWith("/v1/items/marked/play/master.m3u8") -> respondText(master, HttpStatusCode.OK)
             path.endsWith("/v1/items/stream/play/info") -> respondJson("""{"mode":"transcode","duration_ms":7200000}""")
             path.endsWith("/v1/items/broken/play/info") -> respondText("bad gateway", HttpStatusCode.BadGateway)
             path.endsWith("/v1/items/film/play/master.m3u8") -> respondText(master, HttpStatusCode.OK)
@@ -125,6 +128,14 @@ class DownloadPlannerTest {
         assertEquals(DownloadOffer.Available(plan.estimatedBytes), planner.offer("film", 720, null, audioPref = "eng"))
         // Where the original audio is the viewer's, one audio, and less.
         assertEquals(DownloadOffer.Available(2_000_000L * 7_200 / 8), planner.offer("film", 720, null, audioPref = "deu"))
+    }
+
+    @Test
+    fun originalKeepsTheTrackThePlayInfoMarksBesideTheMastersDefault() = runTest {
+        // The offer says the size of both: the marked track is not the default.
+        assertEquals(DownloadOffer.Available((2_000_000L + EXTRA_AUDIO_BPS) * 7_200 / 8), planner.offer("marked", 720, null, audioPref = "orig"))
+        // Where nothing is marked, the default alone, as before.
+        assertEquals(DownloadOffer.Available(2_000_000L * 7_200 / 8), planner.offer("film", 720, null, audioPref = "orig"))
     }
 
     @Test
