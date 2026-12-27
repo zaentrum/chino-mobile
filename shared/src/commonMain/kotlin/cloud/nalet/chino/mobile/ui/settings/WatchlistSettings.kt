@@ -5,6 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import cloud.nalet.chino.mobile.ui.components.GroupCard
+import cloud.nalet.chino.mobile.ui.components.SwitchLine
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -39,16 +42,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** The watchlist group's heading, in the case of settings' other groups. */
-internal const val WATCHLIST_GROUP = "Watchlist"
+/** The watchlist group's heading. */
+internal const val WATCHLIST_GROUP = "watchlist"
 
 /** The switch's name (section 16.4.7). */
 internal const val SEPARATE_MOVIES_AND_SHOWS = "Separate movies and shows"
-
-/** The line under it (section 16.4.7). */
-internal const val SEPARATE_MOVIES_AND_SHOWS_HINT =
-    "Every list shows its movies in one row and its shows in another. " +
-        "Your choice goes with your account, to every device you sign in on."
 
 /** What a save that failed says, before the cause's sentence (section 16.8). */
 internal const val SETTING_NOT_SAVED = "Couldn't save the setting."
@@ -117,25 +115,25 @@ class WatchlistSwitch(private val settings: AccountSettings, private val scope: 
 }
 
 /**
- * The watchlist group (section 16.4.7): its heading, then Separate movies and
- * shows with its line, the account's choice on the switch. Busy, the switch
- * shows its choice and takes no press - the phone's switch has no busy look
- * of its own. A save that failed shows the design system's error banner
- * under it: "Couldn't save the setting." and the cause's sentence, by the
- * answer's status (section 16.8).
+ * The watchlist group (section 16.4.7): Separate movies and shows, the
+ * account's choice on the switch. Busy, the switch shows its choice and takes
+ * no press. A save that failed shows the design system's error banner under
+ * it: "Couldn't save the setting." and the cause's sentence, by the answer's
+ * status (section 16.8).
  */
 @Composable
 internal fun WatchlistGroup(state: WatchlistGroupState, onChange: (Boolean) -> Unit) {
-    Box(modifier = Modifier.padding(top = 12.dp))
-    SectionHeading(WATCHLIST_GROUP)
-    ToggleRow(
-        label = SEPARATE_MOVIES_AND_SHOWS,
-        value = state.on,
-        onChange = onChange,
-        hint = SEPARATE_MOVIES_AND_SHOWS_HINT,
-        enabled = !state.busy,
-    )
-    state.failure?.let { SettingNotSaved(it) }
+    GroupCard(WATCHLIST_GROUP) {
+        Column(modifier = Modifier.padding(vertical = 8.dp)) {
+            SwitchLine(
+                label = SEPARATE_MOVIES_AND_SHOWS,
+                value = state.on,
+                onChange = onChange,
+                enabled = !state.busy,
+            )
+            state.failure?.let { Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { SettingNotSaved(it) } }
+        }
+    }
 }
 
 /** The design system's error banner under a setting that couldn't be saved:

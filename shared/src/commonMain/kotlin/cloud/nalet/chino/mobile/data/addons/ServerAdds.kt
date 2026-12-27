@@ -13,7 +13,6 @@ package cloud.nalet.chino.mobile.data.addons
 
 /** The group's heading and its sentence (19.13). */
 const val ADDONS = "addons"
-const val ADDONS_SENTENCE = "What the people who run this server added to the app."
 
 /** What an addon can add, in the app's own words, in the order 19.13 gives
  *  them: a group in search, a section on a title's page, its pages. */
@@ -52,4 +51,4 @@ fun addonsGroup(list: List<Contribution>): List<AddonAdds>? {
 }
 
 /** What an addon adds, as its row says it: "search · a title's page · pages". */
-fun addsText(adds: List<Adds>): String = adds.joinToString(HEADING_DOT) { it.words }
+fun addsText(adds: List<Adds>): String = adds.joinToString(", ") { it.words }

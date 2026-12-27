@@ -12,7 +12,6 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import cloud.nalet.chino.mobile.data.addons.ADDONS
-import cloud.nalet.chino.mobile.data.addons.ADDONS_SENTENCE
 import cloud.nalet.chino.mobile.data.addons.AddonAdds
 import cloud.nalet.chino.mobile.data.addons.Adds
 import cloud.nalet.chino.mobile.data.addons.addsText
@@ -96,10 +95,8 @@ class NoticesAndSettingsScaleTest {
         compose.setContent { Twice { Column { AddonsRows(rows) } } }
         val adds = addsText(rows.single().adds)
         wholeOnTheScreen(ADDONS)
-        wholeOnTheScreen(ADDONS_SENTENCE)
         wholeOnTheScreen(rows.single().name)
         wholeOnTheScreen(adds)
         assertTrue(lines(rows.single().name) > 1, "the name wraps at twice the size")
-        assertTrue(lines(ADDONS_SENTENCE) > 1, "the sentence wraps at twice the size")
     }
 }

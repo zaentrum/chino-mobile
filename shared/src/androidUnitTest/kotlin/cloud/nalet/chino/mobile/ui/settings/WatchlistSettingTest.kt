@@ -224,16 +224,16 @@ class WatchlistSettingTest {
     fun theGroupIsLeftOutWhereTheServerSaysItDoesntFillListsByKind() = leftOutOn("""{"watchlist_kinds":false}""")
 
     @Test
-    fun theGroupComesRightAfterBingeWatchingWithItsLine() {
+    fun change16_C36_theGroupComesRightAfterBingeWatchingWithoutALine() {
         val (s, _) = settingsFor("""{"watchlist_kinds":true}""", known = null)
         waitFor { shows(SEPARATE_MOVIES_AND_SHOWS) }
         s.readGoesOn.countDown()
 
-        compose.onNodeWithText(SEPARATE_MOVIES_AND_SHOWS_HINT, useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, compose.onAllNodes(hasText("Every list shows", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size)
         val autoPlay = compose.onNodeWithText("Auto-play next episode").getBoundsInRoot()
         val heading = compose.onNodeWithText(WATCHLIST_GROUP).getBoundsInRoot()
         val switch = compose.onNode(switchRow).getBoundsInRoot()
-        val nextGroup = compose.onNodeWithText("Server").getBoundsInRoot()
+        val nextGroup = compose.onNodeWithText("server").getBoundsInRoot()
         assertTrue(autoPlay.bottom <= heading.top, "$autoPlay, then $heading")
         assertTrue(heading.bottom <= switch.top, "$heading, then $switch")
         assertTrue(switch.bottom <= nextGroup.top, "$switch, then $nextGroup")
@@ -289,7 +289,7 @@ class WatchlistSettingTest {
         compose.onNode(switchRow).assertIsNotEnabled()
         compose.onNode(switchRow).performClick()
         compose.runOnIdle { assertEquals(0, pressed) }
-        // No word for it: the switch's name and its line, and nothing more.
+        // No word for it: the switch's name, and nothing more.
         assertEquals(0, compose.onAllNodes(hasText("…", substring = true)).fetchSemanticsNodes().size)
         assertEquals(0, compose.onAllNodesWithTextCount(SETTING_NOT_SAVED))
     }

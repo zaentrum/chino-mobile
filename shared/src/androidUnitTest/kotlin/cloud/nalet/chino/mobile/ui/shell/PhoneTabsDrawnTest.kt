@@ -429,7 +429,9 @@ class PhoneTabsDrawnTest {
         shell()
         settingsFromTheMenu()
         compose.onNode(isTab and hasContentDescription(Section.Settings.label)).assertIsSelected()
-        compose.onAllNodes(settingsName).assertCountEquals(0)
+        // No back bar here: the page's own heading is its name, once.
+        compose.onAllNodes(backArrow).assertCountEquals(0)
+        compose.onAllNodes(settingsName).assertCountEquals(1)
         compose.onAllNodes(avatar).assertCountEquals(1)
         // The rail as before: its names, zap and the gear in it.
         assertEquals(listOf("Home", "Movies", "Shows", "Watchlist", "Zap", "Settings"), tabs())

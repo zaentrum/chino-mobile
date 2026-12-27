@@ -576,7 +576,7 @@ class LockStartAndReturnDrawnTest {
     }
 
     private companion object {
-        const val CHANGE_SERVER = "Change server"
+        const val CHANGE_SERVER = "change server"
         const val SERVER_ADDRESS_ASKED = "Server address"
     }
 }

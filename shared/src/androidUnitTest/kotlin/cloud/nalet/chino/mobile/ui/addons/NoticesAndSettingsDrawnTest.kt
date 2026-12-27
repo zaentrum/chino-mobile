@@ -23,7 +23,6 @@ import cloud.nalet.chino.mobile.data.PlatformServerConfigStoreFactory
 import cloud.nalet.chino.mobile.data.PlatformSettingsStoreFactory
 import cloud.nalet.chino.mobile.data.ServerConfig
 import cloud.nalet.chino.mobile.data.addons.ADDONS
-import cloud.nalet.chino.mobile.data.addons.ADDONS_SENTENCE
 import cloud.nalet.chino.mobile.data.addons.LIST
 import cloud.nalet.chino.mobile.data.addons.LIST_ETAG
 import cloud.nalet.chino.mobile.data.addons.LIST_NONE
@@ -353,17 +352,19 @@ class NoticesAndSettingsDrawnTest {
     // ─── settings ────────────────────────────────────────────────────────────
 
     @Test
-    fun settingsNameWhatEachAddonAddsLast() {
+    fun change16_C36_settingsNameWhatEachAddonAddsBeforeAbout() {
         navigating(SettingsHost)
         compose.waitUntil(20_000) { shows(ADDONS) }
-        assertTrue(shows(ADDONS_SENTENCE))
+        assertFalse(shows("What the people who run this server added to the app."))
         // One row: its name, then what it adds, said as one.
-        val row = compose.onNode(hasText("Sample addon").and(hasText("search · a title's page · pages")))
+        val row = compose.onNode(hasText("Sample addon").and(hasText("search, a title's page, pages")))
         row.fetchSemanticsNode()
-        // Last: below the group before it, subtitles.
+        // Below the groups before it, and over about, which is last.
         val heading = compose.onNodeWithText(ADDONS, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val subtitles = compose.onAllNodes(hasText("Subtitles"), useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
         assertTrue(subtitles.isNotEmpty() && subtitles.all { it.bottom <= heading.top }, "subtitles $subtitles, addons $heading")
+        val about = compose.onNodeWithText("about", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue(heading.bottom <= about.top, "addons $heading, about $about")
         // Nothing in it to press.
         assertEquals(0, compose.onAllNodes(hasText("Sample addon").and(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))).fetchSemanticsNodes().size)
     }
@@ -375,7 +376,6 @@ class NoticesAndSettingsDrawnTest {
         compose.waitUntil(20_000) { shows("Subtitles") }
         listAnswered()
         assertFalse(shows(ADDONS))
-        assertFalse(shows(ADDONS_SENTENCE))
     }
 
     @Test

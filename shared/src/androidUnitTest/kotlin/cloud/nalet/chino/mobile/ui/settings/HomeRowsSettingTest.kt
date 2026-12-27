@@ -138,7 +138,7 @@ class HomeRowsSettingTest {
     }
 
     @Test
-    fun change16_C28_theHomeGroupHasASwitchForEachRowWithItsLineAfterWatchlist() {
+    fun change16_C28_theHomeGroupHasASwitchForEachRowAfterWatchlist() {
         openSettings()
         waitFor { compose.onAllNodes(hasText(SEPARATE_MOVIES_AND_SHOWS)).fetchSemanticsNodes().isNotEmpty() }
 
@@ -146,17 +146,12 @@ class HomeRowsSettingTest {
         val tops = HomeRow.entries.map { compose.onNode(row(it.rowName)).performScrollTo().getBoundsInRoot().top }
         assertEquals(tops.sorted(), tops)
         assertEquals(listOf("continue watching", "next up", "recently added movies", "recently added shows", "top rated"), HomeRow.entries.map { it.rowName })
-        // One line under the heading for the whole group, none for a switch.
-        val line = "Choose which rows home shows. Your choice goes with your account, to every device you sign in on."
-        assertEquals(line, HOME_GROUP_LINE)
-        assertEquals(1, compose.onAllNodes(hasText(line), useUnmergedTree = true).fetchSemanticsNodes().size)
-        assertEquals(0, compose.onAllNodes(hasText("Shows this row on home."), useUnmergedTree = true).fetchSemanticsNodes().size)
+        // No line under the group or a switch (16.C36).
+        assertEquals(0, compose.onAllNodes(hasText("Choose which rows", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size)
         val watchlist = compose.onNode(row(SEPARATE_MOVIES_AND_SHOWS)).getBoundsInRoot()
         val heading = compose.onNodeWithText(HOME_GROUP).getBoundsInRoot()
-        val lineBounds = compose.onNodeWithText(line, useUnmergedTree = true).getBoundsInRoot()
         assertTrue(watchlist.bottom <= heading.top)
-        assertTrue(heading.bottom <= lineBounds.top)
-        assertTrue(lineBounds.bottom <= tops.first())
+        assertTrue(heading.bottom <= tops.first())
     }
 
     @Test
@@ -203,7 +198,6 @@ class HomeRowsSettingTest {
 
         compose.onNodeWithText("Auto-play next episode").assertIsDisplayed()
         assertEquals(0, compose.onAllNodes(hasText(HOME_GROUP)).fetchSemanticsNodes().size)
-        assertEquals(0, compose.onAllNodes(hasText(HOME_GROUP_LINE), useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
     @Test

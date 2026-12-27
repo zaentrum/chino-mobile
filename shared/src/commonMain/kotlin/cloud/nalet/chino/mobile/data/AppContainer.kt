@@ -105,6 +105,9 @@ class AppContainer(
      *  them (Android); null: none ([DownloadsPlatform]). */
     private val downloadsPlatform: DownloadsPlatform? = null,
 ) {
+    /** The app's version, as its host names it; null where it names none. */
+    val appVersion: String? get() = deviceStaticContext["app_version"]?.takeIf { it.isNotBlank() }
+
     /** Application-lifetime scope for fire-and-forget POSTs (progress,
      *  watched, telemetry) that must outlive a screen-model's onCleared —
      *  terminal saves race against view-model cancellation otherwise. A job

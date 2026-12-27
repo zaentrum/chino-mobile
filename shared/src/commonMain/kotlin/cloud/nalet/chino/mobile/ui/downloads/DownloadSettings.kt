@@ -1,40 +1,22 @@
 package cloud.nalet.chino.mobile.ui.downloads
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
-import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.data.downloads.DownloadQuality
 import cloud.nalet.chino.mobile.data.downloads.qualityLine
-import cloud.nalet.chino.mobile.ui.settings.SectionHeading
-import cloud.nalet.chino.mobile.ui.settings.ToggleRow
-import cloud.nalet.chino.mobile.ui.theme.ChinoCloudBlue
-import cloud.nalet.chino.mobile.ui.theme.ChinoSurface
-import com.composables.icons.lucide.Check
-import com.composables.icons.lucide.Lucide
+import cloud.nalet.chino.mobile.ui.components.GroupCard
+import cloud.nalet.chino.mobile.ui.components.SelectField
+import cloud.nalet.chino.mobile.ui.components.SelectOption
+import cloud.nalet.chino.mobile.ui.components.SwitchLine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -62,42 +44,28 @@ fun DownloadSettings() {
     }
     val qualities = (offered?.takeIf { it.isNotEmpty() } ?: FALLBACK.map { DownloadQuality(it, null) })
         .let { list -> if (list.any { it.sizeClass == prefs.quality }) list else (list + DownloadQuality(prefs.quality, null)).sortedByDescending { it.sizeClass } }
-    Box(modifier = Modifier.padding(top = 12.dp))
-    SectionHeading("Downloads")
-    Text(text = "Download quality", color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RectangleShape)
-            .background(ChinoSurface)
-            .selectableGroup(),
-    ) {
-        qualities.forEach { q ->
-            val on = q.sizeClass == prefs.quality
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectable(selected = on, role = Role.RadioButton) { scope.launch { downloads.setQuality(q.sizeClass) } }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = qualityLine(q),
-                    color = if (on) ChinoCloudBlue else Color.White,
-                    fontSize = 14.sp,
-                    modifier = Modifier.weight(1f),
-                )
-                if (on) Icon(imageVector = Lucide.Check, contentDescription = null, tint = ChinoCloudBlue, modifier = Modifier.size(18.dp))
-            }
+    GroupCard(DOWNLOADS_GROUP) {
+        Column(modifier = Modifier.padding(vertical = 8.dp)) {
+            val options = qualities.map { SelectOption("${it.sizeClass}", it.name, qualityLine(it)) }
+            SelectField(
+                label = DOWNLOAD_QUALITY,
+                picked = options.first { it.code == "${prefs.quality}" },
+                options = options,
+                onSelect = { code -> scope.launch { downloads.setQuality(code.toInt()) } },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            SwitchLine(
+                label = WIFI_ONLY,
+                value = prefs.wifiOnly,
+                onChange = { v -> scope.launch { downloads.setWifiOnly(v) } },
+            )
         }
     }
-    ToggleRow(
-        label = "Download over Wi-Fi only",
-        value = prefs.wifiOnly,
-        onChange = { v -> scope.launch { downloads.setWifiOnly(v) } },
-    )
 }
+
+internal const val DOWNLOADS_GROUP = "downloads"
+internal const val DOWNLOAD_QUALITY = "Download quality"
+internal const val WIFI_ONLY = "Download over Wi-Fi only"
 
 /** The qualities offered when the server's playlists could not be read. */
 private val FALLBACK = listOf(1080, 720, 480)

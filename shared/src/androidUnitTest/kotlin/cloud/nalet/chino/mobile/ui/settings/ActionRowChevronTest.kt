@@ -21,9 +21,9 @@ class ActionRowChevronTest {
     @Test
     fun aRowEndsInTheChevronIconNotATypedCharacter() {
         var opened = 0
-        compose.setContent { ActionRow(label = "Change server", subtitle = "media.example.com", onClick = { opened++ }) }
+        compose.setContent { ActionRow(label = "Privacy policy", onClick = { opened++ }) }
         compose.onNodeWithText(">").assertDoesNotExist()
-        compose.onNodeWithText("Change server").performClick()
+        compose.onNodeWithText("Privacy policy").performClick()
         compose.runOnIdle { assertEquals(1, opened) }
     }
 }

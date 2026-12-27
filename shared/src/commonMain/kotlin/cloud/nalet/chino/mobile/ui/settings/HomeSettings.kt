@@ -2,9 +2,8 @@ package cloud.nalet.chino.mobile.ui.settings
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.Text
-import androidx.compose.ui.unit.sp
-import cloud.nalet.chino.mobile.ui.theme.ChinoMuted
+import cloud.nalet.chino.mobile.ui.components.GroupCard
+import cloud.nalet.chino.mobile.ui.components.SwitchLine
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -20,12 +19,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 
-/** The home group's heading, in the case of settings' other groups. */
-internal const val HOME_GROUP = "Home"
-
-/** The one line under the group's heading (section 16.4.8). */
-internal const val HOME_GROUP_LINE =
-    "Choose which rows home shows. Your choice goes with your account, to every device you sign in on."
+/** The home group's heading. */
+internal const val HOME_GROUP = "home rows"
 
 /**
  * The home group as it shows (change 16.C28), for [accountId]: [hidden], the
@@ -83,30 +78,24 @@ class HomeRowsSwitch(private val settings: AccountSettings, scope: CoroutineScop
 }
 
 /**
- * The home group (change 16.C28): its heading, then a switch for each row of
- * home, named as the row is, with its line, on where the row shows. Busy, the
- * switches show their choice and take no press. A save that failed shows the
- * error banner of the watchlist group under them.
+ * The home group (change 16.C28): a switch for each row of home, named as the
+ * row is, on where the row shows. Busy, the switches show their choice and
+ * take no press. A save that failed shows the error banner of the watchlist
+ * group under them.
  */
 @Composable
 internal fun HomeGroup(state: HomeGroupState, onChange: (HomeRow, Boolean) -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier = modifier) {
-        Box(modifier = Modifier.padding(top = 12.dp))
-        SectionHeading(HOME_GROUP)
-        Text(
-            text = HOME_GROUP_LINE,
-            color = ChinoMuted,
-            fontSize = 12.sp,
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
-        for (row in HomeRow.entries) {
-            ToggleRow(
-                label = row.rowName,
-                value = row.id !in state.hidden,
-                onChange = { on -> onChange(row, on) },
-                enabled = !state.busy,
-            )
+    GroupCard(HOME_GROUP, modifier) {
+        Column(modifier = Modifier.padding(vertical = 8.dp)) {
+            for (row in HomeRow.entries) {
+                SwitchLine(
+                    label = row.rowName,
+                    value = row.id !in state.hidden,
+                    onChange = { on -> onChange(row, on) },
+                    enabled = !state.busy,
+                )
+            }
+            state.failure?.let { Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { SettingNotSaved(it) } }
         }
-        state.failure?.let { SettingNotSaved(it) }
     }
 }

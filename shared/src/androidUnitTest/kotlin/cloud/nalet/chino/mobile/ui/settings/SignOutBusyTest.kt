@@ -7,8 +7,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
@@ -40,8 +42,8 @@ import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 
 /**
- * A sign-out from Settings or from the account's page, while the account
- * casts: the TV's last position is written first, a few seconds on a slow
+ * A sign-out from the account's page, while the account casts (settings holds
+ * no account actions, 16.C12): the TV's last position is written first, a few seconds on a slow
  * server. The question stays open meanwhile, its danger button busy, and
  * nothing starts a second sign-out - not the danger button, not the Sign out
  * row - until it is done and the screen goes.
@@ -82,11 +84,6 @@ class SignOutBusyTest {
         override suspend fun signIn(): SignInResult = SignInResult.Cancelled
     }
 
-    private object SettingsHost : Screen {
-        @Composable
-        override fun Content() = SettingsSection()
-    }
-
     /** Anna signs out from [screen] while she casts, the TV slow to take
      *  her last position: busy until it is done, then she is gone. */
     private fun signsOutOnceAndShowsItBusy(screen: Screen, signOutRow: String, scrolls: Boolean = false) {
@@ -116,7 +113,8 @@ class SignOutBusyTest {
         compose.onAllNodesWithText(signOutRow).onFirst().apply { if (scrolls) performScrollTo() }.performClick()
 
         // The question: casting stops. Its danger button signs out.
-        val dangerButton = hasText(SIGN_OUT_TITLE) and hasClickAction()
+        val dangerButton = hasText(SIGN_OUT_TITLE) and hasClickAction() and hasAnyAncestor(isDialog())
+        val row = hasText(signOutRow) and hasClickAction() and !hasAnyAncestor(isDialog())
         compose.waitUntil(10_000) { compose.onAllNodes(dangerButton).fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodes(dangerButton).onFirst().performClick()
         compose.waitUntil(10_000) { tv.leaves == 1 }
@@ -126,7 +124,7 @@ class SignOutBusyTest {
         val busy = dangerButton and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "busy")
         compose.onAllNodes(busy).assertCountEquals(1)
         compose.onAllNodes(hasText("cancel") and hasClickAction()).onFirst().assertIsNotEnabled()
-        compose.onAllNodes(hasText(signOutRow) and hasClickAction()).onFirst().assertIsNotEnabled()
+        compose.onAllNodes(row).onFirst().assertIsNotEnabled()
         compose.onAllNodes(busy).onFirst().performClick()
         compose.waitForIdle()
         assertEquals(1, tv.leaves)
@@ -139,12 +137,8 @@ class SignOutBusyTest {
     }
 
     @Test
-    fun aSignOutFromSettingsWhileItCastsIsBusyUntilDoneAndRunsOnce() =
-        signsOutOnceAndShowsItBusy(SettingsHost, signOutRow = "Sign out")
-
-    @Test
     fun aSignOutFromTheAccountsPageWhileItCastsIsBusyUntilDoneAndRunsOnce() =
-        signsOutOnceAndShowsItBusy(ProfileScreen(), signOutRow = "Sign out", scrolls = true)
+        signsOutOnceAndShowsItBusy(ProfileScreen(), signOutRow = "sign out", scrolls = true)
 
     @Test
     fun change2_C1_oneSignOutAtATimeForAnAccountWhereverItIsPressed() {
