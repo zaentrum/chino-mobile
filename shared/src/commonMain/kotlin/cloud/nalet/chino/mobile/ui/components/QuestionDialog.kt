@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
@@ -186,6 +188,7 @@ fun DangerButton(
     busy: Boolean = false,
     enabled: Boolean = true,
     height: Dp = BUTTON_HEIGHT,
+    icon: ImageVector? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -204,6 +207,7 @@ fun DangerButton(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (busy) CircularProgressIndicator(modifier = Modifier.size(14.dp), color = ChinoWarning, strokeWidth = 2.dp)
+            else if (icon != null) Icon(icon, contentDescription = null, tint = if (filled) ChinoOnFill else ChinoWarning, modifier = Modifier.size(18.dp))
             Text(
                 text = label,
                 color = if (filled) ChinoOnFill else ChinoWarning,
@@ -258,6 +262,7 @@ fun DefaultButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     height: Dp = BUTTON_HEIGHT,
+    icon: ImageVector? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -271,7 +276,10 @@ fun DefaultButton(
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text = label, color = ChinoFg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, style = ChinoMono)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (icon != null) Icon(icon, contentDescription = null, tint = ChinoFg, modifier = Modifier.size(18.dp))
+            Text(text = label, color = ChinoFg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, style = ChinoMono)
+        }
     }
 }
 
