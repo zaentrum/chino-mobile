@@ -278,6 +278,8 @@ actual class PlayerScreen actual constructor(
         // the title once more where it stopped ([retryAtSec]).
         var stop: PlaybackStop? by remember { mutableStateOf(null) }
         var attempt by remember { mutableStateOf(0) }
+        // What this opening of the title plays by, over every load of it.
+        val playChoice = remember(itemId) { PlayChoice() }
         var retryAtSec by remember { mutableStateOf(-1) }
         // A download that may not play: the server took it off the phone, or
         // it waits for the server's check (downloads/DownloadedPlayback.kt).
@@ -325,7 +327,8 @@ actual class PlayerScreen actual constructor(
                     val languagesAsk = async { subtitleLanguagesForDownload(container) }
                     when (val local = cloud.nalet.chino.mobile.downloads.downloadedSession(appContext, container, itemId, fromStart, resumeSec)) {
                         is cloud.nalet.chino.mobile.downloads.LocalPlay.Ready -> {
-                            ready = downloadedPlayState(local.session, itemId, base, caps, container.settings.flow.first(), languagesAsk.await())
+                            val languages = languagesAsk.await()
+                            ready = downloadedPlayState(local.session, itemId, base, caps, playChoice, container.accountPlayback(playChoice), languages)
                             // A device is connected, and the server can't be
                             // reached: here, from the phone, and it says so.
                             if (local.session.castAside) container.toasts.tryEmit(Toast(playingHereToast(device), ToastKind.Information))
@@ -497,8 +500,9 @@ actual class PlayerScreen actual constructor(
                 // The Settings languages as playback starts, and the audio
                 // /play/info says plays first with them (chino-web's pick):
                 // what the default subtitle rule reads, as on iOS.
-                val settings = container.settings.flow.first()
-                val firstAudio = preferredAudioTrack(info?.audioTracks.orEmpty(), settings.preferredAudioLang)
+                val serverLanguages = languagesAsk.await()
+                val settings = container.accountPlayback(playChoice)
+                val firstAudio = playChoice.firstAudio(info?.audioTracks.orEmpty())
                 ready = PlayState(
                     itemId = itemId,
                     base = base,
@@ -509,6 +513,7 @@ actual class PlayerScreen actual constructor(
                     resumeMs = startMs,
                     writable = playerMode.progress && mayWriteProgress(resume),
                     audioPref = settings.preferredAudioLang,
+                    audioWanted = playChoice.wanted(),
                     subtitlePref = settings.preferredSubLang,
                     firstAudioLang = firstAudio?.language,
                     title = extra?.heading ?: composePlayerTitle(item, seriesTitle),
@@ -523,7 +528,7 @@ actual class PlayerScreen actual constructor(
                     extra = extra,
                     item = extra?.item ?: item,
                     seriesTitle = seriesTitle,
-                    serverSubtitleLanguages = languagesAsk.await(),
+                    serverSubtitleLanguages = serverLanguages,
                 )
                 // Opened while casting - Play on a title's page, an episode,
                 // Continue Watching: the title plays on the TV, from where it
@@ -564,7 +569,7 @@ actual class PlayerScreen actual constructor(
                 }
                 if (here != null) {
                     container.serverReach.report(answered = false)
-                    ready = downloadedPlayState(here.session, itemId, container.config.apiBaseUrl.trimEnd('/'), CodecCaps.queryParam(appContext), container.settings.flow.first(), container.subtitleLanguages.current)
+                    ready = downloadedPlayState(here.session, itemId, container.config.apiBaseUrl.trimEnd('/'), CodecCaps.queryParam(appContext), playChoice, container.accountPlayback(playChoice), container.subtitleLanguages.current)
                     container.toasts.tryEmit(Toast(playingHereToast(device), ToastKind.Information))
                 } else {
                     // The reason in words; the status under details.
@@ -636,7 +641,7 @@ actual class PlayerScreen actual constructor(
                                     ChinoCast.dismissFailure()
                                     container.toasts.tryEmit(Toast(playingHereToast(device), ToastKind.Information))
                                 }
-                                downloadedPlayState(here.session, itemId, streamed.base, streamed.caps, container.settings.flow.first(), streamed.serverSubtitleLanguages)
+                                downloadedPlayState(here.session, itemId, streamed.base, streamed.caps, playChoice, container.accountPlayback(playChoice), streamed.serverSubtitleLanguages)
                                     .copy(resumeMs = again.startMs, autoPlay = again.autoplay)
                             } else {
                                 streamed.copy(resumeMs = again.startMs, autoPlay = again.autoplay)
@@ -708,6 +713,9 @@ private data class PlayState(
     val writable: Boolean,
     /** Settings' audio language ("orig" = the title's own) as playback started. */
     val audioPref: String,
+    /** The language the player is asked for: [audioPref], or for "orig" the
+     *  one the title was made in, where it is marked ([PlayChoice.wanted]). */
+    val audioWanted: String?,
     /** Settings' subtitle language, or "off". */
     val subtitlePref: String,
     /** The language of the audio that plays first ([preferredAudioTrack]);
@@ -774,6 +782,7 @@ private fun downloadedPlayState(
     itemId: String,
     base: String,
     caps: String,
+    playChoice: PlayChoice,
     settings: cloud.nalet.chino.mobile.data.AppSettings,
     serverLanguages: List<String>,
 ): PlayState = PlayState(
@@ -787,8 +796,10 @@ private fun downloadedPlayState(
     writable = local.writable,
     audioPref = settings.preferredAudioLang,
     subtitlePref = settings.preferredSubLang,
-    firstAudioLang = preferredAudioTrack(local.title.info?.audioTracks.orEmpty(), settings.preferredAudioLang)?.language
+    firstAudioLang = playChoice.firstAudio(local.title.info?.audioTracks.orEmpty())?.language
         ?: local.title.audioLanguages.firstOrNull(),
+    // Read after it: the track just found says which language that is.
+    audioWanted = playChoice.wanted(),
     title = local.heading,
     info = local.title.info,
     segments = local.title.segments,
@@ -927,6 +938,11 @@ private const val DOWNLOAD_LANGUAGES_WAIT_MS = 1_500L
  *  where the server can be reached - so the menu has its languages and
  *  "more languages" as online; without the server - out of reach, an ask
  *  that fails or takes too long - what the session knows of them. */
+/** The settings [choice] plays by: those of the account signed in as the
+ *  title was opened. Read from the phone, asking the server nothing. */
+private suspend fun cloud.nalet.chino.mobile.data.AppContainer.accountPlayback(choice: PlayChoice): cloud.nalet.chino.mobile.data.AppSettings =
+    choice.settings { playbackSettings.of(accountNow()) }
+
 private suspend fun subtitleLanguagesForDownload(container: cloud.nalet.chino.mobile.data.AppContainer): List<String> {
     if (container.serverReach.state.value == cloud.nalet.chino.mobile.data.downloads.Reach.Unreachable) return container.subtitleLanguages.current
     return container.subtitleLanguages.answeredOrKnown(DOWNLOAD_LANGUAGES_WAIT_MS)
@@ -1358,7 +1374,7 @@ private fun PlaybackSurface(
             // a forced track comes on.
             it.trackSelectionParameters = it.trackSelectionParameters.buildUpon()
                 .apply {
-                    val audioPref = state.audioPref
+                    val audioPref = state.audioWanted.orEmpty()
                     if (audioPref.isNotBlank() && !audioPref.equals("orig", ignoreCase = true)) {
                         setPreferredAudioLanguage(audioPref)
                     }
@@ -1806,7 +1822,7 @@ private fun PlaybackSurface(
     // Settings drive whether the countdown auto-fires; the next/prev
     // chevrons stay manual regardless (they're rendered from
     // state.prevEpisodeId / nextEpisodeId, resolved at prepare time).
-    val settings by container.settings.flow.collectAsState(
+    val settings by container.playbackSettings.current.collectAsState(
         initial = cloud.nalet.chino.mobile.data.AppSettings(),
     )
 

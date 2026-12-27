@@ -88,6 +88,8 @@ actual class PlayerScreen actual constructor(
         // that account, and nothing once another is signed in.
         val openedFor = remember { container.accountStore.snapshotBlocking().activeAccount?.id }
         var loadAttempt by remember { mutableStateOf(0) }
+        // What this opening of the title plays by, over every load of it.
+        val playChoice = remember(itemId) { PlayChoice() }
         var state by remember { mutableStateOf<IosPlayState?>(null) }
         var loadError by remember { mutableStateOf<String?>(null) }
         var reportDraft by remember { mutableStateOf<String?>(null) }
@@ -134,7 +136,7 @@ actual class PlayerScreen actual constructor(
                         }
                     }
                 }
-                val loaded = loadPlayState(container, itemId, fromStart, resumeSec, extraId, extra)
+                val loaded = loadPlayState(container, playChoice, itemId, fromStart, resumeSec, extraId, extra)
                 state = loaded
                 // The scrub previews once the player is up, not before it: a
                 // title's thumbnails.vtt can take chino-stream many seconds
@@ -239,6 +241,7 @@ internal data class IosPlayState(
  *  [loadExtraPlayback]), each request gated by the mode. */
 private suspend fun loadPlayState(
     container: AppContainer,
+    playChoice: PlayChoice,
     itemId: String,
     fromStart: Boolean,
     resumeSec: Int,
@@ -268,7 +271,7 @@ private suspend fun loadPlayState(
     val sidecars = async {
         if (mode.sidecarSubtitles) runCatching { api.itemSubtitles(itemId).subtitles }.getOrDefault(emptyList()) else emptyList()
     }
-    val settings = container.settings.flow.first()
+    val settings = playChoice.settings { container.playbackSettings.of(container.accountNow()) }
 
     val it = item.await()
     val playInfo = info.await()
@@ -294,7 +297,7 @@ private suspend fun loadPlayState(
     val token = extra?.streamToken
         ?: container.streamTokenManager.forSession(it?.durationMs ?: playInfo?.durationMs, startSec * 1000L)
     val subtitles = buildSubtitleChoices(itemId, sidecars.await(), playInfo?.subtitleTracks.orEmpty(), apiBase, token)
-    val preferredAudio = preferredAudioTrack(playInfo?.audioTracks.orEmpty(), settings.preferredAudioLang)
+    val preferredAudio = playChoice.firstAudio(playInfo?.audioTracks.orEmpty())
     // The subtitle on at the start: the rule's for the audio that plays
     // first, a full track where it plays in another language, else
     // the forced one in the audio's (the controller follows the audio).
@@ -365,7 +368,7 @@ private fun IosPlaybackSurface(
     onEnded: () -> Unit,
 ) {
     val container = LocalAppContainer.current
-    val settings by container.settings.flow.collectAsState(initial = AppSettings())
+    val settings by container.playbackSettings.current.collectAsState(initial = AppSettings())
     val c = remember { IosPlaybackController(state, container, openedFor, onSwitchItem) }
 
     DisposableEffect(c) {

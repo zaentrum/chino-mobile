@@ -59,6 +59,7 @@ suspend fun signOutOfThisPhone(container: AppContainer, accountId: String, casti
     dropDownloadsOf(container, accountId)
     container.accountStore.remove(accountId)
     container.accountSettings.forget(accountId)
+    container.playbackSettings.forget(accountId)
     container.contributions.forget(accountId)
 }
 

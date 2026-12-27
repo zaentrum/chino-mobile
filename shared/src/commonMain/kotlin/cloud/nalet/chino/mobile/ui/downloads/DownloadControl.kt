@@ -160,7 +160,7 @@ private fun rememberControl(itemId: String, durationMs: Long?): Control? {
 private fun rememberAudioPref(): String? {
     val container = LocalAppContainer.current
     val pref by produceState<String?>(null) {
-        container.settings.flow.collect { value = it.preferredAudioLang }
+        container.playbackSettings.current.collect { value = it.preferredAudioLang }
     }
     return pref
 }

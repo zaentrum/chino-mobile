@@ -443,7 +443,7 @@ internal class AndroidDownloads(
                 engine.titles.update(key) { it.copy(failure = null) }
                 container.appScope.launch(callsOf(owner.subject)) {
                     val failure = try {
-                        val settings = container.settings.flow.first()
+                        val settings = container.playbackSettings.of(owner.subject)
                         val r = container.downloadPlanner.plan(itemId, engine.preferences.value.quality, settings.preferredAudioLang)
                         when {
                             // Deleted while it was worked out: it stays deleted.
