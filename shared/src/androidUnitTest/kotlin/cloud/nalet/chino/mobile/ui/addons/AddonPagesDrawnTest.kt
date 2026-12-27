@@ -416,7 +416,7 @@ class AddonPagesDrawnTest {
         compose.waitForIdle()
         assertEquals(1, backs)
         // Nothing of Anna's page was asked with Ben's bearer.
-        assertTrue(seen.none { it.first.startsWith("/api/portal/contributions/chino/sample/") && it.second == "Bearer tok-ben" })
+        assertTrue(synchronized(seen) { seen.none { it.first.startsWith("/api/portal/contributions/chino/sample/") && it.second == "Bearer tok-ben" } })
     }
 
     @Test
