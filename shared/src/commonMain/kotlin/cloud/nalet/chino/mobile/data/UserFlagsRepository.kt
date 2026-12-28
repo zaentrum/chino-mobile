@@ -33,11 +33,13 @@ class UserFlagsRepository(
     private val bearerOf: suspend (accountId: String) -> String?,
 ) {
     /** One of the two sets; [loaded]: the server gave it; [out]: the
-     *  titles with writes not answered yet. */
+     *  titles with writes not answered yet; [taken]: a mark for each title
+     *  the server took a write for, new for every one. */
     private data class Flag(
         val ids: Set<String> = emptySet(),
         val loaded: Boolean = false,
         val out: Map<String, OutWrites> = emptyMap(),
+        val taken: Map<String, Any> = emptyMap(),
     ) {
         fun put(id: String, on: Boolean) = copy(ids = if (on) ids + id else ids - id)
 
@@ -46,9 +48,14 @@ class UserFlagsRepository(
         fun read(items: Set<String>) =
             copy(ids = items - out.keys + ids.filter { it in out }, loaded = true, out = out.read { it in items })
 
+        /** As [read], of the one title [id]: the server has it, or not. */
+        fun readOne(id: String, on: Boolean) =
+            if (id in out) copy(out = out.read { key -> on.takeIf { key == id } }) else put(id, on)
+
         fun answered(id: String, entry: Any, present: Boolean, took: Boolean): Flag {
-            val left = out[id]?.answered(entry, present, took) ?: return this
-            return if (left.count > 0) copy(out = out + (id to left)) else put(id, left.server).copy(out = out - id)
+            val now = if (took) copy(taken = taken + (id to Any())) else this
+            val left = out[id]?.answered(entry, present, took) ?: return now
+            return if (left.count > 0) now.copy(out = out + (id to left)) else now.put(id, left.server).copy(out = out - id)
         }
     }
 
@@ -57,9 +64,8 @@ class UserFlagsRepository(
 
     private val mutex = Mutex()
     private val kept = KeptPerAccount(Flags(), accountNow)
-    /** By account and title; a write of the default list takes its turn
-     *  here too ([WatchlistsRepository]). */
-    internal val watchlistTurns = InTurn<Pair<String, String>>()
+    /** By account and title. */
+    private val watchlistTurns = InTurn<Pair<String, String>>()
     private val likeTurns = InTurn<Pair<String, String>>()
 
     val watchlist: StateFlow<Set<String>> = kept.now { it.watchlist.ids }
@@ -92,9 +98,25 @@ class UserFlagsRepository(
         mutex.withLock { kept.clear() }
     }
 
-    fun setWatchlist(itemId: String, present: Boolean) =
-        press(itemId, present, watchlistTurns, { it.watchlist }, { copy(watchlist = it) }) { bearer ->
+    fun setWatchlist(itemId: String, present: Boolean) = setWatchlist(itemId, present) {}
+
+    /** As above; [answered] is told whether the server took it. */
+    internal fun setWatchlist(itemId: String, present: Boolean, answered: (took: Boolean) -> Unit) =
+        press(itemId, present, watchlistTurns, { it.watchlist }, { copy(watchlist = it) }, answered) { bearer ->
             if (present) api.addToWatchlist(itemId, bearer) else api.removeFromWatchlist(itemId, bearer)
+        }
+
+    /** What to hand to [watchlistRead] with an answer asked for now. */
+    internal fun watchlistTaken(account: String?): Map<String, Any> = kept.of(account).watchlist.taken
+
+    /** The titles' lists were read, and whether each is in the default list
+     *  ([has]): that is the watchlist. One the server took a write for since
+     *  the read was asked ([asked]) is left: the read may not have it. */
+    internal fun watchlistRead(account: String?, has: Map<String, Boolean>, asked: Map<String, Any>) =
+        kept.change(account) { now ->
+            now.copy(watchlist = has.entries.fold(now.watchlist) { flag, (id, on) ->
+                if (flag.taken[id] !== asked[id]) flag else flag.readOne(id, on)
+            })
         }
 
     fun setLike(itemId: String, present: Boolean) =
@@ -108,6 +130,7 @@ class UserFlagsRepository(
         turns: InTurn<Pair<String, String>>,
         flag: (Flags) -> Flag,
         with: Flags.(Flag) -> Flags,
+        answered: (took: Boolean) -> Unit = {},
         send: suspend (bearer: String?) -> Unit,
     ) {
         val account = accountNow.value ?: return
@@ -118,6 +141,7 @@ class UserFlagsRepository(
         val write = turns.queue(scope, account to itemId) { waits ->
             val took = runCatching { sendPress(account, waits, bearerOf, send) }.isSuccess
             change { it.answered(itemId, entry, present, took) }
+            answered(took)
         }
         change {
             val out = it.out.pressed(itemId, itemId in it.ids, fresh)
