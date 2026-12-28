@@ -5,6 +5,7 @@ import cloud.nalet.chino.mobile.data.api.Watchlist
 import cloud.nalet.chino.mobile.data.api.callsOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -18,10 +19,11 @@ import kotlinx.coroutines.withContext
  * after a refused write what the server last had ([OutWrites]).
  *
  * The legacy single-flag [UserFlagsRepository.watchlist] set stays the
- * "in the DEFAULT list" signal (back-compat /me/watchlist route). The
- * "saved" signal the app surfaces — detail toggle fill + card badge — now
- * means "in AT LEAST ONE list", which callers compute by OR-ing the default
- * set with [membershipsFor].
+ * "in the DEFAULT list" signal (back-compat /me/watchlist route): it is the
+ * one [memberships] shows, and writes to the default list and reads of it go
+ * into it. The "saved" signal the app surfaces — detail toggle fill + card
+ * badge — now means "in AT LEAST ONE list", which callers compute by OR-ing
+ * the default set with [membershipsFor].
  *
  * A write - a list made, renamed or deleted, a title put in a list or taken
  * out - is the account's signed in as it is made: it goes with that
@@ -42,9 +44,9 @@ class WatchlistsRepository(
     /** [accountId]'s own token while it is the account signed in; null once
      *  it is not. */
     private val bearerOf: suspend (accountId: String) -> String?,
-    /** The writer of the watchlist flag, which writes the default list too:
-     *  the two take turns on a title. */
-    flags: UserFlagsRepository? = null,
+    /** The watchlist flag, which is the default list: that list's writes
+     *  are its writes. */
+    private val flags: UserFlagsRepository? = null,
 ) {
     /** One account's lists ([listsLoaded]: the server gave them) and what
      *  is known of which title is in which. */
@@ -66,7 +68,6 @@ class WatchlistsRepository(
     private val mutex = Mutex()
     private val kept = KeptPerAccount(Lists(), accountNow)
     private val turns = InTurn<Pair<String, Pair<String, String>>>()
-    private val defaultTurns = flags?.watchlistTurns ?: InTurn()
 
     val lists: StateFlow<List<Watchlist>> = kept.now { it.lists }
 
@@ -74,7 +75,18 @@ class WatchlistsRepository(
      *  lists only). Absent keys are simply "unknown / not yet fetched"; an
      *  empty set means "in no list". Seeded lazily by [warmMemberships]. A
      *  title pressed on before that shows the presses alone until then. */
-    val memberships: StateFlow<Map<String, Set<String>>> = kept.now { it.memberships }
+    val memberships: StateFlow<Map<String, Set<String>>> = kept.now { it }.let { now ->
+        val watchlist = flags?.watchlist ?: return@let kept.now { it.memberships }
+        ValueNow({ shown(now.value, watchlist.value) }, combine(now, watchlist, ::shown))
+    }
+
+    private fun Lists.defaultId(): String? = lists.firstOrNull { it.isDefault }?.id
+
+    /** The memberships, the default list's as the [watchlist] has it. */
+    private fun shown(now: Lists, watchlist: Set<String>): Map<String, Set<String>> {
+        val main = now.defaultId() ?: return now.memberships
+        return now.memberships.mapValues { (item, lists) -> if (item in watchlist) lists + main else lists - main }
+    }
 
     /** Loads the list overview once. Idempotent. Why it didn't load, where
      *  it didn't - the lists kept as they were; null where they are in. */
@@ -128,7 +140,13 @@ class WatchlistsRepository(
         val known = kept.of(account)
         val missing = ids.filter { it !in known.memberships || it in known.unread }
         if (missing.isEmpty()) return
+        val asked = flags?.watchlistTaken(account).orEmpty()
         runCatching { withContext(callsOf(account)) { api.getMemberships(missing).memberships } }.onSuccess { fetched ->
+            // Which list is the default one: after a load of them under way.
+            mutex.withLock {}
+            kept.of(account).defaultId()?.let { main ->
+                flags?.watchlistRead(account, missing.associateWith { main in fetched[it].orEmpty() }, asked)
+            }
             kept.change(account) { now ->
                 val read = missing.associateWith { fetched[it]?.toSet() ?: emptySet() }
                 val folded = read.mapValues { (item, lists) ->
@@ -162,6 +180,9 @@ class WatchlistsRepository(
         val pair = itemId to listId
         val fresh = Any()
         var entry = fresh
+        // The default list is the watchlist: written as that flag is, once.
+        val asFlag = flags?.takeIf { kept.of(account).defaultId() == listId }
+        val flagged = asFlag?.let { itemId in it.watchlist.value }
         val send: suspend (Boolean) -> Unit = { waits ->
             val took = runCatching {
                 sendPress(account, waits, bearerOf) { bearer ->
@@ -171,18 +192,18 @@ class WatchlistsRepository(
             }.isSuccess
             answered(account, pair, entry, present, took)
         }
-        val write = if (kept.of(account).lists.any { it.id == listId && it.isDefault }) {
-            defaultTurns.queue(scope, account to itemId, send)
-        } else {
-            turns.queue(scope, account to pair, send)
-        }
+        val write = if (asFlag == null) turns.queue(scope, account to pair, send) else null
         kept.change(account) { now ->
-            val out = now.out.pressed(pair, listId in now.memberships[itemId].orEmpty(), fresh)
-            entry = out.getValue(pair).entry
             val unread = if (itemId in now.memberships) now.unread else mapOf(itemId to emptyMap<String, Any>()) + now.unread
-            now.copy(out = out, unread = unread).with(itemId, listId, present)
+            // Pressed on the watchlist flag since it was read here: the count
+            // goes by what that showed.
+            val before = now.copy(unread = unread).let { if (flagged == null) it else it.with(itemId, listId, flagged, count = false) }
+            val out = before.out.pressed(pair, listId in before.memberships[itemId].orEmpty(), fresh)
+            entry = out.getValue(pair).entry
+            before.copy(out = out).with(itemId, listId, present)
         }
-        write.start()
+        write?.start()
+        asFlag?.setWatchlist(itemId, present) { took -> answered(account, pair, entry, present, took) }
     }
 
     /** A write of [pair] was answered, in the cache of the account it was

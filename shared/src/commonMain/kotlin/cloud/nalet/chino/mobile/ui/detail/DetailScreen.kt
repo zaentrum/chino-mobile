@@ -371,15 +371,9 @@ class DetailScreen(private val itemId: String) : Screen {
                             lists = lists,
                             checkedListIds = checked,
                             createError = addToListError,
-                            onToggle = { listId, isChecked ->
-                                model.toggleListMembership(targetId, listId, isChecked)
-                                // Keep the back-compat default-list flag in sync
-                                // when the picker toggles the default list, so
-                                // Zap + card badges follow.
-                                if (listId == defaultListId) {
-                                    container.userFlags.setWatchlist(targetId, isChecked)
-                                }
-                            },
+                            // The default list's goes by the watchlist flag,
+                            // so Zap + card badges follow.
+                            onToggle = { listId, isChecked -> model.toggleListMembership(targetId, listId, isChecked) },
                             onCreateAndAdd = { name -> model.createListAndAdd(targetId, name) },
                             onDismiss = {
                                 model.clearAddToListError()
