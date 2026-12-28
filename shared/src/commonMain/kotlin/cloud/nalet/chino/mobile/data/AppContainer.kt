@@ -375,7 +375,11 @@ class AppContainer(
     /** The order watched marks are written in, and what the server last had
      *  of those on their way: every watched write goes through it. A show's
      *  mark is its episodes' only where the server marks them with it. */
-    val markOrder = MarkOrder(marksEpisodes = { datedViewings.kept.value == true }, account = ::accountNow)
+    val markOrder = MarkOrder(
+        marksEpisodes = { datedViewings.kept.value == true },
+        unmarked = { accountId, id, episodes -> progressSync.unmarked(accountId, id, episodes) },
+        account = ::accountNow,
+    )
 
     /** The likes and watchlist flag; what a press writes goes for the
      *  account of the press, with its own token, and nothing once another

@@ -157,6 +157,17 @@ class ProgressQueue(
         )
     }
 
+    /** Forgets the watched marks of [accountId] on [server] still to send
+     *  for [itemId] and, where [episodes], for the episodes of that show. */
+    suspend fun forgetWatched(server: String, accountId: String, itemId: String, episodes: Boolean) = edit { book ->
+        book.copy(
+            watched = book.watched.filterNot {
+                it.server == lowerHost(server) && it.accountId == accountId &&
+                    (it.itemId == itemId || (episodes && it.showId == itemId))
+            },
+        )
+    }
+
     /** Queues [p] to be sent; it takes the place of an earlier one of the
      *  same title. True when it is the first one waiting for its account on
      *  its server: nothing was queued for them before. */
@@ -401,11 +412,13 @@ class ProgressSync(
         if (openedFor != null && accountId != openedFor) return null
         val bearer = openedFor?.let { ownBearer(it) ?: return null }?.value
         val m = WatchedMark(server(), accountId, itemId, now(), showId = showId)
-        val outcome = sendWatched(m, turn, bearer = bearer, queued = false)
-        if (outcome == SendOutcome.Retry || outcome == SendOutcome.Wait) {
-            if (queue.enqueueWatched(m)) onQueued()
-        }
-        return outcome
+        return sendWatched(m, turn, bearer = bearer, queued = false)
+    }
+
+    /** The server took an unmark of [itemId] for [accountId]: a watched mark
+     *  kept from before it is not sent after it ([MarkOrder]). */
+    suspend fun unmarked(accountId: String, itemId: String, episodes: Boolean) {
+        queue.forgetWatched(server(), accountId, itemId, episodes)
     }
 
     /** Sends what is queued for the account signed in now, with its own
@@ -532,12 +545,30 @@ class ProgressSync(
         // A queued mark goes with its age, as a queued position does: the
         // server marks it watched when it was finished.
         withContext(callsOf(m.accountId)) {
-            turn.run { postWatched(m.itemId, bearer, if (queued) (now() - m.atMs).coerceAtLeast(0L) else null) }.getOrThrow()
+            turn.run {
+                // An unmark it waited for may have taken it off the queue.
+                if (queued && m !in queue.pendingWatched(m.server, m.accountId)) throw Unmarked()
+                try {
+                    postWatched(m.itemId, bearer, if (queued) (now() - m.atMs).coerceAtLeast(0L) else null)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Kept within its turn: an unmark waiting behind it finds it.
+                    val outcome = sendOutcomeOf(e)
+                    if (!queued && (outcome == SendOutcome.Retry || outcome == SendOutcome.Wait)) {
+                        if (queue.enqueueWatched(m)) onQueued()
+                    }
+                    throw e
+                }
+            }.getOrThrow()
         }
         onReach(true)
         SendOutcome.Sent
     } catch (e: CancellationException) {
         throw e
+    } catch (e: Unmarked) {
+        // Not sent: it says nothing about the server.
+        SendOutcome.Drop
     } catch (e: Exception) {
         reachOf(e)
         if (e.isNotThere()) onRefused(m.accountId, m.itemId)
@@ -546,6 +577,9 @@ class ProgressSync(
         // Cancelled before it could run.
         turn.release()
     }
+
+    /** A kept mark an unmark took off the queue before its turn came. */
+    private class Unmarked : Exception()
 
     private fun Exception.isNotThere(): Boolean = this is ApiStatusException && (status == 404 || status == 410)
 

@@ -15,6 +15,9 @@ import kotlinx.coroutines.flow.updateAndGet
 class MarkOrder(
     /** Whether the server marks a show's episodes with the show (6.C28). */
     private val marksEpisodes: () -> Boolean = { true },
+    /** Called once the server has taken an unmark of [id] - with its
+     *  episodes where [episodes] - and before the writes after it go. */
+    private val unmarked: suspend (account: String, id: String, episodes: Boolean) -> Unit = { _, _, _ -> },
     private val account: () -> String?,
 ) {
     /** A title with writes out. [confirmed]: the mark the server last had,
@@ -53,12 +56,13 @@ class MarkOrder(
     fun take(id: String, watched: Boolean, shown: Boolean? = null, show: String? = null): Turn {
         val key = key(id)
         val showKey = show?.let(::key)
+        val by = account()
         var turn: Turn? = null
         state.update { now ->
             val title = now.titles[key]?.let { if (it.confirmed == null) it.copy(confirmed = shown) else it }
                 ?: Title(shown, CompletableDeferred())
             val before = now.out.filter { it.key == key || it.key == showKey || it.show == key }
-            val taking = Turn(key, showKey, watched, before, title.settled)
+            val taking = Turn(by, id, key, showKey, watched, before, title.settled)
             turn = taking
             now.copy(out = now.out + taking, titles = now.titles + (key to title))
         }
@@ -87,6 +91,8 @@ class MarkOrder(
     }
 
     inner class Turn internal constructor(
+        private val account: String?,
+        private val id: String,
         internal val key: String,
         internal val show: String?,
         private val watched: Boolean,
@@ -99,7 +105,12 @@ class MarkOrder(
         suspend fun <T> run(write: suspend () -> T): Result<T> =
             try {
                 before.forEach { it.done.await() }
-                runCatching { write() }.also { if (it.isSuccess) wasTaken() }
+                runCatching { write() }.also {
+                    if (it.isSuccess) {
+                        if (!watched) account?.let { by -> runCatching { unmarked(by, id, marksEpisodes()) } }
+                        wasTaken()
+                    }
+                }
             } finally {
                 leave()
             }
