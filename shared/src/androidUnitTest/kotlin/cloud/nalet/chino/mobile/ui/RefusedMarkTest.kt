@@ -681,6 +681,93 @@ class RefusedMarkTest {
         assertEquals(listOf("DELETE show tok-anna"), writes.toList())
     }
 
+    @Test
+    fun issue117_aKeptMarkIsNotSentAfterALaterUnmarkOfItsShow() {
+        marked += "show"
+        // No answer for the player's mark: kept, and sent later.
+        refused = setOf("POST ep1 1")
+        val page = title("show")
+        c.progressSync.markWatched("ep1", showId = "show")
+        waitFor { runBlocking { c.progressSync.hasPending() } }
+        page.pressTitle()
+        waitFor { applied.size == 1 && c.markOrder.pending == 0 }
+        runBlocking { c.progressSync.flush() }
+        assertEquals(listOf("DELETE show"), applied.toList())
+        assertEquals(false, "ep1" in marked)
+    }
+
+    /** The player's mark of ep1 gets no answer and is kept. */
+    private fun keepTheMark() {
+        refused = refused + "POST ep1 1"
+        c.progressSync.markWatched("ep1", showId = "show")
+        waitFor { runBlocking { c.progressSync.hasPending() } && c.markOrder.pending == 0 }
+    }
+
+    @Test
+    fun issue117_aKeptMarkIsNotSentAfterALaterUnmarkOfItsEpisode() {
+        marked += "ep1"
+        val page = title("show")
+        keepTheMark()
+        page.pressRow("ep1")
+        waitFor { applied.size == 1 && c.markOrder.pending == 0 }
+        runBlocking { c.progressSync.flush() }
+        assertEquals(listOf("DELETE ep1"), applied.toList())
+    }
+
+    @Test
+    fun issue117_aKeptMarkWaitingBehindAnUnmarkOfTheShowIsNotSent() {
+        marked += "show"
+        val page = title("show")
+        keepTheMark()
+        hold("DELETE show")
+        page.pressTitle()
+        waitFor { writes.size == 2 }
+        val flush = c.appScope.launch { c.progressSync.flush() }
+        waitFor { c.markOrder.waiting == 1 }
+        gates.getValue("DELETE show").countDown()
+        waitFor { flush.isCompleted && c.markOrder.pending == 0 }
+        assertEquals(listOf("DELETE show"), applied.toList())
+        assertEquals(2, writes.size)
+    }
+
+    @Test
+    fun issue117_aMarkStillOutAtTheUnmarkOfTheShowIsNotKept() {
+        marked += "show"
+        hold("POST ep1")
+        refused = setOf("POST ep1 1")
+        val page = title("show")
+        c.progressSync.markWatched("ep1", showId = "show")
+        waitFor { writes.size == 1 }
+        page.pressTitle()
+        gates.getValue("POST ep1").countDown()
+        waitFor { applied.size == 1 && c.markOrder.pending == 0 }
+        assertEquals(false, runBlocking { c.progressSync.hasPending() })
+    }
+
+    @Test
+    fun issue117_aRefusedUnmarkOfTheShowLeavesTheKeptMarkToSend() {
+        marked += "show"
+        refused = setOf("DELETE show")
+        val page = title("show")
+        keepTheMark()
+        page.pressTitle()
+        waitFor { writes.size == 2 && c.markOrder.pending == 0 }
+        runBlocking { c.progressSync.flush() }
+        assertEquals(listOf("POST ep1"), applied.toList())
+    }
+
+    @Test
+    fun issue117_anotherAccountsUnmarkOfTheShowLeavesTheKeptMarkToSend() {
+        marked += "show"
+        keepTheMark()
+        runBlocking { c.accountStore.setActive("ben") }
+        title("show").pressTitle()
+        waitFor { applied.size == 1 && c.markOrder.pending == 0 }
+        runBlocking { c.accountStore.setActive("anna") }
+        runBlocking { c.progressSync.flush() }
+        assertEquals(listOf("DELETE show", "POST ep1"), applied.toList())
+    }
+
     /** Holds the next [reads] answers of [path]. */
     private fun holdRead(path: String, reads: Int = 1) = Hold(reads).also { holds[path] = it }
 

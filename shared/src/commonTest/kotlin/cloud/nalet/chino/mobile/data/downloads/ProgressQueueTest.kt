@@ -63,6 +63,17 @@ class ProgressQueueTest {
     }
 
     @Test
+    fun issue117_anUnmarkOfAShowAloneLeavesItsEpisodesKeptMarks() = runTest {
+        val q = ProgressQueue(JsonBookStore())
+        q.enqueueWatched(WatchedMark(server = SERVER, accountId = "anna", itemId = "episode", atMs = 1, showId = "show"))
+        // A server without dated viewings marks and unmarks the show alone.
+        q.forgetWatched(SERVER, "anna", "show", episodes = false)
+        assertEquals(listOf("episode"), q.pendingWatched(SERVER, "anna").map { it.itemId })
+        q.forgetWatched(SERVER, "anna", "show", episodes = true)
+        assertTrue(q.pendingWatched(SERVER, "anna").isEmpty())
+    }
+
+    @Test
     fun queuedPositionsSurviveARestart() = runTest {
         val store = JsonBookStore()
         ProgressQueue(store).enqueue(played("film", 600, at = 1))
