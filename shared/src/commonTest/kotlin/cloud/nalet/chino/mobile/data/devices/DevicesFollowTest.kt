@@ -9,8 +9,11 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
+import cloud.nalet.chino.mobile.ui.auth.AwayClock
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class DevicesFollowTest {
     private class App(test: TestScope) {
@@ -95,5 +98,17 @@ class DevicesFollowTest {
         advanceTimeBy(60_000)
         // Put away and silent, it stays closed.
         assertNull(app.wanted)
+    }
+
+    @Test
+    fun aPlayersLastWordCountsForAWhile() {
+        var now = 1_000L
+        val clock = AwayClock { now }
+        assertFalse(clock.playedWithin(PLAYED_LATELY_MS))
+        clock.playing()
+        now += PLAYED_LATELY_MS
+        assertTrue(clock.playedWithin(PLAYED_LATELY_MS))
+        now += 1
+        assertFalse(clock.playedWithin(PLAYED_LATELY_MS))
     }
 }

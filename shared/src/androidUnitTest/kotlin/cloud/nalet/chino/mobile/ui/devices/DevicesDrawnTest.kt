@@ -14,6 +14,7 @@ import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.devices.CastHere
 import cloud.nalet.chino.mobile.data.devices.PlayState
@@ -183,6 +184,18 @@ class DevicesDrawnTest {
         button("zap").performClick()
         awaitGone(barLine)
         button("home").performClick()
+        await(barLine)
+    }
+
+    @Test
+    fun putAwayTheAppLetsTheConnectionGoAndTakesItAgain() {
+        val c = open()
+        await(barLine)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        compose.waitUntil(10_000) { c.ownDevices.seen.value.devices.isEmpty() }
+        assertEquals(1, served.connects.size)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitUntil(20_000) { served.connects.size == 2 }
         await(barLine)
     }
 

@@ -19,6 +19,7 @@ import cloud.nalet.chino.mobile.data.devices.TV
 import cloud.nalet.chino.mobile.data.devices.deviceData
 import cloud.nalet.chino.mobile.data.devices.helloData
 import cloud.nalet.chino.mobile.data.devices.playingData
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -115,10 +116,18 @@ internal class ServedApp(private val app: Application) {
             )
         }
         compose.setContent { App(c, NoSignIn) }
+        opened = c
         return c
     }
 
-    fun shutdown() = web.shutdown()
+    private var opened: AppContainer? = null
+
+    fun shutdown() {
+        // Nothing of this app goes on in the tests' process: its connection
+        // would be asked for again and again beside the tests that follow.
+        opened?.appScope?.cancel()
+        web.shutdown()
+    }
 
     private companion object {
         const val HEARTBEATS = 30_000
