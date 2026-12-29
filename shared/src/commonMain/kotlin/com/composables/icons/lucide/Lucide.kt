@@ -37,7 +37,8 @@ private fun lucide(name: String, paths: List<String>): ImageVector =
     }.build()
 
 /** [lucide], its shapes filled as well as stroked: an "on" state's icon
- *  (a bookmark in the Watchlist, a heart liked). */
+ *  (a bookmark in the Watchlist, a heart liked), and play and pause on the
+ *  devices' bar. */
 private fun lucideFilled(name: String, paths: List<String>): ImageVector =
     ImageVector.Builder(
         name = "Lucide.$name",
@@ -68,6 +69,14 @@ public val Lucide.BookmarkFilled: ImageVector
 private var _heartFilled: ImageVector? = null
 public val Lucide.HeartFilled: ImageVector
     get() = _heartFilled ?: lucideFilled("HeartFilled", listOf(HEART_PATH)).also { _heartFilled = it }
+
+private var _playFilled: ImageVector? = null
+public val Lucide.PlayFilled: ImageVector
+    get() = _playFilled ?: lucideFilled("PlayFilled", listOf("M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z")).also { _playFilled = it }
+
+private var _pauseFilled: ImageVector? = null
+public val Lucide.PauseFilled: ImageVector
+    get() = _pauseFilled ?: lucideFilled("PauseFilled", listOf("M15,3 h3 a1,1 0 0 1 1,1 v16 a1,1 0 0 1 -1,1 h-3 a1,1 0 0 1 -1,-1 v-16 a1,1 0 0 1 1,-1 Z", "M6,3 h3 a1,1 0 0 1 1,1 v16 a1,1 0 0 1 -1,1 h-3 a1,1 0 0 1 -1,-1 v-16 a1,1 0 0 1 1,-1 Z")).also { _pauseFilled = it }
 
 private var _arrowLeft: ImageVector? = null
 public val Lucide.ArrowLeft: ImageVector

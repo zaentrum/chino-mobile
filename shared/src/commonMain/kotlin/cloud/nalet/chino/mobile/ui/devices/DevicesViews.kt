@@ -69,6 +69,7 @@ import cloud.nalet.chino.mobile.ui.theme.ChinoBorder
 import cloud.nalet.chino.mobile.ui.theme.ChinoBorder2
 import cloud.nalet.chino.mobile.ui.theme.ChinoCloudBlue
 import cloud.nalet.chino.mobile.ui.theme.ChinoFg
+import cloud.nalet.chino.mobile.ui.theme.ChinoFg2
 import cloud.nalet.chino.mobile.ui.theme.ChinoMono
 import cloud.nalet.chino.mobile.ui.theme.ChinoMuted
 import cloud.nalet.chino.mobile.ui.theme.ChinoSurface
@@ -76,8 +77,8 @@ import cloud.nalet.chino.mobile.ui.theme.PosterImage
 import com.composables.icons.lucide.Laptop
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.MonitorSmartphone
-import com.composables.icons.lucide.Pause
-import com.composables.icons.lucide.Play
+import com.composables.icons.lucide.PauseFilled
+import com.composables.icons.lucide.PlayFilled
 import com.composables.icons.lucide.Smartphone
 import com.composables.icons.lucide.Tablet
 import com.composables.icons.lucide.Tv
@@ -228,9 +229,11 @@ private fun DevicesBar(
                     modifier = Modifier.size(width = POSTER_WIDTH, height = BAR_HEIGHT),
                 )
             }
-            Column(modifier = Modifier.weight(1f).semantics(mergeDescendants = true) {}.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            // Read as one: where the bar opens something, as that button.
+            val read = if (onOpen == null) Modifier.semantics(mergeDescendants = true) {} else Modifier
+            Column(modifier = Modifier.weight(1f).then(read).padding(horizontal = 12.dp, vertical = 6.dp)) {
                 playing.title?.let {
-                    Text(text = it, color = ChinoFg, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(text = it, color = ChinoFg, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Text(text = barLine(row), color = ChinoMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -243,7 +246,7 @@ private fun DevicesBar(
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), color = ChinoCloudBlue, strokeWidth = 2.dp)
                 } else {
                     Icon(
-                        if (press == PLAY) Lucide.Play else Lucide.Pause,
+                        if (press == PLAY) Lucide.PlayFilled else Lucide.PauseFilled,
                         contentDescription = null,
                         tint = ChinoFg,
                         modifier = Modifier.size(22.dp).alpha(if (row.pressable) 1f else OFF_ALPHA),
@@ -284,8 +287,9 @@ internal fun DevicesList(padNavigationBar: Boolean) {
     SystemBackHandler(enabled = true, onBack = close)
     val inset = if (padNavigationBar) Modifier.windowInsetsPadding(WindowInsets.navigationBars) else Modifier
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        // Held sideways, the rows are lower.
-        val rowHeight = if (maxHeight < LOW) TOUCH else ROW_HEIGHT
+        // Held sideways, the heading and the rows are lower.
+        val low = maxHeight < LOW
+        val rowHeight = if (low) LOW_ROW_HEIGHT else ROW_HEIGHT
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -305,7 +309,7 @@ internal fun DevicesList(padNavigationBar: Boolean) {
         ) {
             Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(ChinoBorder2))
             Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = rowHeight).padding(start = 16.dp, end = 4.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = if (low) TOUCH else HEADING_HEIGHT).padding(start = 16.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -363,15 +367,15 @@ private fun DeviceLine(
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .semantics(mergeDescendants = true) { if (inBar) selected = true }
             .heightIn(min = height)
-            .padding(horizontal = 16.dp, vertical = 4.dp),
+            .padding(horizontal = 16.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = if (inBar) ChinoCloudBlue else ChinoMuted, modifier = Modifier.size(22.dp))
-        Column(modifier = Modifier.weight(1f).padding(horizontal = 16.dp)) {
-            Text(text = name, color = if (inBar) ChinoCloudBlue else ChinoFg, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            title?.let { Text(text = it, color = ChinoMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        Icon(icon, contentDescription = null, tint = if (inBar) ChinoCloudBlue else ChinoFg2, modifier = Modifier.size(24.dp))
+        Column(modifier = Modifier.weight(1f).padding(horizontal = 14.dp)) {
+            Text(text = name, color = if (inBar) ChinoCloudBlue else ChinoFg, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            title?.let { Text(text = it, color = ChinoMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
-        state?.let { Text(text = it, color = if (inBar) ChinoCloudBlue else ChinoMuted, fontSize = 12.sp, style = ChinoMono, maxLines = 1) }
+        state?.let { Text(text = it, color = if (inBar) ChinoCloudBlue else ChinoMuted, fontSize = 13.sp, style = ChinoMono, maxLines = 1) }
     }
 }
 
@@ -390,11 +394,13 @@ private const val SIGNED_AS_FETCHED = "now"
 private const val PROGRESS_TICK_MS = 1_000L
 private const val OFF_ALPHA = 0.45f
 
-private val LINE = 2.dp
+private val LINE = 3.dp
 private val BAR_HEIGHT = 64.dp
 private val POSTER_WIDTH = 43.dp
 private val TOUCH = 48.dp
+private val HEADING_HEIGHT = 56.dp
 private val ROW_HEIGHT = 60.dp
+private val LOW_ROW_HEIGHT = 50.dp
 private val MARK = 3.dp
 private val LOW = 400.dp
 private val SCRIM = Color(0x99000000)
