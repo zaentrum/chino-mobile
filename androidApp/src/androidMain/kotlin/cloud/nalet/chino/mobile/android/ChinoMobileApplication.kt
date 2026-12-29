@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import cloud.nalet.chino.mobile.AppConfig
 import cloud.nalet.chino.mobile.cast.attachCasting
 import cloud.nalet.chino.mobile.data.AppContainer
@@ -11,6 +12,7 @@ import cloud.nalet.chino.mobile.data.PlatformServerConfigStoreFactory
 import cloud.nalet.chino.mobile.data.PlatformSettingsStoreFactory
 import cloud.nalet.chino.mobile.data.auth.PlatformAccountStoreFactory
 import cloud.nalet.chino.mobile.data.auth.PlatformTokenStoreFactory
+import cloud.nalet.chino.mobile.data.play.PlayScreenName
 import cloud.nalet.chino.mobile.downloads.AndroidDownloadsPlatform
 import cloud.nalet.chino.mobile.downloads.AppContainerHost
 import cloud.nalet.chino.mobile.feedback.CurrentActivity
@@ -128,8 +130,16 @@ class ChinoMobileApplication : Application(), AppContainerHost {
             deviceStaticContext = deviceStaticContext(),
             pendingReportStore = pendingReports,
             downloadsPlatform = downloadsPlatform,
+            screenName = ::screenName,
         )
     }
+
+    /** What a play session calls this device: the name its owner gave it,
+     *  else its model; a tablet from 600 dp of its shorter side up. */
+    private fun screenName(): PlayScreenName = PlayScreenName(
+        name = Settings.Global.getString(contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: Build.MODEL,
+        kind = if (resources.configuration.smallestScreenWidthDp >= 600) "tablet" else "phone",
+    )
 
     /** Static device/app fields stamped on every telemetry event AND bug
      *  report — none of these change for the life of the process so building

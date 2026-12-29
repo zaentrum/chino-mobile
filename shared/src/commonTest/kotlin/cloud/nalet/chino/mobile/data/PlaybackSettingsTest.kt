@@ -51,6 +51,7 @@ class PlaybackSettingsTest {
         override suspend fun setCountdownSec(v: Int) = flow.update { it.copy(countdownSec = v) }
         override suspend fun setPreferredAudioLang(v: String) = flow.update { it.copy(preferredAudioLang = v) }
         override suspend fun setPreferredSubLang(v: String) = flow.update { it.copy(preferredSubLang = v) }
+        override suspend fun setSessionsServer(v: String?) = flow.update { it.copy(sessionsServer = v) }
     }
 
     private class Phone(vararg ids: String = arrayOf("anna")) {

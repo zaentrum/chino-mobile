@@ -196,6 +196,8 @@ class CallKeepsItsAccountOnThePhoneTest {
             settleUntil { load.isCompleted }
             assertTrue(load.isCompleted, "seen: $seen")
             assertEquals(listOf("/api/v1/me/stream-token tok-anna"), seen.filter { "/stream-token" in it })
+            // Its play session too: never one of the account signed in by then.
+            assertEquals(listOf("/api/v1/play/sessions tok-anna"), seen.filter { "/play/sessions" in it })
         } finally {
             press.cancel()
             ChinoCast.hasSession = session

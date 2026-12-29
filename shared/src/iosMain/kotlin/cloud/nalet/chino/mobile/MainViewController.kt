@@ -13,7 +13,9 @@ import cloud.nalet.chino.mobile.data.isLocalDevelopmentHost
 import cloud.nalet.chino.mobile.data.auth.IosSignInLauncher
 import cloud.nalet.chino.mobile.data.auth.PlatformAccountStoreFactory
 import cloud.nalet.chino.mobile.data.auth.PlatformTokenStoreFactory
+import cloud.nalet.chino.mobile.data.play.PlayScreenName
 import platform.UIKit.UIDevice
+import platform.UIKit.UIUserInterfaceIdiomPad
 import platform.UIKit.UIViewController
 
 /**
@@ -108,5 +110,11 @@ private fun buildContainer(
         // https only; plain http to this device alone (App Transport
         // Security leaves IP-address hosts to the app).
         allowPlainHttp = ::isLocalDevelopmentHost,
+        screenName = {
+            PlayScreenName(
+                name = device.name.ifBlank { device.model },
+                kind = if (device.userInterfaceIdiom == UIUserInterfaceIdiomPad) "tablet" else "phone",
+            )
+        },
     )
 }

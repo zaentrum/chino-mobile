@@ -19,6 +19,8 @@ data class AppSettings(
     val preferredAudioLang: String = "eng",
     /** ISO 639 code (eng, deu, …) or "off" to disable subtitle auto-pick. */
     val preferredSubLang: String = "off",
+    /** The server known to keep play sessions, by its API base URL. */
+    val sessionsServer: String? = null,
 )
 
 interface SettingsStore {
@@ -29,6 +31,7 @@ interface SettingsStore {
     suspend fun setCountdownSec(v: Int)
     suspend fun setPreferredAudioLang(v: String)
     suspend fun setPreferredSubLang(v: String)
+    suspend fun setSessionsServer(v: String?)
 
     /** The choice made on this phone, in the form the server takes it
      *  (section 16.4.9, "A choice made before"): a value that is only the

@@ -4,6 +4,7 @@ import cloud.nalet.chino.mobile.data.api.ChinoApi
 import cloud.nalet.chino.mobile.data.api.FeedbackReport
 import cloud.nalet.chino.mobile.data.api.FeedbackResponse
 import cloud.nalet.chino.mobile.data.api.callsOf
+import cloud.nalet.chino.mobile.data.play.withoutPasses
 import cloud.nalet.chino.mobile.sha256Hex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -97,12 +98,19 @@ class BugReporter(
                         description = description,
                         fingerprint = fp,
                         context = staticContext + context,
-                    ).quotingNoAnswer(),
+                    ).quotingNoAnswer().withoutPasses(),
                     screenshot = screenshot?.takeIf { it.size <= MAX_SCREENSHOT_BYTES },
                 )
             }
         }
     }
+
+    /** No report carries what signs a link. */
+    private fun FeedbackReport.withoutPasses(): FeedbackReport = copy(
+        title = title?.let(::withoutPasses),
+        description = withoutPasses(description),
+        context = context.mapValues { withoutPasses(it.value) },
+    )
 
     /** No report carries an answer the decoder's words quote
      *  ([withoutQuotedAnswers]). */
@@ -147,7 +155,7 @@ class BugReporter(
             kind = "manual",
             description = description,
             context = staticContext + context,
-        ).quotingNoAnswer(),
+        ).quotingNoAnswer().withoutPasses(),
         screenshot = screenshot?.takeIf { it.size <= MAX_SCREENSHOT_BYTES },
     )
 
@@ -183,7 +191,7 @@ class BugReporter(
                         description = pending.description,
                         fingerprint = pending.fingerprint?.takeIf { it.isNotBlank() },
                         context = pending.context,
-                    ).quotingNoAnswer(),
+                    ).quotingNoAnswer().withoutPasses(),
                 )
             }.isSuccess
             if (sent) {

@@ -35,6 +35,8 @@ import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 /**
  * Which failed load of a title's media is final (MediaLoading.kt): as a rule
@@ -47,6 +49,12 @@ import kotlin.test.assertNotEquals
 @Config(sdk = [34])
 class MediaLoadingTest {
     private val asked = CopyOnWriteArrayList<String>()
+
+    /** Each request with its query. */
+    private val signedAsked = CopyOnWriteArrayList<String>()
+
+    /** A pass whose session has ended: whatever carries it is answered 410. */
+    private var endedPass: String? = null
 
     /** The status each path answers with, else the file at it. */
     private var refused: Map<String, Int> = emptyMap()
@@ -62,6 +70,8 @@ class MediaLoadingTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty().substringBefore('?')
                 asked += path
+                signedAsked += request.path.orEmpty()
+                if (endedPass != null && request.path.orEmpty().endsWith("stream=$endedPass")) return MockResponse().setResponseCode(410)
                 refused[path]?.let { return MockResponse().setResponseCode(it) }
                 return files[path]?.let { MockResponse().setBody(it) } ?: MockResponse().setResponseCode(404)
             }
@@ -190,12 +200,57 @@ class MediaLoadingTest {
         assertEquals(listOf("/subs.vtt"), asked.toList())
     }
 
-    private fun delayFor(status: Int, path: String, errorCount: Int): Long {
+    private fun failure(status: Int, path: String, errorCount: Int, body: String = ""): LoadErrorHandlingPolicy.LoadErrorInfo {
         val spec = DataSpec(Uri.parse("https://media.example.org$path?stream=t"))
-        val error = HttpDataSource.InvalidResponseCodeException(status, null, null, emptyMap(), spec, ByteArray(0))
-        return MediaLoadErrorPolicy().getRetryDelayMsFor(
-            LoadErrorHandlingPolicy.LoadErrorInfo(LoadEventInfo(0, spec, 0), MediaLoadData(C.DATA_TYPE_MEDIA), error, errorCount),
+        val error = HttpDataSource.InvalidResponseCodeException(status, null, null, emptyMap(), spec, body.encodeToByteArray())
+        return LoadErrorHandlingPolicy.LoadErrorInfo(LoadEventInfo(0, spec, 0), MediaLoadData(C.DATA_TYPE_MEDIA), error, errorCount)
+    }
+
+    private fun delayFor(status: Int, path: String, errorCount: Int, body: String = ""): Long =
+        MediaLoadErrorPolicy().getRetryDelayMsFor(failure(status, path, errorCount, body))
+
+    /** A rendition Media3 could set aside: one of three, none set aside yet. */
+    private val threeRenditions = LoadErrorHandlingPolicy.FallbackOptions(1, 0, 3, 0)
+
+    @Test
+    fun aSegmentOfAnEndedSessionIsAskedForAgainWithTheNewPass() {
+        endedPass = "refused"
+        var pass = "refused"
+        val signed = sessionSources(data) { it.replace("stream=refused", "stream=$pass") }
+        val source = titleSources(signed) { pass = "new" }.createMediaSource(
+            MediaItem.Builder().setUri(url("/master.m3u8")).setMimeType(MimeTypes.APPLICATION_M3U8).build(),
         )
+        var timeline: Timeline? = null
+        prepare(source) { timeline = it }
+        val until = System.nanoTime() + 20_000_000_000L
+        while (timeline == null && System.nanoTime() < until) idle(100)
+        source.maybeThrowSourceInfoRefreshError()
+        assertEquals(
+            listOf("/master.m3u8?stream=refused", "/master.m3u8?stream=new"),
+            signedAsked.take(2),
+        )
+        // The rest is signed with the new one from the start: the playlist's
+        // own links carry the pass it was fetched with, or none.
+        assertEquals(emptyList(), signedAsked.drop(1).filter { it.endsWith("stream=refused") })
+    }
+
+    @Test
+    fun anEndedSessionIsAskedAboutAndItsRequestMadeAgain() {
+        var asks = 0
+        val policy = MediaLoadErrorPolicy { asks += 1 }
+        assertEquals(SESSION_REFUSED_RETRY_MS, policy.getRetryDelayMsFor(failure(410, "/s0.m4s", errorCount = 1)))
+        assertEquals(1, asks)
+        assertNull(policy.getFallbackSelectionFor(threeRenditions, failure(410, "/s0.m4s", errorCount = 1)))
+    }
+
+    @Test
+    fun aSessionTheServerCouldNotCheckIsAskedAgainAndSetsNoRenditionAside() {
+        val unchecked = """{"error":"session_unchecked"}"""
+        assertEquals(SESSION_UNCHECKED_RETRY_MS, delayFor(503, "/s0.m4s", errorCount = 3, body = unchecked))
+        assertNull(MediaLoadErrorPolicy().getFallbackSelectionFor(threeRenditions, failure(503, "/s0.m4s", 1, unchecked)))
+        // Any other 503 keeps Media3's own rule.
+        assertEquals(2_000L, delayFor(503, "/s0.m4s", errorCount = 3))
+        assertNotNull(MediaLoadErrorPolicy().getFallbackSelectionFor(threeRenditions, failure(503, "/s0.m4s", 1)))
     }
 
     @Test

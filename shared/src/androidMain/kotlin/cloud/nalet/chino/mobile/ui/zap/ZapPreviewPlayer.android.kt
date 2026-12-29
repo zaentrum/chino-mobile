@@ -28,13 +28,19 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsManifest
-import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.PlayerView
+import androidx.compose.runtime.rememberCoroutineScope
+import cloud.nalet.chino.mobile.ui.player.SESSION_UNCHECKED_RETRY_MS
+import cloud.nalet.chino.mobile.ui.player.sessionUnchecked
+import cloud.nalet.chino.mobile.ui.player.titleSources
 import kotlin.coroutines.resume
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
@@ -53,7 +59,7 @@ actual fun ZapPreviewPlayer(
     modifier: Modifier,
     onPositionSec: (Int) -> Unit,
     onEnded: () -> Unit,
-    onError: () -> Unit,
+    onError: (status: Int?) -> Unit,
     onFirstFrame: () -> Unit,
     onAmbientFrame: (ImageBitmap) -> Unit,
 ) {
@@ -72,25 +78,9 @@ actual fun ZapPreviewPlayer(
             context,
             userAgent = "chino-mobile/0.2 (Android; zap)",
         )
-        // A 404 on the manifest = chino-stream has no playable asset for the
-        // item — permanent, so fail fast (the card treats this as a dead
-        // channel and the ScreenModel auto-skips). Segment 404s keep the
-        // default transient policy.
-        val retryPolicy = object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() {
-            override fun getRetryDelayMsFor(
-                info: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo,
-            ): Long {
-                val ex = info.exception
-                if (ex is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException &&
-                    ex.responseCode == 404 && ex.dataSpec.uri.toString().contains(".m3u8")
-                ) {
-                    return C.TIME_UNSET
-                }
-                return super.getRetryDelayMsFor(info)
-            }
-        }
-        val source = HlsMediaSource.Factory(httpFactory)
-            .setLoadErrorHandlingPolicy(retryPolicy)
+        // The full player's rule for a load that failed: a 404 on a manifest
+        // and a 401 are final, a link of an ended session asks who ended it.
+        val source = titleSources(httpFactory, onSessionEnded = ZapLinks::sessionEnded)
             .createMediaSource(
                 MediaItem.Builder()
                     .setUri(masterUrl)
@@ -127,8 +117,12 @@ actual fun ZapPreviewPlayer(
         }
     }
 
+    val scope = rememberCoroutineScope()
     DisposableEffect(player) {
         var audioSet = false
+        var askingAgain: Job? = null
+        // Loaded again for an ended session since it last showed a picture.
+        var reloads = 0
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) onEnded()
@@ -140,18 +134,44 @@ actual fun ZapPreviewPlayer(
                 selectStartAudio(player, tracks)
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                onError()
+                val answer = error.cause as? HttpDataSource.InvalidResponseCodeException
+                // The server couldn't check the session just now: asked again.
+                if (sessionUnchecked(answer)) {
+                    askingAgain = scope.launch {
+                        delay(SESSION_UNCHECKED_RETRY_MS)
+                        player.prepare()
+                    }
+                    return
+                }
+                // Refused as its session's end: the session is asked, and the
+                // card loads again where it was.
+                if (answer?.responseCode == 410) {
+                    askingAgain = scope.launch {
+                        val wait = ZapLinks.reloadAfterEnded(reloads)
+                        if (wait == null) {
+                            onError(410)
+                            return@launch
+                        }
+                        reloads += 1
+                        delay(wait)
+                        player.prepare()
+                    }
+                    return
+                }
+                onError(answer?.responseCode)
             }
             // First decoded+presented video frame — the card fades out the
             // cold-start backdrop image layered under this surface (web's
             // hasFirstFrame). Fires once per source; a fresh masterUrl rebuilds
             // the player and re-arms it.
             override fun onRenderedFirstFrame() {
+                reloads = 0
                 onFirstFrame()
             }
         }
         player.addListener(listener)
         onDispose {
+            askingAgain?.cancel()
             player.removeListener(listener)
             player.release()
         }
@@ -269,6 +289,8 @@ private fun selectStartAudio(player: ExoPlayer, tracks: Tracks) {
         }
     }
 }
+
+internal actual val zapPreviewsStream: Boolean = true
 
 @Composable
 actual fun ZapPortraitLock() {

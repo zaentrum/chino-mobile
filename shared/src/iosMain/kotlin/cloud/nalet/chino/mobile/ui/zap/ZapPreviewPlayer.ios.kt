@@ -26,7 +26,7 @@ actual fun ZapPreviewPlayer(
     modifier: Modifier,
     onPositionSec: (Int) -> Unit,
     onEnded: () -> Unit,
-    onError: () -> Unit,
+    onError: (status: Int?) -> Unit,
     onFirstFrame: () -> Unit,
     // No frame to copy without a player: the card's ambient light stays its
     // backdrop.
@@ -43,6 +43,9 @@ actual fun ZapPreviewPlayer(
         Text(text = "iOS preview — coming soon", color = Color.White)
     }
 }
+
+/** Nothing streams here yet: a visit to Zap opens no play session. */
+internal actual val zapPreviewsStream: Boolean = false
 
 /** No-op on iOS (orientation is handled by the app's Info.plist; the iOS Zap
  *  surface isn't built yet). Keeps the shared `expect fun` satisfied. */

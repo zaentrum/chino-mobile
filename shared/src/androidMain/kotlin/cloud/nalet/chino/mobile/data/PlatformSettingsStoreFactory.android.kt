@@ -27,6 +27,7 @@ internal class AndroidSettingsStore(private val ds: DataStore<Preferences>) : Se
             countdownSec = p[KEY_COUNTDOWN_SEC] ?: 3,
             preferredAudioLang = p[KEY_AUDIO_LANG] ?: "eng",
             preferredSubLang = p[KEY_SUB_LANG] ?: "off",
+            sessionsServer = p[KEY_SESSIONS_SERVER],
         )
     }
 
@@ -59,6 +60,9 @@ internal class AndroidSettingsStore(private val ds: DataStore<Preferences>) : Se
     override suspend fun setCountdownSec(v: Int) { ds.edit { it[KEY_COUNTDOWN_SEC] = v.coerceIn(1, 15) } }
     override suspend fun setPreferredAudioLang(v: String) { ds.edit { it[KEY_AUDIO_LANG] = v } }
     override suspend fun setPreferredSubLang(v: String) { ds.edit { it[KEY_SUB_LANG] = v } }
+    override suspend fun setSessionsServer(v: String?) {
+        ds.edit { if (v == null) it.remove(KEY_SESSIONS_SERVER) else it[KEY_SESSIONS_SERVER] = v }
+    }
 
     private companion object {
         val KEY_SKIP_INTRO = booleanPreferencesKey("binge_auto_skip_intro")
@@ -67,6 +71,7 @@ internal class AndroidSettingsStore(private val ds: DataStore<Preferences>) : Se
         val KEY_COUNTDOWN_SEC = intPreferencesKey("binge_countdown_sec")
         val KEY_AUDIO_LANG = stringPreferencesKey("audio_preferred_lang")
         val KEY_SUB_LANG = stringPreferencesKey("subtitles_preferred_lang")
+        val KEY_SESSIONS_SERVER = stringPreferencesKey("play_sessions_server")
         val KEY_PLAYBACK_BOOK = stringPreferencesKey("account_playback")
     }
 }
