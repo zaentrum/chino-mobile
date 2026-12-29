@@ -15,9 +15,9 @@ import kotlinx.coroutines.flow.updateAndGet
 class MarkOrder(
     /** Whether the server marks a show's episodes with the show (6.C28). */
     private val marksEpisodes: () -> Boolean = { true },
-    /** Called once the server has taken an unmark of [id] - with its
-     *  episodes where [episodes] - and before the writes after it go. */
-    private val unmarked: suspend (account: String, id: String, episodes: Boolean) -> Unit = { _, _, _ -> },
+    /** Called once the server has taken an unmark of [id], before the writes
+     *  after it go. */
+    private val unmarked: suspend (account: String, id: String) -> Unit = { _, _ -> },
     private val account: () -> String?,
 ) {
     /** A title with writes out. [confirmed]: the mark the server last had,
@@ -107,7 +107,7 @@ class MarkOrder(
                 before.forEach { it.done.await() }
                 runCatching { write() }.also {
                     if (it.isSuccess) {
-                        if (!watched) account?.let { by -> runCatching { unmarked(by, id, marksEpisodes()) } }
+                        if (!watched) account?.let { by -> runCatching { unmarked(by, id) } }
                         wasTaken()
                     }
                 }
