@@ -377,7 +377,12 @@ class AppContainer(
      *  mark is its episodes' only where the server marks them with it. */
     val markOrder = MarkOrder(
         marksEpisodes = { datedViewings.kept.value == true },
-        unmarked = { accountId, id, episodes -> progressSync.unmarked(accountId, id, episodes) },
+        // Asked where the server hasn't said, as after a start on Home or
+        // Browse. Only its no leaves a show's episodes their kept marks: with
+        // no answer, a mark is dropped before it undoes the unmark.
+        unmarked = { accountId, id ->
+            progressSync.unmarked(accountId, id, episodes = datedViewings.checkForAPress() != false)
+        },
         account = ::accountNow,
     )
 

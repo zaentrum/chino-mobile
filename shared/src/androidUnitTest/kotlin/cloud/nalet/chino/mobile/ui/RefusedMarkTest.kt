@@ -45,6 +45,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 /**
  * #108: watched marks pressed again while the first write is still out. Once
@@ -130,7 +131,9 @@ class RefusedMarkTest {
                         val film = """{"id":"film","title":"Paper Tide","type":"movie"${at("film")}}"""
                         val url = request.requestUrl!!
                         // Pages of one: another title before the film.
-                        val rows = if (url.queryParameter("limit") == "1") {
+                        val rows = if (url.queryParameter("type") == "series") {
+                            listOf("""{"id":"show","title":"Copper Hill","type":"series"${at("show")}}""")
+                        } else if (url.queryParameter("limit") == "1") {
                             listOf("""{"id":"reel","title":"Glass Reel","type":"movie"}""", film)
                                 .drop(url.queryParameter("offset")?.toInt() ?: 0).take(1)
                         } else {
@@ -764,6 +767,36 @@ class RefusedMarkTest {
         title("show").pressTitle()
         waitFor { applied.size == 1 && c.markOrder.pending == 0 }
         runBlocking { c.accountStore.setActive("anna") }
+        runBlocking { c.progressSync.flush() }
+        assertEquals(listOf("DELETE show", "POST ep1"), applied.toList())
+    }
+
+    @Test
+    fun issue117_aShowUnmarkedFromACardBeforeTheServerHasSaidDropsItsEpisodesKeptMarks() {
+        marked += "show"
+        keepTheMark()
+        val model = own { BrowseScreenModel(c, "series") }
+        waitFor { !model.state.value.loading && model.state.value.items.isNotEmpty() && model.working() <= 1 }
+        // No page that asks about dated viewings was opened.
+        assertNull(c.datedViewings.kept.value)
+        model.toggleWatched("show")
+        waitFor { applied.size == 1 && c.markOrder.pending == 0 }
+        runBlocking { c.progressSync.flush() }
+        assertEquals(listOf("DELETE show"), applied.toList())
+    }
+
+    @Test
+    fun issue117_aMarkMadeAfterTheUnmarkOfTheShowStaysKept() {
+        marked += "show"
+        hold("DELETE show")
+        refused = setOf("POST ep1 1")
+        title("show").pressTitle()
+        waitFor { writes.size == 1 }
+        c.progressSync.markWatched("ep1", showId = "show")
+        waitFor { c.markOrder.waiting == 1 }
+        gates.getValue("DELETE show").countDown()
+        waitFor { writes.size == 2 && c.markOrder.pending == 0 }
+        waitFor { runBlocking { c.progressSync.hasPending() } }
         runBlocking { c.progressSync.flush() }
         assertEquals(listOf("DELETE show", "POST ep1"), applied.toList())
     }
