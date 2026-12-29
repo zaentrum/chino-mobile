@@ -5,17 +5,24 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import cloud.nalet.chino.mobile.data.AppContainer
+import cloud.nalet.chino.mobile.data.auth.Account
+import cloud.nalet.chino.mobile.data.devices.CAST_ROW
 import cloud.nalet.chino.mobile.data.devices.CastHere
 import cloud.nalet.chino.mobile.data.devices.PlayState
 import cloud.nalet.chino.mobile.data.devices.TV
@@ -23,6 +30,7 @@ import cloud.nalet.chino.mobile.data.devices.deviceData
 import cloud.nalet.chino.mobile.data.devices.playingData
 import cloud.nalet.chino.mobile.drawnActivityRule
 import cloud.nalet.chino.mobile.sinceBootMillis
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -31,6 +39,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -108,8 +118,9 @@ class DevicesDrawnTest {
         button("devices").performClick()
         await("this phone")
         compose.onNode(hasText("devices") and isHeading()).assertIsDisplayed()
-        // This phone first, then the others by name, each with what it does.
-        val tops = listOf("this phone", "Laptop", "Living Room TV", "Tablet")
+        // This phone first, then the bar's device, then the others by name,
+        // each with what it does.
+        val tops = listOf("this phone", "Living Room TV", "Laptop", "Tablet")
             .map { compose.onNode(hasText(it)).fetchSemanticsNode().boundsInRoot.top }
         assertEquals(tops.sorted(), tops)
         compose.onNode(hasText("Living Room TV") and isSelected()).assertIsDisplayed()
@@ -281,5 +292,163 @@ class DevicesDrawnTest {
         await("this phone")
         assertTrue(there(name))
         assertTrue(there("playing"))
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun atTheLargestTextOnANarrowPhoneTheListStillNamesTheDevice() {
+        RuntimeEnvironment.setFontScale(2f)
+        served.devices = listOf(deviceData(TV, "Living Room TV", "tv", connected = false, playing = playingData()))
+        open()
+        await("no connection to Living Room TV")
+        button("devices").performClick()
+        await("this phone")
+        val name = compose.onNode(hasText("Living Room TV"), useUnmergedTree = true)
+        name.assertWidthIsAtLeast(80.dp)
+        assertTrue(there("no connection"))
+    }
+
+    /** A cast of this phone's to [screen], as the platform says it, begun now. */
+    private fun AppContainer.casts(screen: String, startedAtMs: Long = sinceBootMillis()) {
+        castHere.value = CastHere(screen, "s-cast", "item-cast", "Big Buck Bunny", PlayState.Playing, 60_000, 600_000, sinceBootMillis(), startedAtMs)
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun aTapBegunOnOneDevicesButtonAsksNoOtherTheBarTurnsTo() {
+        val c = open()
+        await(barLine)
+        val pressed = mutableListOf<Boolean>()
+        c.pressCast = { pressed += it }
+        button("pause").performTouchInput { down(center) }
+        c.casts("Bedroom")
+        await("playing on Bedroom")
+        button("pause").performTouchInput { up() }
+        compose.waitForIdle()
+        assertTrue(pressed.isEmpty(), "asked the cast")
+        assertTrue(served.asks.isEmpty(), "asked the TV")
+    }
+
+    @Test
+    fun aTapBegunOnARowOfTheListChoosesNoOtherThatMovesUnderIt() {
+        served.devices = listOf(
+            deviceData(TV, "Living Room TV", "tv", playing = playingData()),
+            deviceData("d_attic", "Attic", "tv", playing = playingData(session = "s-3", startedAt = "2026-11-15T17:00:00Z")),
+        )
+        val c = open()
+        await(barLine)
+        // Begun long before the TV did: the bar stays with the TV, and the
+        // rows are the TV, Attic, Bedroom.
+        c.casts("Bedroom", startedAtMs = -1_000_000_000_000L)
+        button("devices").performClick()
+        await("this phone")
+        await("Bedroom")
+        assertEquals(TV, c.deviceBar.state.value.bar?.key)
+        fun top(text: String) = compose.onNode(hasText(text)).fetchSemanticsNode().boundsInRoot.top
+        val under = compose.onNode(hasText("Bedroom")).fetchSemanticsNode().boundsInRoot.center
+        compose.onRoot().performTouchInput { down(under) }
+        // The cast begins anew: Bedroom, Attic, the TV - whose row now lies
+        // under the finger.
+        c.casts("Bedroom", startedAtMs = sinceBootMillis() + 1)
+        compose.waitUntil(10_000) { top("Bedroom") < top("Attic") }
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(CAST_ROW, c.deviceBar.state.value.bar?.key)
+        assertTrue(there("this phone"), "a row was chosen")
+    }
+
+    @Test
+    fun theInitialsInPlaceOfAPosterAreNotReadOut() {
+        open()
+        await(barLine)
+        // The server has no poster: the initials stand in its place by now.
+        runCatching { compose.waitUntil(3_000) { there("PO") || there("PS") } }
+        assertEquals(0, count(hasText("PO")) + count(hasText("PS")))
+    }
+
+    @Test
+    fun theButtonIsOffWhileItsPressIsOut() {
+        served.askAnswersAfterMs = 2_000
+        open()
+        await(barLine)
+        button("pause").assertIsEnabled().performClick()
+        button("pause").assertIsNotEnabled()
+        compose.waitUntil(10_000) { served.asks.isNotEmpty() }
+        button("pause").assertIsNotEnabled()
+    }
+
+    @Test
+    fun theLineMovesByItselfWhileTheTvPlays() {
+        open()
+        await(barLine)
+        fun line() = compose.onNodeWithTag(DEVICES_LINE_TAG, useUnmergedTree = true).fetchSemanticsNode().size.width
+        val before = line()
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(5))
+        compose.waitUntil(10_000) { line() > before }
+    }
+
+    private val ben = Account(
+        id = "ben", displayName = "Ben", email = "ben@example.com", accessToken = "access", refreshToken = null,
+        expiresAtEpochMillis = Long.MAX_VALUE, lastUsedAt = 0, lockSet = true,
+    )
+
+    private fun chooseAnna() {
+        compose.waitUntil(20_000) { there("Anna") }
+        compose.onNode(hasText("Anna") and hasClickAction()).performClick()
+    }
+
+    @Test
+    fun beforeWhosWatchingNothingIsSaidOfDevices() {
+        val c = served.open(compose, ben)
+        compose.waitUntil(20_000) { there("Anna") }
+        runBlocking { c.serverReach.check() }
+        assertTrue(c.serverReach.features.value?.devices == true)
+        c.casts("Bedroom")
+        compose.waitUntil(10_000) { c.deviceBar.state.value.bar != null }
+        compose.waitForIdle()
+        assertEquals(0, count(hasText("playing on Bedroom")))
+        assertEquals(0, count(hasContentDescription("devices")))
+    }
+
+    @Test
+    fun theListDoesNotOutliveTheScreenItWasOpenedOn() {
+        // Anna has no code, as kept with the account: the server says nothing
+        // of it here, and Anna opens.
+        val anna = Account(
+            id = "anna", displayName = "Anna", email = "anna@example.com", accessToken = "access", refreshToken = null,
+            expiresAtEpochMillis = Long.MAX_VALUE, lastUsedAt = 0, lockSet = false,
+        )
+        served.open(compose, anna, ben)
+        chooseAnna()
+        await(barLine)
+        button("devices").performClick()
+        await("this phone")
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(16))
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        chooseAnna()
+        compose.waitUntil(20_000) { count(avatar) > 0 || there("this phone") }
+        compose.waitForIdle()
+        assertTrue(!there("this phone"), "the list is still open")
+    }
+
+    @Test
+    fun outOfReachTheConnectionIsLetGoAndTakenAgain() {
+        val c = open()
+        await(barLine)
+        served.configCode = 503
+        runBlocking { c.serverReach.check() }
+        compose.waitUntil(20_000) { served.connects.size == 2 }
+    }
+
+    @Test
+    fun aTitleThatPlaysOnKeepsTheConnectionWhilePutAway() {
+        val c = open()
+        await(barLine)
+        c.awayClock.playing()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        compose.waitUntil(10_000) { !c.devicesInFront.value }
+        Thread.sleep(1_000)
+        assertTrue(c.ownDevices.seen.value.devices.isNotEmpty(), "the connection was let go")
     }
 }

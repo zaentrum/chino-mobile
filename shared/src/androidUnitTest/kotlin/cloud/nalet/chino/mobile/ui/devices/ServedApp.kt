@@ -63,6 +63,8 @@ internal class ServedApp(private val app: Application) {
     @Volatile var features = """{"devices":true}"""
     @Volatile var devices = HOUSEHOLD
     @Volatile var askCode = 200
+    @Volatile var askAnswersAfterMs = 0L
+    @Volatile var configCode = 200
 
     /** The bodies of the connections asked for, and the asks. */
     val connects = CopyOnWriteArrayList<String>()
@@ -74,6 +76,7 @@ internal class ServedApp(private val app: Application) {
                 val path = request.path.orEmpty()
                 return when {
                     path == "/api/config" -> MockResponse()
+                        .setResponseCode(configCode)
                         .setHeader("Content-Type", "application/json")
                         .setBody("""{"product":"chino","features":$features}""")
                     path == "/api/v1/me/devices/connect" -> {
@@ -83,6 +86,7 @@ internal class ServedApp(private val app: Application) {
                     path.endsWith("/ask") -> {
                         asks += "$path ${request.body.readUtf8()}"
                         MockResponse().setResponseCode(askCode).setBody("{}")
+                            .setHeadersDelay(askAnswersAfterMs, TimeUnit.MILLISECONDS)
                     }
                     else -> MockResponse().setResponseCode(404)
                 }
@@ -112,9 +116,10 @@ internal class ServedApp(private val app: Application) {
 
     private fun file(name: String) = PreferenceDataStoreFactory.create(scope = stores) { File(folder, "$name.preferences_pb") }
 
-    /** The app, with the server and Anna's account open on it. */
+    /** The app, with the server and Anna's account open on it; [others] are
+     *  on the phone too. */
     @OptIn(coil3.annotation.DelicateCoilApi::class)
-    fun open(compose: ComposeContentTestRule): AppContainer {
+    fun open(compose: ComposeContentTestRule, vararg others: Account): AppContainer {
         // The app sets the process's image loader as it starts.
         coil3.SingletonImageLoader.reset()
         val servers = AndroidServerConfigStore(file("server"))
@@ -136,6 +141,7 @@ internal class ServedApp(private val app: Application) {
                 Account(id = "anna", displayName = "Anna", email = "anna@example.com", accessToken = "access", refreshToken = null, expiresAtEpochMillis = Long.MAX_VALUE, lastUsedAt = 0),
                 setActive = true,
             )
+            others.forEach { accounts.addOrUpdate(it, setActive = false) }
         }
         opened = c
         drawn = c

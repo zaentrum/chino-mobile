@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -29,16 +30,21 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -211,7 +217,9 @@ private fun DevicesBar(
     val inset = if (padNavigationBar) Modifier.windowInsetsPadding(WindowInsets.navigationBars) else Modifier
     Column(modifier = Modifier.fillMaxWidth().background(ChinoSurface).then(inset)) {
         Box(modifier = Modifier.fillMaxWidth().height(LINE).background(ChinoBorder2)) {
-            playing.progress(now)?.let { Box(modifier = Modifier.fillMaxWidth(it).fillMaxHeight().background(ChinoCloudBlue)) }
+            playing.progress(now)?.let {
+                Box(modifier = Modifier.fillMaxWidth(it).fillMaxHeight().background(ChinoCloudBlue).testTag(DEVICES_LINE_TAG))
+            }
         }
         Row(
             modifier = Modifier
@@ -224,9 +232,11 @@ private fun DevicesBar(
                 val base = container.config.apiBaseUrl.trimEnd('/')
                 PosterImage(
                     model = "$base/v1/items/$item/poster?stream=$SIGNED_AS_FETCHED",
-                    title = playing.title.orEmpty(),
+                    title = playing.show.orEmpty(),
                     contentDescription = null,
-                    modifier = Modifier.size(width = POSTER_WIDTH, height = BAR_HEIGHT),
+                    // The initials in place of a poster are decoration.
+                    modifier = Modifier.size(width = POSTER_WIDTH, height = BAR_HEIGHT).clearAndSetSemantics {},
+                    fitInitials = true,
                 )
             }
             // Read as one: where the bar opens something, as that button.
@@ -241,16 +251,20 @@ private fun DevicesBar(
                 Icon(Lucide.MonitorSmartphone, contentDescription = null, tint = ChinoCloudBlue, modifier = Modifier.size(22.dp))
             }
             val press = if (row.press == "play") PLAY else PAUSE
-            BarButton(name = press, onClick = onPress, enabled = row.pressable && !pressing) {
-                if (pressing) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = ChinoCloudBlue, strokeWidth = 2.dp)
-                } else {
-                    Icon(
-                        if (press == PLAY) Lucide.PlayFilled else Lucide.PauseFilled,
-                        contentDescription = null,
-                        tint = ChinoFg,
-                        modifier = Modifier.size(22.dp).alpha(if (row.pressable) 1f else OFF_ALPHA),
-                    )
+            // A button of this device for this press alone: a tap begun on
+            // it asks nothing of another the bar turned to meanwhile.
+            key(row.key, row.press) {
+                BarButton(name = press, onClick = onPress, enabled = row.pressable && !pressing) {
+                    if (pressing) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = ChinoCloudBlue, strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            if (press == PLAY) Lucide.PlayFilled else Lucide.PauseFilled,
+                            contentDescription = null,
+                            tint = ChinoFg,
+                            modifier = Modifier.size(22.dp).alpha(if (row.pressable) 1f else OFF_ALPHA),
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.width(4.dp))
@@ -273,7 +287,7 @@ private fun BarButton(name: String, onClick: () -> Unit, enabled: Boolean = true
 
 /**
  * The list of devices (figures 14.12 and 14.13), a sheet at the foot of what
- * it lies over: this device first, then the others by name. A row that plays
+ * it lies over: this device first, then the bar's, then the others by name. A row that plays
  * another title turns the bar to it; no other row is a button (moving and
  * starting are 14.C25). Nothing while it is closed.
  */
@@ -290,6 +304,8 @@ internal fun DevicesList(padNavigationBar: Boolean) {
         // Held sideways, the heading and the rows are lower.
         val low = maxHeight < LOW
         val rowHeight = if (low) LOW_ROW_HEIGHT else ROW_HEIGHT
+        // What a device does wraps before it takes the device's name's room.
+        val stateWidth = maxWidth / 2
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -331,18 +347,24 @@ internal fun DevicesList(padNavigationBar: Boolean) {
                     icon = if (tablet) Lucide.Tablet else Lucide.Smartphone,
                     name = if (tablet) THIS_TABLET else THIS_PHONE,
                     height = rowHeight,
+                    stateWidth = stateWidth,
                 )
                 state.rows.forEach { row ->
                     val inBar = row.key == state.bar?.key
-                    DeviceLine(
-                        icon = iconOf(row.kind),
-                        name = deviceName(row.name),
-                        height = rowHeight,
-                        title = row.playing?.title,
-                        state = stateWord(row),
-                        inBar = inBar,
-                        onClick = if (row.playing != null && !inBar) ({ container.deviceBar.choose(row.key) }) else null,
-                    )
+                    // The bar's row moves up as the bar turns: a tap begun on
+                    // a row chooses no other.
+                    key(row.key) {
+                        DeviceLine(
+                            icon = iconOf(row.kind),
+                            name = deviceName(row.name),
+                            height = rowHeight,
+                            stateWidth = stateWidth,
+                            title = row.playing?.title,
+                            state = stateWord(row),
+                            inBar = inBar,
+                            onClick = if (row.playing != null && !inBar) ({ container.deviceBar.choose(row.key) }) else null,
+                        )
+                    }
                 }
             }
         }
@@ -354,6 +376,7 @@ private fun DeviceLine(
     icon: ImageVector,
     name: String,
     height: Dp,
+    stateWidth: Dp,
     title: String? = null,
     state: String? = null,
     inBar: Boolean = false,
@@ -363,7 +386,13 @@ private fun DeviceLine(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .drawBehind { if (inBar) drawRect(mark, size = Size(MARK.toPx(), size.height)) }
+            // At the line's start: on the right where the language runs so.
+            .drawBehind {
+                if (inBar) {
+                    val start = if (layoutDirection == LayoutDirection.Rtl) size.width - MARK.toPx() else 0f
+                    drawRect(mark, topLeft = Offset(start, 0f), size = Size(MARK.toPx(), size.height))
+                }
+            }
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .semantics(mergeDescendants = true) { if (inBar) selected = true }
             .heightIn(min = height)
@@ -371,11 +400,20 @@ private fun DeviceLine(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = if (inBar) ChinoCloudBlue else ChinoFg2, modifier = Modifier.size(24.dp))
-        Column(modifier = Modifier.weight(1f).padding(horizontal = 14.dp)) {
+        Column(modifier = Modifier.weight(1f).padding(start = 14.dp, end = 8.dp)) {
             Text(text = name, color = if (inBar) ChinoCloudBlue else ChinoFg, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             title?.let { Text(text = it, color = ChinoMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
-        state?.let { Text(text = it, color = if (inBar) ChinoCloudBlue else ChinoMuted, fontSize = 13.sp, style = ChinoMono, maxLines = 1) }
+        state?.let {
+            Text(
+                text = it,
+                color = if (inBar) ChinoCloudBlue else ChinoMuted,
+                fontSize = 13.sp,
+                style = ChinoMono,
+                textAlign = TextAlign.End,
+                modifier = Modifier.widthIn(max = stateWidth),
+            )
+        }
     }
 }
 
@@ -390,6 +428,9 @@ private fun iconOf(kind: String): ImageVector = when (kind) {
 /** A link's token: the app's images are signed anew as they are fetched
  *  (ui/theme/SignedImages.kt). */
 private const val SIGNED_AS_FETCHED = "now"
+
+/** The filled part of the bar's line, for tests. */
+internal const val DEVICES_LINE_TAG = "devices-line"
 
 private const val PROGRESS_TICK_MS = 1_000L
 private const val OFF_ALPHA = 0.45f

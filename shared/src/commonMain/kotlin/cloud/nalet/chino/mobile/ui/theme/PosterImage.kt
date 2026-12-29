@@ -3,6 +3,7 @@ package cloud.nalet.chino.mobile.ui.theme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -10,12 +11,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
 
@@ -42,9 +45,11 @@ fun PosterImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    /** The placeholder's initials as large as fit a small slot. */
+    fitInitials: Boolean = false,
 ) {
     if (model.isNullOrBlank()) {
-        ArtworkPlaceholder(title = title, modifier = modifier)
+        ArtworkPlaceholder(title = title, modifier = modifier, fitInitials = fitInitials)
         return
     }
     SubcomposeAsyncImage(
@@ -54,7 +59,7 @@ fun PosterImage(
         modifier = modifier,
         // Un-enriched items 404 here — swap in the DS placeholder rather than
         // Coil's empty box. loading/success fall through to the normal image.
-        error = { ArtworkPlaceholder(title = title, modifier = Modifier.fillMaxSize()) },
+        error = { ArtworkPlaceholder(title = title, modifier = Modifier.fillMaxSize(), fitInitials = fitInitials) },
     )
 }
 
@@ -68,6 +73,7 @@ fun PosterImage(
 fun ArtworkPlaceholder(
     title: String?,
     modifier: Modifier = Modifier,
+    fitInitials: Boolean = false,
 ) {
     Box(
         modifier = modifier
@@ -78,7 +84,9 @@ fun ArtworkPlaceholder(
         contentAlignment = Alignment.Center,
     ) {
         val initials = posterInitialsOf(title)
-        if (initials == null) {
+        if (fitInitials) {
+            FittedInitials(initials)
+        } else if (initials == null) {
             // Generic / untitled — `>c` brand mark (cloud-blue chevron + grey c).
             Text(
                 text = chinoGlyph(),
@@ -97,6 +105,32 @@ fun ArtworkPlaceholder(
         }
     }
 }
+
+/** The initials, or the `>c` mark, as large as fit the slot, whatever the
+ *  system's text size: they stand in for a picture. */
+@Composable
+private fun FittedInitials(initials: String?) {
+    BoxWithConstraints(contentAlignment = Alignment.Center) {
+        val letters = initials?.length ?: 2
+        val wide = (maxWidth - INITIALS_MARGIN * 2) / (MONO_ADVANCE * letters)
+        // One letter is held by the slot's height.
+        val size = with(LocalDensity.current) { minOf(wide, maxHeight / 2).toSp() }
+        Text(
+            text = initials?.let(::AnnotatedString) ?: chinoGlyph(),
+            fontFamily = ChinoMonoFamily(),
+            fontWeight = FontWeight.Bold,
+            fontSize = size,
+            lineHeight = 1.2.em,
+            color = ChinoDim,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+/** A letter of the mono face is this wide for its size. */
+private const val MONO_ADVANCE = 0.6f
+private val INITIALS_MARGIN = 3.dp
 
 /** `>c` brand mark — cloud-blue chevron + wordmark-grey c, JetBrains Mono.
  *  Mirrors the shell [cloud.nalet.chino.mobile.ui.shell.LogoMark] glyph so the
