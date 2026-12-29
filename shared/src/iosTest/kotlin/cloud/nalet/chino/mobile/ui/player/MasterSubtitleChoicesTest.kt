@@ -25,7 +25,8 @@ class MasterSubtitleChoicesTest {
             listOf(
                 "English",
                 "German",
-                "German · foreign-language parts only",
+                // The foreign-language parts: no words of their own.
+                "German",
                 "English · for deaf and hard of hearing",
                 "Chinese (Simplified) · for deaf and hard of hearing",
             ),
@@ -62,8 +63,14 @@ class MasterSubtitleChoicesTest {
     fun whereNoneWouldComeOnTheForcedRenditionInTheAudiosLanguage() {
         val choices = masterSubtitleChoices(renditions)
         // German audio, subtitles off in Settings: the forced German one.
-        val forced = "German · foreign-language parts only"
-        assertEquals(forced, autoSubtitleChoice(choices, audioLang = "de", subtitlePref = "off")?.label)
-        assertEquals(forced, autoSubtitleChoice(choices, audioLang = "ger", subtitlePref = "de")?.label)
+        assertEquals(2, masterSubtitleIndex(autoSubtitleChoice(choices, audioLang = "de", subtitlePref = "off")?.id))
+        assertEquals(2, masterSubtitleIndex(autoSubtitleChoice(choices, audioLang = "ger", subtitlePref = "de")?.id))
+    }
+
+    @Test
+    fun theForeignLanguagePartsAreNoRowByTheFlagOrByTheName() {
+        val choices = masterSubtitleChoices(renditions + SubtitleRendition(index = 5, name = "English (Forced)", language = "en", forced = false))
+        assertEquals(listOf(0, 1, 3, 4), listedSubtitles(choices).map { masterSubtitleIndex(it.id) })
+        assertEquals(5, masterSubtitleIndex(autoSubtitleChoice(choices, audioLang = "en", subtitlePref = "off")?.id))
     }
 }

@@ -40,7 +40,8 @@ class SubtitleChoicesTest {
                 "s-de" to "German · for deaf and hard of hearing",
                 "s-it" to "Italian",
                 "emb-3" to "German",
-                "emb-4" to "French · foreign-language parts only",
+                // The foreign-language parts, apart from the listed ones.
+                "emb-4" to "French",
             ),
             choices.map { it.id to it.label },
         )
@@ -96,10 +97,7 @@ class SubtitleChoicesTest {
             "tok",
         )
         assertEquals(listOf(false, true, true), forced.map { it.forced })
-        assertEquals(
-            listOf("English", "English · foreign-language parts only", "German · foreign-language parts only"),
-            forced.map { it.label },
-        )
+        assertEquals(listOf("English", "English", "German"), forced.map { it.label })
     }
 
     @Test
@@ -137,7 +135,7 @@ class SubtitleChoicesTest {
         assertTrue(session.playerDecides("ger"))
         assertTrue(session.playerDecides("eng"))
         // The viewer's Off (or a track): theirs for the rest of the session.
-        session.viewerPicks()
+        session.viewerPicks(null)
         assertTrue(session.viewerPicked)
         assertFalse(session.playerDecides("ger"))
         assertFalse(session.playerDecides("eng"))
@@ -244,7 +242,93 @@ class SubtitleChoicesTest {
         // The menu names it so.
         val choice = buildSubtitleChoices("m1", listOf(sidecar("English (foreign parts only)")), emptyList(), apiBase, "tok", drawsPgs = true).single()
         assertTrue(choice.forced)
-        assertEquals("English · foreign-language parts only", choice.label)
+        assertEquals("English", choice.label)
+    }
+
+    // 12.C4: the foreign-language parts stand in no list and come on where no
+    // listed subtitle is on.
+    private fun sub(id: String, lang: String, label: String? = null, forced: Boolean = false, format: String = "webvtt") =
+        SidecarSubtitle(id = id, lang = lang, label = label, url = "", format = format, forced = forced)
+
+    private fun choicesOf(vararg subs: SidecarSubtitle) = buildSubtitleChoices("m1", subs.toList(), emptyList(), apiBase, "tok", drawsPgs = true)
+
+    private val film = choicesOf(
+        sub("en", "eng"),
+        sub("de", "ger"),
+        sub("en-parts", "eng", forced = true),
+        sub("de-parts", "ger", label = "Forced"),
+        sub("pt-parts", "pt", label = "SDH (foreign parts only)"),
+    )
+
+    private fun SubtitleSession.shows(audio: String?, choices: List<SubtitleChoice> = film) =
+        on(choices, choices, { it.id }, { it.lang }, { it.forced }, { it.kind == SubtitleKind.Text }, audio)
+
+    @Test
+    fun thePartsAreNoRowWhateverSaysATrackIsOne_12_C4() {
+        assertEquals(listOf("en", "de"), listedSubtitles(film).map { it.id })
+        // A title that has them alone lists nothing, and a label that denies
+        // being one is listed.
+        assertEquals(emptyList(), listedSubtitles(choicesOf(sub("p", "eng", forced = true))))
+        assertEquals(listOf("n"), listedSubtitles(choicesOf(sub("n", "eng", label = "Non-forced"))).map { it.id })
+        // Read alike, a listed one and the parts are two, each in its group.
+        assertEquals(listOf("English" to false, "German" to false, "English" to true), film.take(3).map { it.label to it.forced })
+    }
+
+    @Test
+    fun withNoListedSubtitleOnTheAudiosPartsAreAndFollowIt_12_C4() {
+        val session = SubtitleSession()
+        assertNull(session.handoffKey)
+        session.playerDecides("eng")
+        session.playerChose(null)
+        assertEquals("", session.handoffKey)
+        assertEquals("en-parts", session.shows("eng"))
+        assertEquals("de-parts", session.shows("deu"))
+        // None in the audio's language: nothing.
+        assertNull(session.shows("fre"))
+        // The language counts, not the region; an audio of none has no parts.
+        assertEquals("pt-parts", session.shows("pt-BR"))
+        assertNull(session.shows(null))
+        assertNull(session.shows("und"))
+    }
+
+    @Test
+    fun aListedSubtitleKeepsThePartsOffAndOffBringsThemBack_12_C4() {
+        val session = SubtitleSession()
+        session.viewerPicks("de")
+        assertEquals("de", session.shows("eng"))
+        assertEquals("de", session.handoffKey)
+        session.viewerPicks(null)
+        assertEquals("en-parts", session.shows("eng"))
+        assertEquals("de-parts", session.shows("ger"))
+        // The player's own choice changes nothing after the viewer's.
+        session.playerChose("en")
+        assertEquals("en-parts", session.shows("eng"))
+    }
+
+    @Test
+    fun aChosenSubtitleTheTitleNoLongerHasCountsAsNone_12_C4() {
+        val session = SubtitleSession()
+        session.viewerPicks("de")
+        assertEquals("en-parts", session.shows("eng", film.filter { it.id != "de" }))
+        // One that is now the parts is no listed one either.
+        session.viewerPicks("en-parts")
+        assertEquals("de-parts", session.shows("ger"))
+    }
+
+    @Test
+    fun thePartsInTheSettingsLanguageAreNotSubtitlesInIt_12_C4() {
+        val choices = choicesOf(sub("de-parts", "ger", forced = true), sub("en-parts", "eng", forced = true))
+        // German wanted, English audio, German has the parts alone.
+        assertEquals("en-parts", autoSubtitleChoice(choices, audioLang = "eng", subtitlePref = "ger")?.id)
+        assertNull(autoSubtitleChoice(choices.filter { it.id != "en-parts" }, audioLang = "eng", subtitlePref = "ger"))
+    }
+
+    @Test
+    fun theButtonNeedsAListedSubtitleOrASecondAudio_12_C4() {
+        assertFalse(hasSubtitlesButton(listedSubtitle = false, audioTracks = 1))
+        assertFalse(hasSubtitlesButton(listedSubtitle = false, audioTracks = 0))
+        assertTrue(hasSubtitlesButton(listedSubtitle = false, audioTracks = 2))
+        assertTrue(hasSubtitlesButton(listedSubtitle = true, audioTracks = 1))
     }
 
     @Test

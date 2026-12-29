@@ -325,19 +325,11 @@ data class SubtitleLabelInput(
     val lang: String?,
     /** The track's own title, from the catalog or the file, when it has one. */
     val title: String? = null,
-    /** Forced: only the lines in another language than the audio's. A title
-     *  that says so counts too. */
-    val forced: Boolean = false,
     /** For the deaf and hard of hearing, where the player knows it other than
      *  by the title (an HLS rendition's characteristics); a title that says
      *  so ([isSdhSubtitle]) counts too. */
     val sdh: Boolean = false,
 )
-
-/** What a forced subtitle is, after its language ("English · foreign-language
- *  parts only"): the lines a film shows in another language than its audio's,
- *  not the dialogue. */
-const val FORCED_SUBTITLE_KIND = "foreign-language parts only"
 
 /** What a subtitle for the deaf and hard of hearing is, after its language
  *  ("English · for deaf and hard of hearing"). */
@@ -885,15 +877,14 @@ private fun startsWord(text: String, words: String): Boolean {
  * as a code ("GB" on en-GB, "AT" on de-AT: "English GB" is "English (United
  * Kingdom)"), and the name it begins or ends with said once ("German AI"
  * and "AI German" are "German · AI") - or alone for a track tagged with no
- * language, else "Unknown"; then its kind in words - "foreign-language parts only" for a
- * forced one, "for deaf and hard of hearing" for one with sound described,
- * both in that order. A title that says the kind itself ("English SDH",
- * "[CC]", "German (forced)") says it once, in these words. chino-web's
- * subtitleLabel: the same track has the same name there.
+ * language, else "Unknown"; then "for deaf and hard of hearing" for one with
+ * sound described. A title that says it itself ("English SDH", "[CC]") says
+ * it once, in these words. The foreign-language parts have no words here:
+ * they stand in no list (change 12.C4), and a title's "forced" is dropped.
+ * chino-web's subtitleLabel: the same track has the same name there.
  */
 fun subtitleLabel(track: SubtitleLabelInput): String {
     val raw = track.title?.trim().orEmpty()
-    val forced = track.forced || saysForced(raw)
     val sdh = track.sdh || isSdhSubtitle(raw)
     val (lang, title) = readTitle(titleWithoutKind(raw), track.lang)
     val name = languageName(lang)
@@ -914,8 +905,7 @@ fun subtitleLabel(track: SubtitleLabelInput): String {
         !isAiSubtitle(title) && startsWord(name.lowercase(), lower) -> name
         else -> "$name · $title"
     }
-    val kinds = listOfNotNull(FORCED_SUBTITLE_KIND.takeIf { forced }, SDH_SUBTITLE_KIND.takeIf { sdh })
-    return (listOf(label) + kinds).joinToString(" · ")
+    return if (sdh) "$label · $SDH_SUBTITLE_KIND" else label
 }
 
 /** What a title says besides the language's [name] it begins or ends with,
@@ -1130,8 +1120,8 @@ private fun formRank(setting: String, tag: String): Int {
 
 /**
  * The track to switch on by default, or null: one in the language
- * [defaultSubtitleLang] names, a full one rather than a forced one - the
- * forced one where it is the only one in that language. A file's own default
+ * [defaultSubtitleLang] names, never a forced one: the foreign-language parts
+ * are not subtitles in that language (change 12.C4). A file's own default
  * flag counts for nothing. Within the language, the setting's script and
  * region first ([formRank]): a "zh-Hant" setting turns on "Chinese
  * (Traditional)" - or "Chinese (Taiwan)", "Chinese (Hong Kong SAR China)",
@@ -1155,9 +1145,8 @@ fun <T> defaultSubtitleTrack(
     val want = defaultSubtitleLang(audioLang, subtitlePref) ?: return null
     val setting = languageTag(subtitlePref)
     val tagOf = { t: T -> languageTag(tag(t)?.takeIf { it.isNotBlank() } ?: lang(t)) }
-    val inLang = tracks.filter { normalizeLang(tagOf(it)) == want }
-    val ranked = (0..3).flatMap { rank -> inLang.filter { formRank(setting, tagOf(it)) == rank } }
-    return ranked.firstOrNull { !forced(it) } ?: ranked.firstOrNull()
+    val inLang = tracks.filter { !forced(it) && normalizeLang(tagOf(it)) == want }
+    return (0..3).firstNotNullOfOrNull { rank -> inLang.firstOrNull { formRank(setting, tagOf(it)) == rank } }
 }
 
 /** The forced track in the language of the audio playing, or null — the one
@@ -1180,12 +1169,13 @@ fun <T> forcedSubtitleTrack(
 
 /**
  * The subtitle that comes on by itself, or null: the one [defaultSubtitleTrack]
- * picks — a full track in the Settings language, for audio playing in another
+ * picks — a listed track in the Settings language, for audio playing in another
  * language — else, where none would come on (the audio is in the subtitle
- * language, or subtitles are off in Settings), the forced
- * track in the audio's language ([forcedSubtitleTrack]), which is part of
- * the film rather than subtitles to read along. Asked again whenever the
- * audio's language changes, until the viewer picks ([SubtitleSession]).
+ * language, subtitles are off in Settings, or the title has only the parts in
+ * that language), the forced track in the audio's language
+ * ([forcedSubtitleTrack]), which is part of the film rather than subtitles to
+ * read along. The player takes the listed one only until the viewer picks
+ * ([SubtitleSession]); the parts it asks for whenever no listed one is on.
  * A setting's script or region is matched by [tag], the language the menu
  * lists a track by ([defaultSubtitleTrack]). chino-web's autoSubtitleTrack.
  */

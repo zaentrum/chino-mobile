@@ -107,7 +107,7 @@ fun buildSubtitleChoices(
     val choices = raw.map { r ->
         r to SubtitleChoice(
             id = r.id,
-            label = subtitleLabel(SubtitleLabelInput(r.lang, r.title, r.forced)),
+            label = subtitleLabel(SubtitleLabelInput(r.lang, r.title)),
             lang = normalizeLang(r.lang),
             url = artworkUrl(apiBase, r.path, streamToken) ?: r.path,
             kind = r.kind,
@@ -115,15 +115,28 @@ fun buildSubtitleChoices(
             available = r.available,
         )
     }
-    return distinctSubtitles(
-        choices,
-        label = { it.second.label },
-        tag = { subtitleLanguage(it.first.lang, it.first.title) },
-        own = { it.second.id.startsWith(EMBEDDED_SUBTITLE_PREFIX) },
-        picture = { it.second.kind != SubtitleKind.Text },
-        retag = { kept, twin -> kept.first.copy(lang = twin.first.lang) to kept.second.copy(lang = twin.second.lang) },
-    ).map { it.second }
+    // The listed tracks and the foreign-language parts read alike: each is
+    // shown once among its own.
+    val (parts, listed) = choices.partition { it.first.forced }
+    return listOf(listed, parts).flatMap { group ->
+        distinctSubtitles(
+            group,
+            label = { it.second.label },
+            tag = { subtitleLanguage(it.first.lang, it.first.title) },
+            own = { it.second.id.startsWith(EMBEDDED_SUBTITLE_PREFIX) },
+            picture = { it.second.kind != SubtitleKind.Text },
+            retag = { kept, twin -> kept.first.copy(lang = twin.first.lang) to kept.second.copy(lang = twin.second.lang) },
+        )
+    }.map { it.second }
 }
+
+/** The tracks a subtitles menu lists: all but the foreign-language parts,
+ *  which come on by themselves and stand in no list (change 12.C4). */
+fun listedSubtitles(choices: List<SubtitleChoice>): List<SubtitleChoice> = choices.filter { !it.forced }
+
+/** Whether a player has a button for its subtitles menu: it lists a track, or
+ *  there is another audio to hear beside "off". */
+fun hasSubtitlesButton(listedSubtitle: Boolean, audioTracks: Int): Boolean = listedSubtitle || audioTracks >= 2
 
 /** Whether a sidecar is a forced track: it says so (`forced`), or — from a
  *  server that does not pass the flag on — its label does in the words a
@@ -163,9 +176,11 @@ const val EMBEDDED_SUBTITLE_PREFIX = "emb-"
 /**
  * The subtitles menu under "off" (the design system's subtitles pattern):
  * [top], the languages that matter here, and [more], what "more languages"
- * opens - empty where there is nothing more to open.
+ * opens - empty where there is nothing more to open. [parts] are the
+ * foreign-language parts, which the menu never shows: what comes on where no
+ * listed track is on.
  */
-data class SubtitleMenu<T>(val top: List<T>, val more: List<T>)
+data class SubtitleMenu<T>(val top: List<T>, val more: List<T>, val parts: List<T> = emptyList())
 
 /**
  * The tracks that would read the same ([label]) once each, where the first
@@ -270,9 +285,12 @@ fun ownLanguages(preferred: String?, audio: String?, device: String?): List<Stri
  * name first and the others in alphabetical order, a name before the longer
  * ones it begins ("Chinese", "Chinese (Simplified)", "Chinese (Simplified) ·
  * AI", "Chinese (Traditional)", "Chinese (Traditional, Taiwan)"); within
- * a run plain first, then for deaf and hard of hearing, then foreign-language
- * parts only, then AI ([ai]: made by the platform), each in the file's order.
- * Tracks that read the same show once ([distinctSubtitles]).
+ * a run plain first, then for deaf and hard of hearing, then AI ([ai]: made by
+ * the platform), each in the file's order. Tracks that read the same show once
+ * ([distinctSubtitles]).
+ *
+ * The foreign-language parts ([forced]) are in neither: they are
+ * [SubtitleMenu.parts], each once among themselves, in the same runs.
  */
 fun <T> subtitleMenu(
     tracks: List<T>,
@@ -294,8 +312,9 @@ fun <T> subtitleMenu(
     picture: (T) -> Boolean = { false },
     retag: (kept: T, twin: T) -> T = { kept, _ -> kept },
 ): SubtitleMenu<T> {
-    val unique = distinctSubtitles(tracks, label, tag, on, own, picture, retag)
-    val rank = { t: T -> if (ai(t)) 3 else if (forced(t)) 2 else if (sdh(t)) 1 else 0 }
+    val (partTracks, listedTracks) = tracks.partition(forced)
+    val unique = distinctSubtitles(listedTracks, label, tag, on, own, picture, retag)
+    val rank = { t: T -> if (ai(t)) 2 else if (sdh(t)) 1 else 0 }
     // A language's tracks: a run per region or script, the bare name first,
     // the others by their names ([sortName]: "Chinese (Traditional)" before
     // "Chinese (Traditional, Taiwan)"); in a run by kind, then in the file's
@@ -336,7 +355,9 @@ fun <T> subtitleMenu(
     val more = groups.sortedWith { (a, x), (b, y) ->
         compareNames(if (a.isEmpty()) label(x.first()) else languageName(a), if (b.isEmpty()) label(y.first()) else languageName(b))
     }
-    return SubtitleMenu(top, more.flatMap { it.second })
+    val parts = distinctSubtitles(partTracks, label, tag, on, own, picture, retag)
+        .groupBy { normalizeLang(tag(it)) }.values.flatMap(::runs)
+    return SubtitleMenu(top, more.flatMap { it.second }, parts)
 }
 
 /**
@@ -406,13 +427,14 @@ fun autoSubtitleChoice(
 )
 
 /**
- * Who decides a playback's subtitles. The player, as it starts and again
+ * Who decides a playback's listed subtitle. The player, as it starts and again
  * whenever the audio's language changes ([autoSubtitleTrack]), until the
  * viewer picks in the subtitles menu; from then on the viewer, for the rest
- * of the session: an Off — a forced track turned off too — stays off
- * whatever the audio, and a track picked stays on. A switch between a
- * track's stereo and 5.1 renditions is no change of language and changes
- * nothing. chino-web's rule.
+ * of the session: an Off stays off whatever the audio, and a track picked
+ * stays on. Where no listed track is on - the viewer's Off or not - the
+ * foreign-language parts of the audio that plays are ([on], change 12.C4). A
+ * switch between a track's stereo and 5.1 renditions is no change of language
+ * and changes nothing. chino-web's rule.
  */
 class SubtitleSession {
     /** The viewer has picked in the subtitles menu: a track, or Off. */
@@ -434,10 +456,44 @@ class SubtitleSession {
         return true
     }
 
-    /** The viewer picked a track, or Off: theirs from now on. */
-    fun viewerPicks() {
-        viewerPicked = true
+    /** The listed subtitle on - the player's choice or the viewer's - by its
+     *  id; null for off. */
+    var chosen: String? = null
+        private set
+
+    /** The player's choice: the listed subtitle [id] on, or null for off. */
+    fun playerChose(id: String?) {
+        if (!viewerPicked) chosen = id
     }
+
+    /** The viewer picked [id] in the menu, or Off (null): theirs from now on. */
+    fun viewerPicks(id: String?) {
+        viewerPicked = true
+        chosen = id
+    }
+
+    /**
+     * The track that shows for audio playing in [audioLang], by its id; null
+     * for none. The listed one [chosen], where [tracks] still has it; else
+     * that audio's foreign-language parts among [parts], a text one before a
+     * picture one, else the first in their order ([forcedSubtitleTrack]). A
+     * chosen track the title no longer has counts as none.
+     */
+    fun <T> on(
+        tracks: List<T>,
+        parts: List<T>,
+        id: (T) -> String,
+        lang: (T) -> String?,
+        forced: (T) -> Boolean,
+        text: (T) -> Boolean,
+        audioLang: String?,
+    ): String? = chosen?.takeIf { c -> tracks.any { !forced(it) && id(it) == c } }
+        ?: forcedSubtitleTrack(parts, lang, forced, text, audioLang)?.let(id)
+
+    /** What casting is told the phone showed: the listed subtitle's id, "" for
+     *  none listed - the parts follow the TV's audio - and null while nothing
+     *  has decided. */
+    val handoffKey: String? get() = if (decidedFor == null && !viewerPicked) null else chosen.orEmpty()
 }
 
 /**

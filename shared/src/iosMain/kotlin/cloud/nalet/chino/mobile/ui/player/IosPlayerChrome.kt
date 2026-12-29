@@ -377,11 +377,16 @@ private fun MediaCluster(m: ChromeModel, a: ChromeActions) {
             onClick = { a.onTogglePopover(OpenPopover.AUDIO) },
         )
     }
-    ChromeButton(
-        icon = Lucide.Captions,
-        onClick = { a.onTogglePopover(OpenPopover.CAPTIONS) },
-        variant = if (m.activeSubtitleId != null || m.openPopover == OpenPopover.CAPTIONS) ChromeBtnVariant.Accent else ChromeBtnVariant.Neutral,
-    )
+    val listed = listedSubtitles(m.subtitles)
+    if (hasSubtitlesButton(listed.isNotEmpty(), m.audio.size)) {
+        // Accented for a listed subtitle alone: the parts showing are "off".
+        val on = listed.any { it.id == m.activeSubtitleId }
+        ChromeButton(
+            icon = Lucide.Captions,
+            onClick = { a.onTogglePopover(OpenPopover.CAPTIONS) },
+            variant = if (on || m.openPopover == OpenPopover.CAPTIONS) ChromeBtnVariant.Accent else ChromeBtnVariant.Neutral,
+        )
+    }
     ChromeButton(
         icon = Lucide.Gauge,
         onClick = { a.onTogglePopover(OpenPopover.SPEED) },
@@ -815,9 +820,11 @@ private fun AudioMenuCard(tracks: List<AudioChoice>, onSelect: (AudioChoice) -> 
     }
 }
 
-/** The captions menu: "off", then every track by language - one subtitle
- *  at a time; a title with none lists "off" alone. A track this player
- *  cannot draw (a picture format) is listed, greyed, with why. */
+/** The captions menu: "off", then every track by language but the
+ *  foreign-language parts - one subtitle at a time; a title with none lists
+ *  "off" alone. "off" is marked where no listed one is on, the parts showing
+ *  or not. A track this player cannot draw (a picture format) is listed,
+ *  greyed, with why. */
 @Composable
 private fun CaptionsMenuCard(
     tracks: List<SubtitleChoice>,
@@ -827,8 +834,9 @@ private fun CaptionsMenuCard(
 ) {
     MenuCard(width = 300.dp) {
         MenuHeader("subtitles")
-        MenuRow(text = "off", active = activeId == null, onClick = { onSelect(null) })
-        tracks.forEach { t ->
+        val listed = listedSubtitles(tracks)
+        MenuRow(text = "off", active = listed.none { it.id == activeId }, onClick = { onSelect(null) })
+        listed.forEach { t ->
             val selected = t.id == activeId
             MenuRow(
                 text = t.label,

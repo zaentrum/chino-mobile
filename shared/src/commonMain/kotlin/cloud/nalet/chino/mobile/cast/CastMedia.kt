@@ -358,15 +358,22 @@ private fun castImages(input: CastMediaInput, token: String): List<CastImage> {
  * (PGS, VobSub, DVB) has no place on the receiver and is left out.
  */
 fun castTextTracks(sidecars: List<SidecarSubtitle>, on: String? = null): List<CastTextTrack> {
-    val name = { s: SidecarSubtitle -> subtitleLabel(SubtitleLabelInput(s.lang, s.label, sidecarForced(s), isSdhSubtitle(s.label))) }
-    val text = distinctSubtitles(
-        sidecars.filter { it.id.isNotBlank() && it.url.isNotBlank() && subtitleKind(it.format) == SubtitleKind.Text },
-        label = name,
-        tag = { subtitleLanguage(it.lang, it.label) },
-        on = { it.id == on },
-        own = { it.id.startsWith(EMBEDDED_SUBTITLE_PREFIX) },
-        retag = { kept, twin -> kept.copy(lang = twin.lang) },
-    )
+    val name = { s: SidecarSubtitle -> subtitleLabel(SubtitleLabelInput(s.lang, s.label, isSdhSubtitle(s.label))) }
+    // The listed ones and the foreign-language parts read alike: each goes
+    // once among its own.
+    val (parts, listed) = sidecars
+        .filter { it.id.isNotBlank() && it.url.isNotBlank() && subtitleKind(it.format) == SubtitleKind.Text }
+        .partition(::sidecarForced)
+    val text = listOf(listed, parts).flatMap { group ->
+        distinctSubtitles(
+            group,
+            label = name,
+            tag = { subtitleLanguage(it.lang, it.label) },
+            on = { it.id == on },
+            own = { it.id.startsWith(EMBEDDED_SUBTITLE_PREFIX) },
+            retag = { kept, twin -> kept.copy(lang = twin.lang) },
+        )
+    }
     return text.mapIndexed { i, s ->
         CastTextTrack(
             id = CAST_TEXT_TRACK_FIRST_ID + i,

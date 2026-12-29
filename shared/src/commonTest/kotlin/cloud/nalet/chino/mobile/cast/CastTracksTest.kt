@@ -5,7 +5,9 @@ import cloud.nalet.chino.mobile.ui.player.MasterSubtitle
 import cloud.nalet.chino.mobile.ui.player.parseHlsMaster
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** Which audio and which subtitle the TV plays, of the tracks it lists once
  *  it has loaded the title. */
@@ -73,18 +75,61 @@ class CastTracksTest {
         // The English sidecar was not side-loaded: the master carries it.
         val english = wish(audio = "eng", subtitle = CastSubtitleStart.Sidecar("s1", "eng", forced = false))
         assertEquals(masterEn, castTrackPicks(tracks, listOf(2), english).text)
-        val forced = wish(audio = "eng", subtitle = CastSubtitleStart.Sidecar("s4", "eng", forced = true))
-        assertEquals(masterEnForced, castTrackPicks(tracks, listOf(2), forced).text)
-        assertNull(castTrackPicks(tracks, listOf(2), wish(audio = "eng", subtitle = CastSubtitleStart.Off)).text)
+        // Off leaves the foreign-language parts of the audio.
+        assertEquals(masterEnForced, castTrackPicks(tracks, listOf(2), wish(audio = "eng", subtitle = CastSubtitleStart.Off)).text)
+        assertNull(castTrackPicks(tracks, listOf(4), wish(audio = "jpn", subtitle = CastSubtitleStart.Off)).text)
     }
 
     @Test
     fun nothingIsSentWhereTheTracksAreOnAlready() {
         assertNull(castActiveTracks(tracks, active = listOf(1, 2, 6), wish(audio = "eng")))
-        // Off, and none on: nothing either.
-        assertNull(castActiveTracks(tracks, active = listOf(1, 2), wish(audio = "eng", subtitle = CastSubtitleStart.Off)))
-        // A subtitle on that should be off: off, the video and audio kept.
-        assertEquals(listOf(1L, 2L), castActiveTracks(tracks, active = listOf(1, 2, 5), wish(audio = "eng", subtitle = CastSubtitleStart.Off)))
+        // Off with the parts on already: nothing either.
+        assertNull(castActiveTracks(tracks, active = listOf(1, 2, 6), wish(audio = "eng", subtitle = CastSubtitleStart.Off)))
+        // A subtitle on that should be off: the parts, the video and audio kept.
+        assertEquals(listOf(1L, 2L, 6L), castActiveTracks(tracks, active = listOf(1, 2, 5), wish(audio = "eng", subtitle = CastSubtitleStart.Off)))
+    }
+
+    @Test
+    fun aPickTheTvHasNoTrackForCountsAsNoneThePartsAre() {
+        val gone = wish(audio = "eng", subtitle = CastSubtitleStart.Sidecar("s9", "fre", forced = false))
+        assertEquals(masterEnForced, castTrackPicks(tracks, listOf(2), gone).text)
+    }
+
+    @Test
+    fun thePartsTheLoadTurnedOnForAnotherAudioDoNotStay() {
+        val ours = listOf(
+            TvTrack(2, TvTrackType.Audio, "en", "English"),
+            TvTrack(3, TvTrackType.Audio, "de", "German"),
+            TvTrack(1000, TvTrackType.Text, "en", "English", forced = true, sidecarId = "s1"),
+            TvTrack(1001, TvTrackType.Text, "de", "German", forced = true, sidecarId = "s2"),
+        )
+        // German audio is asked for, the English parts came with the load.
+        assertEquals(listOf(3L, 1001L), castActiveTracks(ours, active = listOf(2, 1000), wish(audio = "deu")))
+        assertEquals(listOf(3L, 1001L), castActiveTracks(ours, active = listOf(2, 1000), wish(audio = "deu", subtitle = CastSubtitleStart.Off)))
+    }
+
+    @Test
+    fun onTheTvThePartsAreOnWhereNoListedSubtitleIsAndFollowTheAudio() {
+        // None on - "none" picked in the TV's chooser: the audio's parts.
+        assertEquals(listOf(1L, 2L, 6L), castPartsTracks(tracks, active = listOf(1, 2)))
+        // A listed one on: it alone, the parts go.
+        assertNull(castPartsTracks(tracks, active = listOf(1, 2, 5)))
+        assertEquals(listOf(1L, 2L, 1000L), castPartsTracks(tracks, active = listOf(1, 2, 6, 1000)))
+        // Japanese audio has no parts: nothing.
+        assertEquals(listOf(1L, 4L), castPartsTracks(tracks, active = listOf(1, 4, 6)))
+        // And back to English: its parts.
+        assertEquals(listOf(1L, 2L, 6L), castPartsTracks(tracks, active = listOf(1, 2)))
+        assertNull(castPartsTracks(tracks, active = listOf(1, 2, 6)))
+    }
+
+    @Test
+    fun theTvsChooserHasAChoiceForAListedSubtitleOrASecondAudio() {
+        val parts = TvTrack(6, TvTrackType.Text, "en", "English", forced = true)
+        assertFalse(castHasChoice(listOf(video, enStereo, parts)))
+        assertTrue(castHasChoice(listOf(video, enStereo, ja, parts)))
+        assertTrue(castHasChoice(listOf(video, enStereo, masterEn)))
+        assertEquals(listOf(1L, 2L), castChooserActive(tracks, listOf(1, 2, 6)))
+        assertEquals(listOf(1L, 2L, 5L), castChooserActive(tracks, listOf(1, 2, 5)))
     }
 
     @Test
@@ -214,17 +259,16 @@ class CastTracksTest {
             TvTrack(7, TvTrackType.Text, "en", "English · SDH", sdh = true),
             TvTrack(8, TvTrackType.Text, "zh-Hans", null),
             // One the phone side-loaded: named by the phone already.
-            TvTrack(1001, TvTrackType.Text, "de", "German · foreign-language parts only", forced = true, sidecarId = "s4"),
+            TvTrack(1001, TvTrackType.Text, "de", "German", forced = true, sidecarId = "s4"),
         )
+        // The foreign-language parts get no name, on or not: no row of theirs.
         assertEquals(
             mapOf(
                 5L to "English",
-                6L to "English · foreign-language parts only",
                 7L to "English · for deaf and hard of hearing",
                 8L to "Chinese (Simplified)",
-                1001L to "German · foreign-language parts only",
             ),
-            tvSubtitleNames(tv),
+            tvSubtitleNames(tv, active = listOf(6L)),
         )
     }
 

@@ -8,7 +8,7 @@ import kotlin.test.assertNull
 /** chino-web's languages.test.ts cases - codes as one language, the menu's
  *  labels, and when subtitles come on by themselves - and the subtitle
  *  labels' kind in words: "English · for deaf and hard of hearing",
- *  "English · foreign-language parts only". */
+ *  "English". */
 class LanguagesTest {
     @Test
     fun codesInEverySpellingTheLibraryUsesAreOneLanguage() {
@@ -93,20 +93,20 @@ class LanguagesTest {
     }
 
     @Test
-    fun theKindInWordsAfterTheLanguageForcedFirst() {
+    fun theKindInWordsAfterTheLanguageTheForeignLanguagePartsHaveNone() {
         assertEquals(
             listOf(
                 "English · for deaf and hard of hearing",
-                "English · foreign-language parts only",
-                "English · foreign-language parts only · for deaf and hard of hearing",
-                "Chinese (Simplified) · foreign-language parts only",
+                "English",
+                "English · for deaf and hard of hearing",
+                "Chinese (Simplified)",
             ),
             subtitleLabels(
                 listOf(
                     SubtitleLabelInput("eng", sdh = true),
-                    SubtitleLabelInput("eng", forced = true),
-                    SubtitleLabelInput("eng", forced = true, sdh = true),
-                    SubtitleLabelInput("zh-Hans", forced = true),
+                    SubtitleLabelInput("eng", title = "Forced"),
+                    SubtitleLabelInput("eng", title = "Forced, SDH"),
+                    SubtitleLabelInput("zh-Hans", title = "foreign parts only"),
                 ),
             ),
         )
@@ -115,13 +115,13 @@ class LanguagesTest {
     @Test
     fun bothTracksOfALanguageEachWithItsKind() {
         assertEquals(
-            listOf("English", "English · for deaf and hard of hearing", "German", "German · foreign-language parts only"),
+            listOf("English", "English · for deaf and hard of hearing", "German", "German"),
             subtitleLabels(
                 listOf(
                     SubtitleLabelInput("eng", title = "English"),
                     SubtitleLabelInput("eng", title = "English SDH"),
                     SubtitleLabelInput("ger"),
-                    SubtitleLabelInput("ger", title = "German (forced)", forced = true),
+                    SubtitleLabelInput("ger", title = "German (forced)"),
                 ),
             ),
         )
@@ -130,8 +130,8 @@ class LanguagesTest {
     @Test
     fun aLabelThatSaysTheKindItselfSaysItOnceInTheseWords() {
         val sdh = "English · for deaf and hard of hearing"
-        val forced = "English · foreign-language parts only"
-        val both = "English · foreign-language parts only · for deaf and hard of hearing"
+        val forced = "English"
+        val both = "English · for deaf and hard of hearing"
         val cases = mapOf(
             "English SDH" to sdh,
             "SDH" to sdh,
@@ -203,7 +203,7 @@ class LanguagesTest {
         assertEquals("Portuguese (Brazil)", subtitleLabel(SubtitleLabelInput("pt-br", "Português")))
         assertEquals("Spanish", subtitleLabel(SubtitleLabelInput("spa", "Español")))
         assertEquals("Japanese", subtitleLabel(SubtitleLabelInput("ja", "日本語")))
-        assertEquals("German · foreign-language parts only", subtitleLabel(SubtitleLabelInput("de", "Deutsch (Forced)")))
+        assertEquals("German", subtitleLabel(SubtitleLabelInput("de", "Deutsch (Forced)")))
         // Another language's own name is something else.
         assertEquals("German · Español", subtitleLabel(SubtitleLabelInput("de", "Español")))
     }
@@ -216,7 +216,7 @@ class LanguagesTest {
                 // The name again before what the title adds: said once.
                 "English · Commentary",
                 "English · Commentary · for deaf and hard of hearing",
-                "German · Signs & Songs · foreign-language parts only",
+                "German · Signs & Songs",
                 // "English" on a British English track: the name says it.
                 "English (United Kingdom)",
                 // A made track's label, its script in the name already.
@@ -227,7 +227,7 @@ class LanguagesTest {
                     SubtitleLabelInput("eng", title = "Commentary"),
                     SubtitleLabelInput("eng", title = "English Commentary"),
                     SubtitleLabelInput("eng", title = "Commentary (SDH)"),
-                    SubtitleLabelInput("ger", title = "Signs & Songs", forced = true),
+                    SubtitleLabelInput("ger", title = "Signs & Songs"),
                     SubtitleLabelInput("en-GB", title = "English"),
                     SubtitleLabelInput("zh-Hans", title = "Chinese (Simplified) · Converted"),
                 ),
@@ -244,8 +244,8 @@ class LanguagesTest {
                 "English",
                 "English · for deaf and hard of hearing",
                 "English · for deaf and hard of hearing",
-                "German · foreign-language parts only",
-                "German · foreign-language parts only",
+                "German",
+                "German",
                 "Unknown",
             ),
             subtitleLabels(
@@ -256,8 +256,8 @@ class LanguagesTest {
                     SubtitleLabelInput("eng", title = "English (2)"),
                     SubtitleLabelInput("eng", title = "SDH"),
                     SubtitleLabelInput("eng", title = "English · SDH (2)"),
-                    SubtitleLabelInput("ger", forced = true),
-                    SubtitleLabelInput("ger", title = "Forced", forced = true),
+                    SubtitleLabelInput("ger"),
+                    SubtitleLabelInput("ger", title = "Forced"),
                     SubtitleLabelInput("und"),
                 ),
             ),
@@ -273,7 +273,7 @@ class LanguagesTest {
                 "No dialogue · Signs",
                 "Signs & Songs",
                 "Unknown",
-                "Unknown · foreign-language parts only",
+                "Unknown",
                 "Unknown",
             ),
             subtitleLabels(
@@ -283,7 +283,7 @@ class LanguagesTest {
                     SubtitleLabelInput("zxx", title = "Signs"),
                     SubtitleLabelInput("und", title = "Signs & Songs"),
                     SubtitleLabelInput("und", title = "und"),
-                    SubtitleLabelInput("", title = "Forced", forced = true),
+                    SubtitleLabelInput("", title = "Forced"),
                     SubtitleLabelInput("und"),
                 ),
             ),
@@ -481,7 +481,8 @@ class LanguagesTest {
             Track("en", "en"),
         )
         assertEquals("en", pick(tracks, audio = "fre", pref = "eng"))
-        assertEquals("en-forced", pick(tracks.take(2), audio = "fre", pref = "eng"))
+        // The foreign-language parts alone are not subtitles in the language.
+        assertNull(pick(tracks.take(2), audio = "fre", pref = "eng"))
         // English audio: off, although German is flagged default in the file.
         assertNull(pick(tracks, audio = "eng", pref = "eng"))
         // No track in the chosen language: off, not some other language.
@@ -542,7 +543,7 @@ class LanguagesTest {
         // forced one.
         val forced = listOf(Tagged("hant", "zh-Hant", forced = true), Tagged("hans", "zh-Hans"))
         assertEquals("hans", pickTagged(forced, audio = "eng", pref = "zh-Hant"))
-        assertEquals("hant", pickTagged(forced.take(1), audio = "eng", pref = "zh-Hant"))
+        assertNull(pickTagged(forced.take(1), audio = "eng", pref = "zh-Hant"))
         // The script a region writes, as Settings reads a phone's language.
         assertEquals(listOf("Hant", "Hant", "Hant", "Hans", "Hans", "Hans", "", "Hans", "", ""), listOf("zh-TW", "zh-HK", "zh-MO", "zh-CN", "zh-SG", "zh-MY", "chi", "zh-Hans-TW", "pt-BR", "").map(::scriptFor))
     }

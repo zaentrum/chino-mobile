@@ -14,14 +14,14 @@ import kotlin.test.assertNotEquals
  * language are not here.
  */
 class SubtitleNamesTest {
-    private fun name(lang: String?, title: String? = null, forced: Boolean = false, sdh: Boolean = false) =
-        subtitleLabel(SubtitleLabelInput(lang, title, forced, sdh))
+    private fun name(lang: String?, title: String? = null, sdh: Boolean = false) =
+        subtitleLabel(SubtitleLabelInput(lang, title, sdh))
 
     private fun assertNames(cases: List<Pair<SubtitleLabelInput, String>>) {
         for ((input, expected) in cases) assertEquals(expected, subtitleLabel(input), input.toString())
     }
 
-    private fun t(lang: String?, title: String? = null, forced: Boolean = false, sdh: Boolean = false) = SubtitleLabelInput(lang, title, forced, sdh)
+    private fun t(lang: String?, title: String? = null, sdh: Boolean = false) = SubtitleLabelInput(lang, title, sdh)
 
     @Test
     fun languagesByName() {
@@ -78,13 +78,13 @@ class SubtitleNamesTest {
     }
 
     @Test
-    fun theKindInWordsAfterTheLanguageForcedFirst() {
+    fun theKindInWordsAfterTheLanguageTheForeignLanguagePartsHaveNone() {
         assertNames(
             listOf(
                 t("eng", sdh = true) to "English · for deaf and hard of hearing",
-                t("eng", forced = true) to "English · foreign-language parts only",
-                t("eng", forced = true, sdh = true) to "English · foreign-language parts only · for deaf and hard of hearing",
-                t("zh-Hans", forced = true) to "Chinese (Simplified) · foreign-language parts only",
+                t("eng", "Forced") to "English",
+                t("eng", "Forced, SDH") to "English · for deaf and hard of hearing",
+                t("zh-Hans", "foreign parts only") to "Chinese (Simplified)",
             ),
         )
     }
@@ -96,7 +96,7 @@ class SubtitleNamesTest {
                 t("eng", "English") to "English",
                 t("eng", "English SDH") to "English · for deaf and hard of hearing",
                 t("ger") to "German",
-                t("ger", "German (forced)", forced = true) to "German · foreign-language parts only",
+                t("ger", "German (forced)") to "German",
             ),
         )
     }
@@ -104,8 +104,8 @@ class SubtitleNamesTest {
     @Test
     fun aTitleThatSaysTheKindItselfSaysItOnceInTheseWords() {
         val sdh = "English · for deaf and hard of hearing"
-        val forced = "English · foreign-language parts only"
-        val both = "English · foreign-language parts only · for deaf and hard of hearing"
+        val forced = "English"
+        val both = "English · for deaf and hard of hearing"
         val cases = listOf(
             "English SDH" to sdh, "SDH" to sdh, "English [CC]" to sdh, "[CC]" to sdh,
             "English (Closed Captions)" to sdh, "English - Hearing Impaired" to sdh,
@@ -156,7 +156,7 @@ class SubtitleNamesTest {
                 t("ja", "日本語") to "Japanese",
                 // Named in a third language: still only the language.
                 t("ger", "Allemand") to "German",
-                t("de", "Deutsch (Forced)") to "German · foreign-language parts only",
+                t("de", "Deutsch (Forced)") to "German",
                 t("de", "Deutsch · Kommentar") to "German · Kommentar",
                 // Another language's own name is something else.
                 t("de", "Español") to "German · Español",
@@ -263,7 +263,7 @@ class SubtitleNamesTest {
                 // A region among other words is a word.
                 t("fre", "Canada Commentaire") to "French · Canada Commentaire",
                 // With the kind: once, after.
-                t("spa", "Español (Latinoamérica) (Forced)") to "Spanish (Latin America) · foreign-language parts only",
+                t("spa", "Español (Latinoamérica) (Forced)") to "Spanish (Latin America)",
             ),
         )
     }
@@ -303,7 +303,7 @@ class SubtitleNamesTest {
                 Row("ger", "German (Austrian)", "German (Austria)", "de-AT"),
                 Row("por", "Brazilian", "Portuguese (Brazil)", "pt-BR"),
                 Row("por", "Portuguese - Brazilian", "Portuguese (Brazil)", "pt-BR"),
-                Row("spa", "Spanish (Latin American) (Forced)", "Spanish (Latin America) · foreign-language parts only", "es-419"),
+                Row("spa", "Spanish (Latin American) (Forced)", "Spanish (Latin America)", "es-419"),
                 // chino-stream's own label for such a track.
                 Row("por", "Portuguese · Brazilian", "Portuguese (Brazil)", "pt-BR"),
             ),
@@ -335,7 +335,7 @@ class SubtitleNamesTest {
                 Row("eng", "en-GB", "English (United Kingdom)", "en-GB"),
                 // In brackets after the language's name, and with the kind.
                 Row("por", "Português (PT-BR)", "Portuguese (Brazil)", "pt-BR"),
-                Row("por", "PT-BR (Forced)", "Portuguese (Brazil) · foreign-language parts only", "pt-BR"),
+                Row("por", "PT-BR (Forced)", "Portuguese (Brazil)", "pt-BR"),
                 // The tag's own again says nothing more; a code alone is the language.
                 Row("pt-BR", "PT-BR", "Portuguese (Brazil)", "pt-BR"),
                 Row("por", "pt", "Portuguese", "pt"),
@@ -366,7 +366,7 @@ class SubtitleNamesTest {
                 Row("fre", "Français (CA)", "French (Canada)", "fr-CA"),
                 Row("ger", "Deutsch (CH)", "German (Switzerland)", "de-CH"),
                 Row("chi", "中文（TW）", "Chinese (Taiwan)", "zh-TW"),
-                Row("spa", "Español (419) (Forced)", "Spanish (Latin America) · foreign-language parts only", "es-419"),
+                Row("spa", "Español (419) (Forced)", "Spanish (Latin America)", "es-419"),
             ),
         )
         assertNames(
@@ -392,7 +392,7 @@ class SubtitleNamesTest {
                 t("en-GB", "GB") to "English (United Kingdom)",
                 t("de-AT", "AT") to "German (Austria)",
                 t("es-419", "419") to "Spanish (Latin America)",
-                t("de-AT", "AT (Forced)") to "German (Austria) · foreign-language parts only",
+                t("de-AT", "AT (Forced)") to "German (Austria)",
                 // Beside the name too, in any language: the code goes with it.
                 t("en-GB", "English GB") to "English (United Kingdom)",
                 t("de-AT", "German AT") to "German (Austria)",
@@ -426,7 +426,7 @@ class SubtitleNamesTest {
                 "English · Commentary",
                 "English · Commentary",
                 "English · Commentary · for deaf and hard of hearing",
-                "German · Signs & Songs · foreign-language parts only",
+                "German · Signs & Songs",
                 "English (United Kingdom)",
                 "Chinese (Simplified) · Converted",
             ),
@@ -435,7 +435,7 @@ class SubtitleNamesTest {
                     t("eng", "Commentary"),
                     t("eng", "English Commentary"),
                     t("eng", "Commentary (SDH)"),
-                    t("ger", "Signs & Songs", forced = true),
+                    t("ger", "Signs & Songs"),
                     // "English" on a British English track: the name says it.
                     t("en-GB", "English"),
                     // A made track's label, its script in the name already.
@@ -485,8 +485,8 @@ class SubtitleNamesTest {
                 "English",
                 "English · for deaf and hard of hearing",
                 "English · for deaf and hard of hearing",
-                "German · foreign-language parts only",
-                "German · foreign-language parts only",
+                "German",
+                "German",
                 "Unknown",
             ),
             subtitleLabels(
@@ -497,8 +497,8 @@ class SubtitleNamesTest {
                     t("eng", "English (2)"),
                     t("eng", "SDH"),
                     t("eng", "English · SDH (2)"),
-                    t("ger", forced = true),
-                    t("ger", "Forced", forced = true),
+                    t("ger"),
+                    t("ger", "Forced"),
                     t("und"),
                 ),
             ),
@@ -508,7 +508,7 @@ class SubtitleNamesTest {
     @Test
     fun withoutDialogueOrInNoKnownLanguageNoDialogueElseTheTitleElseUnknown() {
         assertEquals(
-            listOf("No dialogue", "No dialogue", "No dialogue · Signs", "Signs & Songs", "Unknown", "Unknown · foreign-language parts only", "Unknown"),
+            listOf("No dialogue", "No dialogue", "No dialogue · Signs", "Signs & Songs", "Unknown", "Unknown", "Unknown"),
             subtitleLabels(
                 listOf(
                     t("zxx"),
@@ -516,7 +516,7 @@ class SubtitleNamesTest {
                     t("zxx", "Signs"),
                     t("und", "Signs & Songs"),
                     t("und", "und"),
-                    t("", "Forced", forced = true),
+                    t("", "Forced"),
                     t("und"),
                 ),
             ),

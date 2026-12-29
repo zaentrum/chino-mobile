@@ -60,6 +60,7 @@ class PlayerButtonNamesTest {
         fullscreen: Boolean = false,
         subtitleOn: String? = "English · for deaf and hard of hearing",
         audioTracks: List<AudioTrack> = emptyList(),
+        subtitlesButton: Boolean = true,
         onPlayPause: () -> Unit = {},
         onAudio: () -> Unit = {},
     ) {
@@ -71,6 +72,7 @@ class PlayerButtonNamesTest {
                 volume = 0.8f,
                 captionsOn = subtitleOn != null,
                 subtitleOn = subtitleOn,
+                subtitlesButton = subtitlesButton,
                 qualityName = "Medium (720p)",
                 fullscreen = fullscreen,
                 playbackSpeed = 1.5f,
@@ -271,6 +273,13 @@ class PlayerButtonNamesTest {
         compose.onNodeWithContentDescription("volume").assert(state("muted"))
         compose.onNodeWithContentDescription("subtitles").assert(state("off"))
         compose.onNodeWithContentDescription("exit fullscreen").assert(button)
+    }
+
+    @Test
+    fun noSubtitlesButtonWhereThereIsNothingToChoose_12_C4() {
+        controls(subtitleOn = null, subtitlesButton = false)
+        compose.onNodeWithContentDescription("subtitles").assertDoesNotExist()
+        compose.onNodeWithContentDescription("speed").assert(button)
     }
 
     @Test

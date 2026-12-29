@@ -38,7 +38,7 @@ class SubtitleMenuTest {
     )
 
     private val S.isForced get() = forced || saysForced(title)
-    private val S.label get() = subtitleLabel(SubtitleLabelInput(lang, title, isForced, isSdhSubtitle(title)))
+    private val S.label get() = subtitleLabel(SubtitleLabelInput(lang, title, isSdhSubtitle(title)))
     private val S.picture get() = subtitleKind(format) != SubtitleKind.Text
 
     private val server = listOf("en", "de", "zh-Hans")
@@ -93,7 +93,7 @@ class SubtitleMenuTest {
      *  player asks it. */
     private fun auto(m: SubtitleMenu<S>, audioLang: String?, subtitlePref: String?) =
         autoSubtitleTrack(
-            m.top + m.more,
+            m.top + m.more + m.parts,
             { it.lang },
             { it.isForced },
             { !it.picture },
@@ -110,7 +110,6 @@ class SubtitleMenuTest {
                 "English",
                 "English · for deaf and hard of hearing",
                 "German",
-                "German · foreign-language parts only",
                 "German · AI",
                 // The server names Chinese (Simplified): the whole of Chinese
                 // comes along, its runs alphabetically.
@@ -126,12 +125,11 @@ class SubtitleMenuTest {
     }
 
     @Test
-    fun withinALanguagePlainSdhForcedThenWhatThePlatformMade() {
+    fun withinALanguagePlainSdhThenWhatThePlatformMadeTheForeignLanguagePartsInNoList() {
         val m = menu(listOf(S("ai", "en", "AI"), S("f", "eng", "Forced"), S("sdh", "eng", "[CC]"), S("plain", "eng")))
-        assertEquals(
-            listOf("English", "English · for deaf and hard of hearing", "English · foreign-language parts only", "English · AI"),
-            labels(m.top),
-        )
+        assertEquals(listOf("English", "English · for deaf and hard of hearing", "English · AI"), labels(m.top))
+        // The parts read "English" too, and are no twin of the listed one.
+        assertEquals(listOf("f"), m.parts.map { it.id })
         // "AI" as a word of its own, in capitals: not inside "MAIN", not "Plain".
         assertEquals(listOf(false, false, true), listOf("MAIN", "Plain", "AI (preview)").map(::isAiSubtitle))
         // A made track whose title names its language first reads as the
@@ -147,11 +145,11 @@ class SubtitleMenuTest {
     @Test
     fun aViewerWithSubtitlesOffHasTheServersLanguagesOnTopTheirOwnFirstWhereItIsNotOneOfThem() {
         assertEquals(
-            listOf("German", "German · foreign-language parts only", "German · AI"),
+            listOf("German","German · AI"),
             labels(menu(original, preferred = "off", serverLanguages = listOf("de")).top),
         )
         assertEquals(
-            listOf("French", "German", "German · foreign-language parts only", "German · AI"),
+            listOf("French", "German","German · AI"),
             labels(menu(original, preferred = "fre", serverLanguages = listOf("de")).top),
         )
     }
@@ -189,7 +187,6 @@ class SubtitleMenuTest {
                 "English",
                 "English · for deaf and hard of hearing",
                 "German",
-                "German · foreign-language parts only",
                 "German · AI",
             ),
             labels(menu(original, preferred = "zh-Hant").top),
@@ -224,7 +221,6 @@ class SubtitleMenuTest {
                 "English · for deaf and hard of hearing",
                 "Japanese",
                 "German",
-                "German · foreign-language parts only",
                 "German · AI",
             ),
             labels(m.top),
@@ -242,7 +238,6 @@ class SubtitleMenuTest {
                 "Chinese (Traditional)",
                 "French",
                 "German",
-                "German · foreign-language parts only",
                 "German · AI",
                 "Japanese",
                 "Signs",

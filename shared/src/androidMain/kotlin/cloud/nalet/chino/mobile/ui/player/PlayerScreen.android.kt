@@ -890,10 +890,10 @@ internal fun collectSubtitleTracks(tracks: Tracks): List<SubtitleTrack> =
  *  that ("English · Commentary"), then its kind ("English · for deaf and hard
  *  of hearing"); a track in no language by its own label, else "Unknown".
  *  Never numbered: the menu shows two that read the same once. */
-private fun withMenuLabels(tracks: List<SubtitleTrack>): List<SubtitleTrack> =
+internal fun withMenuLabels(tracks: List<SubtitleTrack>): List<SubtitleTrack> =
     tracks.map { t ->
         t.copy(
-            label = subtitleLabel(SubtitleLabelInput(t.language, t.title, t.forced, t.sdh)),
+            label = subtitleLabel(SubtitleLabelInput(t.language, t.title, t.sdh)),
             tag = subtitleLanguage(t.language, t.title),
         )
     }
@@ -903,7 +903,7 @@ private fun withMenuLabels(tracks: List<SubtitleTrack>): List<SubtitleTrack> =
  *  no subtitle languages, the person's own are on top: the subtitle
  *  setting's, the audio setting's ([audioPref]) unless Original, the
  *  device's. */
-private fun subtitleMenuOf(tracks: List<SubtitleTrack>, subtitlePref: String, audioPref: String, serverLanguages: List<String>): SubtitleMenu<SubtitleTrack> =
+internal fun subtitleMenuOf(tracks: List<SubtitleTrack>, subtitlePref: String, audioPref: String, serverLanguages: List<String>): SubtitleMenu<SubtitleTrack> =
     subtitleMenu(
         tracks = tracks,
         tag = { it.tag },
@@ -923,6 +923,35 @@ private fun subtitleMenuOf(tracks: List<SubtitleTrack>, subtitlePref: String, au
         // the twin's language.
         retag = { kept, twin -> kept.copy(tag = twin.tag, language = twin.language) },
     )
+
+/** The key of the track that shows for audio in [audioLang], or
+ *  [SUBTITLES_OFF]: the listed one [session] has, else that audio's
+ *  foreign-language parts in [menu] (change 12.C4). */
+internal fun subtitleKeyOn(
+    session: SubtitleSession,
+    tracks: List<SubtitleTrack>,
+    menu: SubtitleMenu<SubtitleTrack>,
+    audioLang: String?,
+): String = session.on(
+    tracks = tracks,
+    parts = menu.parts,
+    id = { it.key },
+    lang = { it.language },
+    forced = { it.forced },
+    text = { !it.image },
+    audioLang = audioLang,
+) ?: SUBTITLES_OFF
+
+/** The language of the audio that plays: the selected track's, none where it
+ *  is tagged with none; before the player says which, the one it starts with. */
+internal fun playingAudioLanguage(tracks: List<AudioTrack>, first: String?): String? {
+    val playing = tracks.firstOrNull { it.selected }
+    return if (playing != null) playing.language else first
+}
+
+/** The subtitle on that the menu lists, by its name; null where none is - the
+ *  foreign-language parts showing or not. */
+internal fun listedSubtitleOn(tracks: List<SubtitleTrack>): String? = tracks.firstOrNull { it.selected && !it.forced }?.label
 
 /** How long a title played from the phone waits for the server's subtitle
  *  languages before its menu goes without them. */
@@ -1481,7 +1510,7 @@ private fun PlaybackSurface(
                         sdh = { it.sdh },
                     ),
                 )
-                subtitlesEnabled = subtitleTracks.any { it.selected }
+                subtitlesEnabled = listedSubtitleOn(subtitleTracks) != null
                 if (t.isEmpty) return
                 // Once per player: the viewer's audio pick, if they made one;
                 // the subtitle waits for the tracks it brings.
@@ -1493,36 +1522,39 @@ private fun PlaybackSurface(
                         return
                     }
                 }
-                // The player's subtitle for the audio playing (Languages.kt
-                // autoSubtitleTrack), at the start and again whenever the
-                // audio's language changes, until the viewer picks one
-                // (SubtitleSession): off unless the audio playing is in
-                // another language than Settings' subtitle language — then a
-                // full track in it — and where none comes on that way, the
-                // forced track in the audio's language, text before PGS.
-                val audioLang = audioTracks.firstOrNull { it.selected }?.language ?: state.firstAudioLang
+                // The player's listed subtitle for the audio playing
+                // (Languages.kt autoSubtitleTrack), at the start and again
+                // whenever the audio's language changes, until the viewer picks
+                // one (SubtitleSession): none unless the audio playing is in
+                // another language than Settings' subtitle language. Where no
+                // listed one is on, the foreign-language parts in the audio's
+                // language, text before PGS.
+                val audioLang = playingAudioLanguage(audioTracks, state.firstAudioLang)
+                val menu = subtitleMenuOf(subtitleTracks, state.subtitlePref, state.audioPref, state.serverSubtitleLanguages)
                 if (subtitleSession.playerDecides(audioLang)) {
                     // Among the menu's tracks, in its order: a language's
                     // plain track first, the file's own before a sidecar.
-                    val listed = subtitleMenuOf(subtitleTracks, state.subtitlePref, state.audioPref, state.serverSubtitleLanguages).let { it.top + it.more }
-                    subtitleKey = autoSubtitleTrack(
-                        tracks = listed,
-                        lang = { it.language },
-                        forced = { it.forced },
-                        text = { !it.image },
-                        audioLang = audioLang,
-                        subtitlePref = state.subtitlePref,
-                        // A setting's script or region, matched as the menu
-                        // lists the track: "chi" titled "繁體中文" is the
-                        // Traditional one a "zh-Hant" setting turns on.
-                        tag = { it.tag.ifEmpty { it.language.orEmpty() } },
-                    )?.key ?: SUBTITLES_OFF
-                    subtitlesSet = false
+                    subtitleSession.playerChose(
+                        autoSubtitleTrack(
+                            tracks = menu.top + menu.more,
+                            lang = { it.language },
+                            forced = { it.forced },
+                            text = { !it.image },
+                            audioLang = audioLang,
+                            subtitlePref = state.subtitlePref,
+                            // A setting's script or region, matched as the menu
+                            // lists the track: "chi" titled "繁體中文" is the
+                            // Traditional one a "zh-Hant" setting turns on.
+                            tag = { it.tag.ifEmpty { it.language.orEmpty() } },
+                        )?.key,
+                    )
                 }
-                // Once per player, and at each decision: what is on.
-                if (!subtitlesSet) {
+                // Once per player, and whenever it changes: what shows.
+                val on = subtitleKeyOn(subtitleSession, subtitleTracks, menu, audioLang)
+                if (!subtitlesSet || on != subtitleKey) {
                     subtitlesSet = true
-                    applySubtitleSelection(player, subtitleTracks.firstOrNull { it.key == subtitleKey })
+                    subtitleKey = on
+                    applySubtitleSelection(player, subtitleTracks.firstOrNull { it.key == on })
                 }
             }
             override fun onPlayerError(e: androidx.media3.common.PlaybackException) {
@@ -1749,7 +1781,8 @@ private fun PlaybackSurface(
                 startMs = handoffStartMs(player.currentPosition, known, ended),
                 playing = player.playWhenReady && !ended,
                 audioLang = audioLang,
-                subtitle = handoffSubtitle(subtitleKey, state.sidecarSubtitles, CastSubtitleStart.Auto(state.subtitlePref)),
+                // The listed one; the parts the TV picks for its own audio.
+                subtitle = handoffSubtitle(subtitleSession.handoffKey, state.sidecarSubtitles, CastSubtitleStart.Auto(state.subtitlePref)),
                 // The phone says where: the TV continues from here, even
                 // where it played this title for this phone before.
                 restart = true,
@@ -2251,9 +2284,16 @@ private fun PlaybackSurface(
                 onSelectSubtitle = { t ->
                     // The viewer's from now on: a track stays on whatever
                     // the audio, an Off stays off.
-                    subtitleSession.viewerPicks()
-                    subtitleKey = t?.key ?: SUBTITLES_OFF
-                    applySubtitleSelection(player, t)
+                    subtitleSession.viewerPicks(t?.key)
+                    // "off" leaves the foreign-language parts on.
+                    val on = subtitleKeyOn(
+                        subtitleSession,
+                        subtitleTracks,
+                        subtitleMenuOf(subtitleTracks, state.subtitlePref, state.audioPref, state.serverSubtitleLanguages),
+                        playingAudioLanguage(audioTracks, state.firstAudioLang),
+                    )
+                    subtitleKey = on
+                    applySubtitleSelection(player, subtitleTracks.firstOrNull { it.key == on })
                     openPopover = OpenPopover.NONE
                     noteInteraction()
                 },
@@ -2655,7 +2695,8 @@ private fun Chrome(
                     captionsOn = captionsOn,
                     // What the subtitles and quality buttons say to a
                     // screen reader: the one on, as their menus name it.
-                    subtitleOn = subtitleTracks.firstOrNull { it.selected }?.label?.takeIf { captionsOn },
+                    subtitleOn = listedSubtitleOn(subtitleTracks)?.takeIf { captionsOn },
+                    subtitlesButton = hasSubtitlesButton(subtitleTracks.any { !it.forced }, audioTracks.size),
                     qualityName = qualityNameOf(currentQuality, state.qualities),
                     fullscreen = fullscreen,
                     playbackSpeed = playbackSpeed,
@@ -3148,6 +3189,8 @@ internal fun BottomControls(
     captionsOn: Boolean,
     /** The subtitle on, as the menu names it; null for none. */
     subtitleOn: String?,
+    /** Whether the subtitles menu has anything to choose ([hasSubtitlesButton]). */
+    subtitlesButton: Boolean,
     /** The quality playing, as the quality menu names it. */
     qualityName: String,
     fullscreen: Boolean,
@@ -3238,16 +3281,18 @@ internal fun BottomControls(
                     accent = openPopover == OpenPopover.AUDIO,
                 )
             }
-            ChromeButton(
-                icon = Lucide.Captions,
-                onClick = onToggleCaptions,
-                name = PlayerButtons.subtitles(subtitleOn),
-                variant = if (captionsOn || openPopover == OpenPopover.CAPTIONS) {
-                    ChromeBtnVariant.Accent
-                } else {
-                    ChromeBtnVariant.Neutral
-                },
-            )
+            if (subtitlesButton) {
+                ChromeButton(
+                    icon = Lucide.Captions,
+                    onClick = onToggleCaptions,
+                    name = PlayerButtons.subtitles(subtitleOn),
+                    variant = if (captionsOn || openPopover == OpenPopover.CAPTIONS) {
+                        ChromeBtnVariant.Accent
+                    } else {
+                        ChromeBtnVariant.Neutral
+                    },
+                )
+            }
             ChromeButton(
                 icon = Lucide.Gauge,
                 onClick = { onTogglePopover(OpenPopover.SPEED) },
@@ -3560,7 +3605,8 @@ private fun AudioMenuCard(tracks: List<AudioTrack>, onSelect: (AudioTrack) -> Un
  * none the person's own ([subtitleMenu]) - and "more languages" with the
  * rest of a title's tracks, which opens below it: never every track.
  * Each language's tracks together, plain, for deaf and hard of hearing,
- * foreign-language parts only, AI; two that read the same show once. One subtitle at a time: picking one replaces the
+ * AI; two that read the same show once; the foreign-language parts are no row
+ * (change 12.C4). One subtitle at a time: picking one replaces the
  * one on. "more languages" starts open where the one on is among them;
  * opened at the menu's foot, the menu scrolls so its first rows show, the
  * row that opened them above them. A title with no subtitles lists "off"
@@ -3574,7 +3620,8 @@ internal fun CaptionsMenuCard(
     serverLanguages: List<String>,
     onSelect: (SubtitleTrack?) -> Unit,
 ) {
-    val anySelected = tracks.any { it.selected }
+    // The foreign-language parts showing are "off" to the menu.
+    val anySelected = listedSubtitleOn(tracks) != null
     val menu = remember(tracks, subtitlePref, audioPref, serverLanguages) { subtitleMenuOf(tracks, subtitlePref, audioPref, serverLanguages) }
     var moreOpen by remember(menu) { mutableStateOf(menu.more.any { it.selected }) }
     // Opened by a tap: "more languages" and its first rows scrolled into the

@@ -99,7 +99,11 @@ internal class IosPlaybackController(
     /** Who decides the subtitle: the player, for the audio playing — its
      *  first decision [IosPlayState.defaultSubtitleId], for the audio that
      *  plays first — until the viewer picks one. */
-    private val subtitleSession = SubtitleSession().also { it.playerDecides(state.preferredAudio?.language) }
+    private val subtitleSession = SubtitleSession().also { session ->
+        session.playerDecides(state.preferredAudio?.language)
+        // The parts showing at the start are no choice of a listed one.
+        session.playerChose(listedSubtitles(state.subtitles).firstOrNull { it.id == state.defaultSubtitleId }?.id)
+    }
     /** The subtitle rule has picked an extra's subtitle (or none). */
     private var masterSubtitleSet = false
     private var cues: List<SubtitleCue> = emptyList()
@@ -158,31 +162,50 @@ internal class IosPlaybackController(
                 subtitleChoices = choices
                 if (!masterSubtitleSet) {
                     masterSubtitleSet = true
-                    if (!subtitleSession.viewerPicked) activeSubtitleId = autoSubtitle(playingAudioLang())?.id
+                    subtitleSession.playerChose(autoListedSubtitle(playingAudioLang()))
                 }
-                engine.selectSubtitleRendition(masterSubtitleIndex(activeSubtitleId))
+                showSubtitle(playingAudioLang())
             }
         }
     }
 
     /** The language of the audio playing: the option AVPlayer plays, else the
      *  track /play/info says plays first. */
-    private fun playingAudioLang(): String? =
-        audioChoices.firstOrNull { it.selected }?.language ?: state.preferredAudio?.language
+    private fun playingAudioLang(): String? {
+        val playing = audioChoices.firstOrNull { it.selected }
+        return if (playing != null) playing.language else state.preferredAudio?.language
+    }
 
-    /** The subtitle rule's pick for audio in [audioLang] ([autoSubtitleChoice]). */
-    private fun autoSubtitle(audioLang: String?): SubtitleChoice? =
-        autoSubtitleChoice(subtitleChoices, audioLang, state.subtitlePref)
+    /** The listed subtitle the rule picks for audio in [audioLang], by its
+     *  id; null for none ([autoSubtitleChoice]). */
+    private fun autoListedSubtitle(audioLang: String?): String? =
+        autoSubtitleChoice(subtitleChoices, audioLang, state.subtitlePref)?.takeIf { !it.forced }?.id
+
+    /** What shows for audio in [audioLang]: the listed subtitle on, else that
+     *  audio's foreign-language parts ([SubtitleSession.on]). */
+    private fun showSubtitle(audioLang: String?) {
+        activeSubtitleId = subtitleSession.on(
+            tracks = subtitleChoices,
+            parts = subtitleChoices.filter { it.available },
+            id = { it.id },
+            lang = { it.lang },
+            forced = { it.forced },
+            text = { it.kind == SubtitleKind.Text },
+            audioLang = audioLang,
+        )
+        if (!state.mode.sidecarSubtitles) engine.selectSubtitleRendition(masterSubtitleIndex(activeSubtitleId))
+    }
 
     /** The audio's language changed — the item's audio known, or another
      *  picked: the subtitle rule picks again, until the viewer has picked a
-     *  subtitle ([SubtitleSession]) — the forced track in the new language,
-     *  the full one for a language the viewer does not follow, else none. */
+     *  subtitle ([SubtitleSession]) — the full one for a language the viewer
+     *  does not follow, else none — and where none is on, the parts in the new
+     *  language, the viewer's off or not. */
     private fun followAudio() {
-        val lang = audioChoices.firstOrNull { it.selected }?.language ?: return
-        if (!subtitleSession.playerDecides(lang)) return
-        activeSubtitleId = autoSubtitle(lang)?.id
-        if (!state.mode.sidecarSubtitles) engine.selectSubtitleRendition(masterSubtitleIndex(activeSubtitleId))
+        val playing = audioChoices.firstOrNull { it.selected } ?: return
+        val lang = playing.language
+        if (subtitleSession.playerDecides(lang)) subtitleSession.playerChose(autoListedSubtitle(lang))
+        showSubtitle(lang)
     }
 
     /** The player's events, for a title; an extra's telemetry is its one
@@ -395,9 +418,9 @@ internal class IosPlaybackController(
      *  stays on whatever the audio, an Off stays off. */
     fun selectSubtitle(choice: SubtitleChoice?) {
         if (choice != null && !choice.available) return
-        subtitleSession.viewerPicks()
-        activeSubtitleId = choice?.id
-        if (!state.mode.sidecarSubtitles) engine.selectSubtitleRendition(masterSubtitleIndex(choice?.id))
+        subtitleSession.viewerPicks(choice?.id)
+        // "off" leaves the foreign-language parts on.
+        showSubtitle(playingAudioLang())
     }
 
     /** Loads the active track's cue file (?stream=) for the overlay. A
@@ -506,22 +529,26 @@ private const val MASTER_SUBTITLE_ID = "hls-"
 
 /** An extra's captions menu: its master's subtitle renditions, named as a
  *  title's tracks are ([subtitleLabel]) — the language first, then what the
- *  NAME says beyond it, then the kind: "foreign-language parts only" for a
- *  forced one, "for deaf and hard of hearing" for one with sound described.
- *  Never numbered: two that read the same show once, the first
- *  ([distinctSubtitles]). AVPlayer draws the one picked, so
+ *  NAME says beyond it, then "for deaf and hard of hearing" for one with sound
+ *  described. Never numbered: two that read the same show once, the first
+ *  ([distinctSubtitles]), the foreign-language parts - FORCED=YES, or a NAME
+ *  that says so - among their own. AVPlayer draws the one picked, so
  *  each is available and has no cue file. */
 internal fun masterSubtitleChoices(renditions: List<SubtitleRendition>): List<SubtitleChoice> {
-    val name = { r: SubtitleRendition -> subtitleLabel(SubtitleLabelInput(r.language, r.name, r.forced, r.sdh)) }
-    val shown = distinctSubtitles(renditions, label = name, tag = { subtitleLanguage(it.language, it.name) })
-    return shown.map { r ->
+    val name = { r: SubtitleRendition -> subtitleLabel(SubtitleLabelInput(r.language, r.name, r.sdh)) }
+    val isParts = { r: SubtitleRendition -> r.forced || saysForced(r.name) }
+    val (parts, listed) = renditions.partition(isParts)
+    val shown = listOf(listed, parts).flatMap { group ->
+        distinctSubtitles(group, label = name, tag = { subtitleLanguage(it.language, it.name) })
+    }
+    return shown.sortedBy { it.index }.map { r ->
         SubtitleChoice(
             id = MASTER_SUBTITLE_ID + r.index,
             label = name(r),
             lang = normalizeLang(r.language),
             url = "",
             kind = SubtitleKind.Text,
-            forced = r.forced,
+            forced = isParts(r),
             available = true,
         )
     }
