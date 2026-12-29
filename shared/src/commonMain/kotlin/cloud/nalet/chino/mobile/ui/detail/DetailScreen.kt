@@ -585,6 +585,7 @@ internal fun ReadyContent(
                             ViewedLines(
                                 it.count, it.days, size = 14.sp,
                                 runThroughs = item.kind == "series", allAccounts = it.allAccounts,
+                                opens = true,
                             )
                         }
                         item.overview?.takeIf { it.isNotBlank() }?.let { overview ->

@@ -4,11 +4,16 @@ import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.assertIsDisplayed
 import cafe.adriel.voyager.navigator.CurrentScreen
 import cafe.adriel.voyager.navigator.Navigator
 import cloud.nalet.chino.mobile.AppConfig
@@ -391,5 +396,97 @@ class ViewingsDrawnTest {
         noAllAccounts()
         mark(0)
         waitForText("all accounts: 1 time")
+    }
+
+    /** [n] viewings, each a day of its own, newest first: 28 nov 2026 down. */
+    private fun days(n: Int) = (0 until n).joinToString(",") { "\"2026-11-${(28 - it).toString().padStart(2, '0')}\"" }
+
+    private fun place(text: String) = compose.onNode(hasText(text), useUnmergedTree = true).fetchSemanticsNode().positionInRoot
+
+    private fun sideBySide(vararg texts: String) {
+        val places = texts.map(::place)
+        assertEquals(1, places.map { it.y }.distinct().size, "on one line: $places")
+        assertEquals(places.map { it.x }.sorted(), places.map { it.x }, "newest first: $places")
+    }
+
+    private fun press(text: String) {
+        compose.onNode(hasText(text)).performScrollTo().performClick()
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun change6C30_threeDaysOrFewerStandSideBySideWithNothingMore() {
+        viewings = """{"count":3,"days":[${days(3)}]}"""
+        page("film")
+        waitForText("watched 3 times")
+        sideBySide("28 nov 2026", "27 nov 2026", "26 nov 2026")
+        assertTrue(!shownText("and 0 more") && !shownText("show less"))
+    }
+
+    @Test
+    fun change6C30_aMoviesPageShowsTheNewestThreeAndOpensTheRestInABox() {
+        viewings = """{"count":15,"days":[${days(15)}]}"""
+        page("film")
+        waitForText("and 12 more")
+        assertTrue(!shownText("25 nov 2026"))
+        assertTrue(top("watched 15 times") < top("28 nov 2026"))
+        assertTrue(top("and 12 more") < top("An invented story."))
+
+        press("and 12 more")
+        val all = (28 downTo 14).map { "$it nov 2026" }
+        all.forEach { assertEquals(1, count(it), it) }
+        assertEquals(all.map(::top).sorted(), all.map(::top), "newest first")
+        val box = compose.onNode(hasTestTag("viewing-days")).fetchSemanticsNode()
+        assertTrue(box.size.height <= 160 * 2, "of limited height: ${box.size.height}")
+        assertTrue(!shownText("and 12 more"))
+        assertTrue(top("show less") < top("An invented story."))
+
+        press("show less")
+        assertTrue(!shownText("25 nov 2026"))
+        assertTrue(shownText("and 12 more"))
+    }
+
+    @Test
+    fun change6C30_theBoxScrollsInsideThePage() {
+        viewings = """{"count":15,"days":[${days(15)}]}"""
+        page("film")
+        waitForText("and 12 more")
+        press("and 12 more")
+        val box = compose.onNode(hasTestTag("viewing-days"))
+        box.performScrollTo()
+        compose.waitForIdle()
+        val day = place("28 nov 2026").y
+        val boxTop = box.fetchSemanticsNode().positionInRoot.y
+        box.performTouchInput { swipeUp(startY = centerY + 40f, endY = centerY - 40f) }
+        compose.waitForIdle()
+        assertTrue(place("28 nov 2026").y < day, "the days moved")
+        assertEquals(boxTop, box.fetchSemanticsNode().positionInRoot.y, "the page did not")
+        compose.onNode(hasText("14 nov 2026")).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun change6C30_aShowsRunThroughsOpenTheSameWay() {
+        viewings = """{"count":4,"days":[${days(4)}],"episodes":{}}"""
+        page("show")
+        waitForText("and 1 more")
+        sideBySide("28 nov 2026", "27 nov 2026", "26 nov 2026")
+        assertTrue(!shownText("25 nov 2026"))
+        press("and 1 more")
+        assertTrue(shownText("25 nov 2026"))
+        press("show less")
+        assertTrue(!shownText("25 nov 2026"))
+    }
+
+    @Test
+    fun change6C30_anEpisodeRowSaysAndMoreAsTextAlone() {
+        viewings = """{"count":0,"days":[],"episodes":{"ep1":{"count":5,"days":[${days(5)}]}}}"""
+        page("show")
+        openSeason()
+        waitForText("watched 5 times")
+        assertTrue(compose.onAllNodes(hasText("28 nov 2026"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(compose.onAllNodes(hasText("25 nov 2026"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        val more = compose.onAllNodes(hasText("and 2 more"), useUnmergedTree = true).fetchSemanticsNodes()
+        assertEquals(1, more.size)
+        assertTrue(SemanticsActions.OnClick !in more.single().config, "not pressed on its own")
     }
 }
