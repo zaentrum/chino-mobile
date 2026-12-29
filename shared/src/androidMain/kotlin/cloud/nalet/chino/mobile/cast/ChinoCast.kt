@@ -287,6 +287,8 @@ internal object ChinoCast {
         watchTheAppInFront()
         watchTheStream()
         start()
+        // A new graph is told what is cast at once, not at the next report.
+        publishHere()
     }
 
     /** The cast's stream stopped by an admin, or from another device: said,
