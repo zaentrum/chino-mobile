@@ -50,7 +50,7 @@ class DevicesDrawnTest {
 
     @After
     fun tearDown() {
-        served.shutdown()
+        served.shutdown(compose)
     }
 
     private val avatar = hasContentDescription(", user menu", substring = true) and hasClickAction()
