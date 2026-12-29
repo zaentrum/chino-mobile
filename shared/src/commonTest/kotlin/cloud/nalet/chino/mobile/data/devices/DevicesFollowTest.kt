@@ -23,11 +23,12 @@ class DevicesFollowTest {
         val offered = MutableStateFlow(true)
         val shown = MutableStateFlow(true)
         var playing = false
+        var replaced = false
         var wanted: DevicesWanted? = null
 
         init {
             test.backgroundScope.launch {
-                followDevices(DevicesWhen(front, casting, signedIn, offered, shown), { playing }) { wanted = it }
+                followDevices(DevicesWhen(front, casting, signedIn, offered, shown), { playing }, { replaced }) { wanted = it }
             }
             test.runCurrent()
         }
@@ -85,7 +86,7 @@ class DevicesFollowTest {
     }
 
     @Test
-    fun aTitleThatPlaysOnKeepsItUntilItStops() = app { app ->
+    fun aTitleThatPlaysOnKeepsItUntilItStopsAndAgainWhenItIsResumed() = app { app ->
         app.playing = true
         app.front.value = false
         runCurrent()
@@ -94,10 +95,24 @@ class DevicesFollowTest {
         app.playing = false
         advanceTimeBy(5_001)
         assertNull(app.wanted)
-        app.playing = true
         advanceTimeBy(60_000)
-        // Put away and silent, it stays closed.
         assertNull(app.wanted)
+        app.playing = true
+        advanceTimeBy(5_001)
+        assertEquals(anna, app.wanted)
+    }
+
+    @Test
+    fun replacedItIsNotOpenedAgainBeforeTheAppIsInFront() = app { app ->
+        app.playing = true
+        app.front.value = false
+        app.replaced = true
+        runCurrent()
+        advanceTimeBy(60_000)
+        assertNull(app.wanted)
+        app.front.value = true
+        runCurrent()
+        assertEquals(anna, app.wanted)
     }
 
     @Test

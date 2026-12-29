@@ -18,6 +18,7 @@ import cloud.nalet.chino.mobile.data.api.readableRetryAfter
 import cloud.nalet.chino.mobile.data.devices.CastHere
 import cloud.nalet.chino.mobile.data.devices.PlayState
 import cloud.nalet.chino.mobile.data.devices.castTitle
+import cloud.nalet.chino.mobile.data.devices.cutOff
 import cloud.nalet.chino.mobile.sinceBootMillis
 import com.google.android.gms.cast.MediaMetadata
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -313,10 +314,30 @@ internal object ChinoCast {
     /** The item the TV plays and when it began to, by the phone's clock. */
     private var began: Pair<String, Long>? = null
 
+    /** The TV doesn't answer for now ([connectionCut]). */
+    private var cut = false
+
+    /** The connection to the TV is lost for now, or there again: said in the
+     *  devices' bar. */
+    internal fun connectionCut() {
+        cut = true
+        publishHere()
+    }
+
+    internal fun connectionBack() {
+        cut = false
+        publishHere()
+    }
+
     /** What this phone casts, as the devices' bar shows it: the TV and what it
      *  plays, while it has media. */
     private fun publishHere() {
         val c = container ?: return
+        // The TV says nothing to read: what it last played, as not connected.
+        if (cut) {
+            c.castHere.value = c.castHere.value?.cutOff(sinceBootMillis())
+            return
+        }
         val status = bridge.playback?.status()
         val media = client()?.mediaInfo
         val state = when (status?.state) {
@@ -353,6 +374,7 @@ internal object ChinoCast {
             durationMs = status.durationMs.takeIf { it > 0 },
             heardAtMs = now,
             startedAtMs = since,
+            show = media.metadata?.getString(MediaMetadata.KEY_SERIES_TITLE),
         )
     }
 
@@ -487,13 +509,17 @@ internal object ChinoCast {
         override fun onSessionResumeFailed(session: CastSession, error: Int) = detachSession(error)
 
         // The connection is lost for now: the SDK's positions are its guess.
-        override fun onSessionSuspended(session: CastSession, reason: Int) = bridge.suspended()
+        override fun onSessionSuspended(session: CastSession, reason: Int) {
+            bridge.suspended()
+            connectionCut()
+        }
     }
 
     private fun attachSession(s: CastSession) {
         session = s
         failing = false
         lastSeen = null
+        cut = false
         _state.update { it.copy(connected = true, connecting = false, device = deviceName(s)) }
         val client = s.remoteMediaClient
         if (client != null) {
@@ -506,6 +532,7 @@ internal object ChinoCast {
         // With the app in front, the service may start now; it ends by
         // itself, a little later, when the TV plays nothing of this phone's.
         if (inFront()) ensureService()
+        connectionBack()
     }
 
     private fun detachSession(error: Int) {
@@ -522,7 +549,7 @@ internal object ChinoCast {
         _state.update { it.copy(connected = false, connecting = false, device = null, hasMedia = false) }
         pending?.result?.complete(CastAnswer.Ended)
         keepAliveChanged()
-        publishHere()
+        connectionBack()
     }
 
     /** The session to load into or set the volume of, while one is connected. */

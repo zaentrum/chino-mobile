@@ -911,6 +911,7 @@ class AppContainer(
                     shown = settings.flow.map { it.shownOnOtherDevices }.distinctUntilChanged(),
                 ),
                 playing = { awayClock.playedWithin(PLAYED_LATELY_MS) },
+                replaced = { ownDevices.replaced },
                 want = ownDevices::want,
             )
         }

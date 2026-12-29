@@ -32,13 +32,17 @@ const val DEVICES_LOST_MS = 10_000L
 /** How long an ask waits for its answer. */
 const val DEVICE_ASK_MS = 3_000L
 
-/** The pauses before the next connection: 1, 2, 4, then 8 s. */
+/** The pauses before the next connection, after one that was cut or got no
+ *  answer: 1, 2, 4, then 8 s. They begin at 1 s again only after a connection
+ *  that stood for [STOOD_MS]. */
 private const val FIRST_PAUSE_MS = 1_000L
 private const val LONGEST_PAUSE_MS = 8_000L
+private const val STOOD_MS = 60_000L
 
-/** The pause after the server answered that the account has as many devices
- *  connected as may be. */
-internal const val DEVICES_FULL_PAUSE_MS = 60_000L
+/** The pause after an answer that refuses: as long as its Retry-After says,
+ *  within these, and [REFUSED_PAUSE_S] where it says none. */
+private const val REFUSED_PAUSE_S = 60L
+private const val LONGEST_REFUSED_PAUSE_S = 300L
 
 /** How long before the sign-in of a connection ends the next one is asked
  *  for, and the shortest time between two such looks. */
@@ -90,14 +94,16 @@ private sealed interface End {
     /** Another connection of this device took its place: none is opened. */
     data object Replaced : End
 
-    /** The server has no devices, or won't take this one: none is opened. */
+    /** The server has no devices: none is opened. */
     data object Off : End
 
     /** A new sign-in, or the old one over: the next at once. */
     data object Next : End
-    data class Later(val atLeastMs: Long) : End
 
-    /** Anything else: after a pause. */
+    /** The server refused: the next after [pauseMs]. */
+    data class Refused(val pauseMs: Long) : End
+
+    /** Cut, or no answer: after a short pause. */
     data object Lost : End
 }
 
@@ -124,6 +130,12 @@ class OwnDevices(
     private val wanted = MutableStateFlow<DevicesWanted?>(null)
     private val _seen = MutableStateFlow(DevicesSeen())
     val seen: StateFlow<DevicesSeen> = _seen.asStateFlow()
+
+    /** Whether the server gave this device's place to another connection of
+     *  it. No other is opened until the app, put away since, is in front
+     *  again. */
+    var replaced = false
+        private set
 
     /** How often the server went out of reach, and came back into it. */
     private val lost = MutableStateFlow(0)
@@ -187,16 +199,20 @@ class OwnDevices(
                 }
             }
         }
+        replaced = false
         while (true) {
             val backBefore = back.value
             forgetSoon()
+            var greetedAt: Long? = null
             val end = connect(w) {
-                pauses = 0
+                greetedAt = sinceBoot()
                 forgetting?.cancel()
                 forgetting = null
             }
+            if (greetedAt?.let { sinceBoot() - it >= STOOD_MS } == true) pauses = 0
             val pause = when (end) {
                 End.Replaced, End.Off -> {
+                    replaced = end == End.Replaced
                     forgetting?.cancel()
                     forget(w.account)
                     break
@@ -205,11 +221,10 @@ class OwnDevices(
                     forgetSoon()
                     continue
                 }
-                is End.Later -> maxOf(end.atLeastMs, pauseAfter(pauses))
-                End.Lost -> pauseAfter(pauses)
+                is End.Refused -> end.pauseMs
+                End.Lost -> pauseAfter(pauses++)
             }
             forgetSoon()
-            pauses++
             // The server back in reach cuts the pause short.
             withTimeoutOrNull(pause + jitter(pause / 5)) { back.first { it != backBefore } }
         }
@@ -288,11 +303,13 @@ class OwnDevices(
         return end
     }
 
-    private fun refused(e: ApiStatusException): End = when (e.status) {
-        400, 404 -> End.Off
-        429 -> End.Later(DEVICES_FULL_PAUSE_MS)
-        503 -> End.Later((e.retryAfter?.toLongOrNull() ?: 0L).coerceIn(0L, 60L) * 1000)
-        else -> End.Lost
+    /** A 401 has had its new bearer and one more try by now, as every request
+     *  of the app's. Only the server's own word that it has no devices ends
+     *  the connection for good: any other 404 may pass. */
+    private fun refused(e: ApiStatusException): End {
+        if (e.status == 404 && saysDevicesOff(e.body)) return End.Off
+        val seconds = e.retryAfter?.toLongOrNull()?.coerceIn(1L, LONGEST_REFUSED_PAUSE_S) ?: REFUSED_PAUSE_S
+        return End.Refused(seconds * 1000)
     }
 
     /** Reads [stream] to its end, or to its silence. */

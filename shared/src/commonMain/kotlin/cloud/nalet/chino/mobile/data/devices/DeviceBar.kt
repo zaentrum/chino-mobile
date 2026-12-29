@@ -12,8 +12,9 @@ import kotlinx.coroutines.launch
 /** A press that did not do what it asked, of the device [name]. */
 data class DeviceNotice(val key: String, val name: String, val outcome: AskOutcome)
 
-/** What the bar and the list show. [bar]: the bar's device, null for no bar.
- *  [pressing]: its press has no answer yet. */
+/** What the bar and the list show. [rows]: the other devices, the bar's
+ *  first, then by name. [bar]: the bar's device, null for no bar. [pressing]:
+ *  its press has no answer yet. */
 data class DeviceBarState(
     val rows: List<DeviceRow> = emptyList(),
     val bar: DeviceRow? = null,
@@ -26,9 +27,10 @@ data class DeviceBarState(
  *  for, and say nothing under another. */
 private data class Mine(val account: String?, val key: String)
 
-/** A notice, and when the device it names had last been heard of as it came:
- *  newer word of that device takes it away. */
-private data class Said(val account: String?, val notice: DeviceNotice, val heardAtMs: Long?)
+/** A notice, and what was last heard of the device it names as the press was
+ *  made: anything heard since takes it away, and so does the device's
+ *  leaving. */
+private data class Said(val account: String?, val notice: DeviceNotice, val heard: KnownDevice?)
 
 /**
  * The bar and the list, for the whole app: which device the bar shows, and
@@ -59,15 +61,30 @@ class DeviceBar(
             shown(seen, here, choice, out, notice).copy(listOpen = open != null && open.account == seen.account)
         }.stateIn(scope, SharingStarted.Eagerly, shown(devices.seen.value, cast.value, null, emptySet(), null))
 
+    init {
+        // A choice ends when its device leaves, and doesn't come back with it
+        // (14.7.3). While the app has no connection, no device has left.
+        scope.launch {
+            combine(devices.seen, cast, ::Pair).collect { (seen, here) ->
+                chosen.update { choice ->
+                    choice?.takeUnless {
+                        it.account == seen.account &&
+                            if (it.key == CAST_ROW) here == null else seen.ref != null && it.key !in seen.devices
+                    }
+                }
+            }
+        }
+    }
+
     private fun shown(seen: DevicesSeen, here: CastHere?, choice: Mine?, out: Set<Mine>, notice: Said?): DeviceBarState {
-        val rows = deviceRows(seen, here)
-        val bar = barRow(rows, choice?.takeIf { it.account == seen.account }?.key)
+        val byName = deviceRows(seen, here)
+        val bar = barRow(byName, choice?.takeIf { it.account == seen.account }?.key)
         return DeviceBarState(
-            rows = rows,
+            rows = listOfNotNull(bar) + byName.filter { it.key != bar?.key },
             bar = bar,
             pressing = bar != null && Mine(seen.account, bar.key) in out,
             notice = notice?.takeIf {
-                it.account == seen.account && it.heardAtMs == seen.devices[it.notice.key]?.heardAtMs
+                it.account == seen.account && it.heard != null && seen.devices[it.notice.key] === it.heard
             }?.notice,
         )
     }
@@ -101,6 +118,9 @@ class DeviceBar(
         val mine = Mine(account, row.key)
         if (mine in pressing.value) return
         pressing.update { it + mine }
+        // What the device had last said of itself as it was pressed: what it
+        // says from here on answers the press, whenever the answer comes.
+        val heard = devices.seen.value.devices[row.key]
         scope.launch {
             val outcome = try {
                 devices.ask(row.key, row.press)
@@ -108,7 +128,7 @@ class DeviceBar(
                 pressing.update { it - mine }
             }
             if (outcome != AskOutcome.Done && outcome != AskOutcome.Refused) {
-                said.value = Said(account, DeviceNotice(row.key, row.name, outcome), devices.seen.value.devices[row.key]?.heardAtMs)
+                said.value = Said(account, DeviceNotice(row.key, row.name, outcome), heard)
             }
         }
     }

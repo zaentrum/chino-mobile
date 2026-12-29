@@ -9,7 +9,9 @@ enum class PlayState { Playing, Paused, Loading }
 
 /** What this phone casts, as the platform's cast says it. [session]: the
  *  play session of the cast, by which the server's word of it is known.
- *  [heardAtMs] and [startedAtMs]: by this device's clock since it started. */
+ *  [heardAtMs] and [startedAtMs]: by this device's clock since it started.
+ *  [show]: an episode's show. [connected]: false while the TV doesn't
+ *  answer. */
 data class CastHere(
     val name: String,
     val session: String?,
@@ -20,12 +22,24 @@ data class CastHere(
     val durationMs: Long?,
     val heardAtMs: Long,
     val startedAtMs: Long,
+    val show: String? = null,
+    val connected: Boolean = true,
 )
+
+/** The cast as it is shown once its TV stops answering at [nowMs]: not
+ *  connected, its line where it stands then. */
+fun CastHere.cutOff(nowMs: Long): CastHere {
+    if (!connected) return this
+    val on = if (state == PlayState.Playing) (nowMs - heardAtMs).coerceAtLeast(0) else 0L
+    val at = positionMs + on
+    return copy(connected = false, positionMs = durationMs?.let { minOf(at, it) } ?: at, heardAtMs = nowMs)
+}
 
 /** What a row's device plays. [title]: with the episode's code; null where
  *  none is named. [itemId]: the title's, whose poster the bar shows.
- *  [positionMs]: where it was at [heardAtMs]. [startedAtMs]: by the server's
- *  clock. */
+ *  [positionMs]: where it was at [heardAtMs]. [rate]: how fast it goes on
+ *  from there, 0 while its device is not connected. [startedAtMs]: by the
+ *  server's clock. [show]: the title without its code, an episode's show. */
 data class RowPlaying(
     val itemId: String?,
     val title: String?,
@@ -35,6 +49,7 @@ data class RowPlaying(
     val rate: Double,
     val heardAtMs: Long,
     val startedAtMs: Long,
+    val show: String? = null,
 ) {
     /** How far into the title the device is at [nowMs], from 0 to 1; null
      *  where its place or its length is not said. */
@@ -102,9 +117,11 @@ fun deviceRows(seen: DevicesSeen, cast: CastHere?): List<DeviceRow> {
                         sec * 1000L + if (state == PlayState.Playing) ((p.ageMs ?: 0L) * rate).toLong() else 0L
                     },
                     durationMs = p.durationSec?.let { it * 1000L },
-                    rate = rate,
+                    // A device that isn't connected: its line stands.
+                    rate = if (told.connected) rate else 0.0,
                     heardAtMs = known.heardAtMs,
                     startedAtMs = p.startedAt?.let(::epochMillis) ?: 0L,
+                    show = p.title,
                 )
             },
             canPlay = "play" in told.can,
@@ -116,16 +133,17 @@ fun deviceRows(seen: DevicesSeen, cast: CastHere?): List<DeviceRow> {
             key = CAST_ROW,
             name = it.name,
             kind = "tv",
-            connected = true,
+            connected = it.connected,
             playing = RowPlaying(
                 itemId = it.itemId ?: ofCast?.itemId,
                 title = ofCast?.let(::titled) ?: it.title,
                 state = it.state,
                 positionMs = it.positionMs,
                 durationMs = it.durationMs,
-                rate = 1.0,
+                rate = if (it.connected) 1.0 else 0.0,
                 heardAtMs = it.heardAtMs,
                 startedAtMs = ofCast?.startedAt?.let(::epochMillis) ?: (it.startedAtMs + offset),
+                show = ofCast?.title ?: it.show ?: it.title,
             ),
             canPlay = true,
             canPause = true,

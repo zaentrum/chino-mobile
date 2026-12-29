@@ -25,20 +25,27 @@ data class DevicesWhen(
 
 /** Keeps [want] as [rules] say, for as long as it runs: connected only when
  *  signed in on a server that has devices, while the app is in front, casts,
- *  or plays ([playing], asked while it is put away). */
-suspend fun followDevices(rules: DevicesWhen, playing: () -> Boolean, want: (DevicesWanted?) -> Unit) {
+ *  or plays ([playing], asked while it is put away). [replaced]: another
+ *  connection of this device took its place, so none is opened before the app
+ *  is in front again. */
+suspend fun followDevices(
+    rules: DevicesWhen,
+    playing: () -> Boolean,
+    replaced: () -> Boolean = { false },
+    want: (DevicesWanted?) -> Unit,
+) {
     combine(rules.inFront, rules.casting, rules.signedIn, rules.offered, rules.shown) { front, casting, account, offered, shown ->
         (front || casting) to account?.takeIf { offered }?.let { DevicesWanted(it, shown) }
     }.distinctUntilChanged().collectLatest { (held, wanted) ->
         if (held || wanted == null) {
             want(wanted)
         } else {
-            // Put away: held on to only while a title plays on.
-            while (playing()) {
-                want(wanted)
+            // Put away: connected only while a title plays, and again when
+            // one paused since is resumed.
+            while (true) {
+                want(wanted.takeIf { playing() && !replaced() })
                 delay(PLAYING_LOOK_MS)
             }
-            want(null)
         }
     }
 }

@@ -120,6 +120,11 @@ internal class StandInServer(private val test: TestScope) {
         }
     }
 
+    /** The next [times] connections get no answer. */
+    fun unanswered(times: Int = 1) {
+        repeat(times) { refusals += { throw IOException("no answer") } }
+    }
+
     private suspend fun MockRequestHandleScope.answer(request: HttpRequestData): HttpResponseData {
         val path = request.url.encodedPath
         val authorization = request.headers[HttpHeaders.Authorization]

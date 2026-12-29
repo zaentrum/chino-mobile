@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -95,21 +96,62 @@ class OwnDevicesTest {
 
     @Test
     fun theNextConnectionFollowsAfterOneTwoFourAndThenEightSeconds() = phone { phone, server ->
-        repeat(6) { server.refuse(HttpStatusCode.BadGateway) }
+        server.unanswered(6)
         phone.open()
         phone.pass(60_000)
         assertEquals(listOf(0L, 1_000L, 3_000L, 7_000L, 15_000L, 23_000L), server.connections.take(6).map { it.openedAtMs })
     }
 
     @Test
-    fun aHelloStartsThePausesOver() = phone { phone, server ->
-        repeat(3) { server.refuse(HttpStatusCode.BadGateway) }
+    fun thePausesBeginAtOneSecondAgainOnlyAfterAConnectionThatStoodAMinute() = phone { phone, server ->
+        server.unanswered(3)
         phone.open()
         phone.pass(7_000)
+        // Greeted and closed at once: the pauses go on where they were.
         phone.last.hello()
         phone.last.end()
-        phone.pass(1_000)
+        phone.pass(7_999)
+        assertEquals(4, server.connections.size)
+        phone.pass(1)
         assertEquals(5, server.connections.size)
+
+        phone.last.hello()
+        phone.pass(30_000)
+        phone.last.say(": hb\n\n")
+        phone.pass(30_000)
+        phone.last.end()
+        phone.pass(999)
+        assertEquals(5, server.connections.size)
+        phone.pass(1)
+        assertEquals(6, server.connections.size)
+    }
+
+    @Test
+    fun anAnswerThatRefusesIsWaitedOnAsLongAsItSaysElseAMinute() = phone { phone, server ->
+        server.refuse(HttpStatusCode.BadGateway)
+        server.refuse(HttpStatusCode.Forbidden)
+        server.refuse(HttpStatusCode.ServiceUnavailable, retryAfter = "1000")
+        server.refuse(HttpStatusCode.InternalServerError, retryAfter = "Sun, 15 Nov 2026 19:00:00 GMT")
+        phone.open()
+        phone.pass(500_000)
+        assertEquals(listOf(0L, 60_000L, 120_000L, 420_000L, 480_000L), server.connections.map { it.openedAtMs })
+    }
+
+    @Test
+    fun aPassing404IsWaitedOnAndDoesNotEndIt() = phone { phone, server ->
+        server.refuse(HttpStatusCode.NotFound, "<html>application is not available</html>")
+        phone.open()
+        phone.pass(59_999)
+        assertEquals(1, server.connections.size)
+        phone.pass(1)
+        assertEquals(2, server.connections.size)
+    }
+
+    @Test
+    fun anEventBeforeHelloIsNotRead() = phone { phone, _ ->
+        phone.open()
+        phone.last.device(deviceData())
+        assertEquals(emptyList(), phone.names)
     }
 
     @Test
@@ -132,7 +174,7 @@ class OwnDevicesTest {
     fun tenSecondsWithoutAConnectionNothingIsKnown() = phone { phone, server ->
         phone.open()
         phone.last.hello(deviceData())
-        repeat(20) { server.refuse(HttpStatusCode.BadGateway) }
+        server.unanswered(20)
         phone.last.cut()
         phone.pass(9_999)
         assertEquals(listOf("Living Room TV"), phone.names)
@@ -160,12 +202,14 @@ class OwnDevicesTest {
         phone.last.hello(deviceData())
         phone.last.end(why = "replaced")
         assertEquals(emptyList(), phone.names)
+        assertTrue(phone.devices.replaced)
         phone.pass(600_000)
         assertEquals(1, server.connections.size)
 
         phone.put(away = true)
         phone.put(away = false)
         assertEquals(2, server.connections.size)
+        assertFalse(phone.devices.replaced)
     }
 
     @Test
@@ -295,7 +339,7 @@ class OwnDevicesTest {
     fun theServerOutOfReachEndsTheConnectionAndBackInReachOpensItAtOnce() = phone { phone, server ->
         phone.open()
         phone.last.hello(deviceData())
-        repeat(5) { server.refuse(HttpStatusCode.BadGateway) }
+        server.unanswered(5)
         phone.devices.serverReached(false)
         runCurrent()
         assertEquals(0L, server.connections.first().closedAtMs)

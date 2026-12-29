@@ -4,6 +4,7 @@ package cloud.nalet.chino.mobile.data.devices
 
 import cloud.nalet.chino.mobile.data.api.respondText
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -166,6 +167,160 @@ class DeviceBarTest {
         app.bar.press(app.shown.bar!!)
         runCurrent()
         assertNull(app.shown.notice)
+    }
+
+    /** The server's word of the TV pausing comes before the ask's answer. */
+    @Test
+    fun whatIsSaidSinceThePressAnswersItThoughTheAnswerIsLost() = app { app ->
+        hello(app, deviceData(playing = playingData()))
+        app.server.silentAsk()
+        app.bar.press(app.shown.bar!!)
+        app.phone.pass(1_000)
+        app.phone.last.device(deviceData(playing = playingData(state = "paused")))
+        runCurrent()
+        app.phone.pass(2_000)
+        assertFalse(app.shown.pressing)
+        assertNull(app.shown.notice)
+    }
+
+    @Test
+    fun aDeviceThatLeavesTakesItsNoticeWithIt() = app { app ->
+        val tablet = deviceData(ref = TABLET, name = "Kitchen tablet", kind = "tablet", playing = playingData(session = "b", startedAt = EARLIER))
+        hello(app, deviceData(playing = playingData(session = "a", startedAt = LATER)), tablet)
+        // It leaves before the answer says it is gone, and once it has.
+        app.server.asked = {
+            delay(2_000)
+            respondText("""{"error":"device_gone"}""", HttpStatusCode.NotFound)
+        }
+        app.bar.press(app.shown.bar!!)
+        app.phone.pass(1_000)
+        app.phone.last.event("gone", """{"ref":"$TV"}""")
+        app.phone.pass(1_000)
+        assertEquals(TABLET, app.shown.bar?.key)
+        assertNull(app.shown.notice)
+
+        app.server.asked = { respondText("", HttpStatusCode.GatewayTimeout) }
+        app.bar.press(app.shown.bar!!)
+        runCurrent()
+        assertEquals("Kitchen tablet", app.shown.notice?.name)
+        app.phone.last.event("gone", """{"ref":"$TABLET"}""")
+        runCurrent()
+        assertNull(app.shown.notice)
+    }
+
+    @Test
+    fun aChoiceEndsWhenItsDeviceLeavesAndDoesNotComeBackWithIt() = app { app ->
+        val tv = deviceData(playing = playingData(session = "a", startedAt = LATER))
+        val tablet = deviceData(ref = TABLET, name = "Kitchen tablet", kind = "tablet", playing = playingData(session = "b", startedAt = EARLIER))
+        hello(app, tv, tablet)
+        app.bar.choose(TABLET)
+        runCurrent()
+        // The app's own connection gone and back: the tablet hasn't left.
+        app.phone.put(away = true)
+        app.phone.put(away = false)
+        hello(app, tv, tablet)
+        assertEquals(TABLET, app.shown.bar?.key)
+
+        app.phone.last.event("gone", """{"ref":"$TABLET"}""")
+        runCurrent()
+        app.phone.last.device(tablet)
+        runCurrent()
+        assertEquals(TV, app.shown.bar?.key)
+
+        // Left while the app wasn't connected: the next hello says so.
+        app.bar.choose(TABLET)
+        runCurrent()
+        app.phone.put(away = true)
+        app.phone.put(away = false)
+        hello(app, tv)
+        app.phone.last.device(tablet)
+        runCurrent()
+        assertEquals(TV, app.shown.bar?.key)
+
+        // And this phone's cast: a choice of it ends with it.
+        app.cast.value = casting(startedAtMs = 0)
+        runCurrent()
+        app.bar.choose(CAST_ROW)
+        runCurrent()
+        assertEquals(CAST_ROW, app.shown.bar?.key)
+        app.cast.value = null
+        runCurrent()
+        app.cast.value = casting(startedAtMs = 0)
+        runCurrent()
+        assertEquals(TV, app.shown.bar?.key)
+    }
+
+    @Test
+    fun withNoConnectionToTheDeviceItsLineStands() = app { app ->
+        val playing = playingData(positionSec = 100, ageMs = 2_000, durationSec = 1_000)
+        hello(app, deviceData(connected = false, playing = playing))
+        val line = app.shown.bar!!.playing!!
+        assertEquals(0.102f, line.progress(BOOT)!!, 0.0001f)
+        assertEquals(0.102f, line.progress(BOOT + 80_000)!!, 0.0001f)
+    }
+
+    @Test
+    fun aCastThatIsCutOffStandsAndIsNotPressed() = app { app ->
+        val here = casting().copy(positionMs = 60_000, durationMs = 600_000)
+        app.cast.value = here.cutOff(BOOT + 30_000)
+        runCurrent()
+        val row = app.shown.bar!!
+        assertFalse(row.connected)
+        assertFalse(row.pressable)
+        // Where it stood as the TV stopped answering, and there it stays.
+        assertEquals(0.15f, row.playing!!.progress(BOOT + 30_000)!!, 0.0001f)
+        assertEquals(0.15f, row.playing!!.progress(BOOT + 90_000)!!, 0.0001f)
+        assertEquals(here.cutOff(BOOT + 30_000), here.cutOff(BOOT + 30_000).cutOff(BOOT + 90_000))
+    }
+
+    @Test
+    fun theLineGoesAsFastAsTheDevicePlays() = app { app ->
+        val twice = playingData(positionSec = 100, ageMs = 0, durationSec = 1_000).replace("\"rate\":1,", "\"rate\":2,")
+        hello(app, deviceData(playing = twice))
+        assertEquals(0.12f, app.shown.bar!!.playing!!.progress(BOOT + 10_000)!!, 0.0001f)
+    }
+
+    @Test
+    fun aPressSpinsTheButtonOfItsDeviceAlone() = app { app ->
+        hello(
+            app,
+            deviceData(playing = playingData(session = "a", startedAt = LATER)),
+            deviceData(ref = TABLET, name = "Kitchen tablet", kind = "tablet", playing = playingData(session = "b", startedAt = EARLIER)),
+        )
+        app.server.silentAsk()
+        app.bar.press(app.shown.bar!!)
+        runCurrent()
+        assertTrue(app.shown.pressing)
+        app.bar.choose(TABLET)
+        runCurrent()
+        assertFalse(app.shown.pressing)
+        app.bar.choose(TV)
+        runCurrent()
+        assertTrue(app.shown.pressing)
+    }
+
+    @Test
+    fun theBarsDeviceStandsFirstThenTheOthersByName() = app { app ->
+        hello(
+            app,
+            deviceData(ref = LAPTOP, name = "Cellar", playing = playingData(session = "c", startedAt = LATER)),
+            deviceData(ref = TABLET, name = "Beamer", playing = playingData(session = "b", startedAt = EARLIER)),
+            deviceData(name = "Amp"),
+        )
+        assertEquals(listOf("Cellar", "Amp", "Beamer"), app.shown.rows.map { it.name })
+        app.bar.choose(TABLET)
+        runCurrent()
+        assertEquals(listOf("Beamer", "Amp", "Cellar"), app.shown.rows.map { it.name })
+    }
+
+    @Test
+    fun anEpisodesShowIsItsTitleWithoutTheCode() = app { app ->
+        hello(app, deviceData(playing = playingData()))
+        assertEquals("Pioneer One", app.shown.bar?.playing?.show)
+
+        app.cast.value = casting(session = null, startedAtMs = BOOT + 1_000_000_000).copy(title = "Sintel — S01E01", show = "Sintel")
+        runCurrent()
+        assertEquals("Sintel", app.shown.rows.first { it.key == CAST_ROW }.playing?.show)
     }
 
     @Test

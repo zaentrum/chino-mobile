@@ -119,8 +119,13 @@ data class DeviceAskBody(
 )
 
 /** The reason of a 409 `device_refused`, or null. */
-internal fun refusalReason(body: String): String? = try {
-    ((ChinoJson.parseToJsonElement(body) as? JsonObject)?.get("reason") as? kotlinx.serialization.json.JsonPrimitive)?.content
+internal fun refusalReason(body: String): String? = said(body, "reason")
+
+/** Whether a 404 is the server's own word that it has no devices. */
+internal fun saysDevicesOff(body: String): Boolean = said(body, "error") == "devices_off"
+
+private fun said(body: String, name: String): String? = try {
+    ((ChinoJson.parseToJsonElement(body) as? JsonObject)?.get(name) as? kotlinx.serialization.json.JsonPrimitive)?.content
 } catch (e: IllegalArgumentException) {
     null
 }
