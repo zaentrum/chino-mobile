@@ -369,11 +369,11 @@ class ViewingsDrawnTest {
     }
 
     @Test
-    fun change6C29_aFileOfSeveralEpisodesSaysTheTotalOfItsFirstEpisodeThatHasOne() {
+    fun change6C29_aFileOfSeveralEpisodesSaysTheHighestTotalOfItsEpisodes() {
         episodes =
             """{"id":"ep1","title":"First Episode","season_number":1,"episode_number":1,"covers":["ep2"],"episodeEnd":2},""" +
                 """{"id":"ep2","title":"Second Episode","season_number":1,"episode_number":2,"coveredBy":"ep1"}"""
-        viewings = """{"count":0,"days":[],"episodes":{},"all_accounts":2.5,"episodes_all_accounts":{"ep2":4}}"""
+        viewings = """{"count":0,"days":[],"episodes":{},"all_accounts":2.5,"episodes_all_accounts":{"ep1":2,"ep2":4}}"""
         page("show")
         waitForText("all accounts: 2.5 times")
         openSeason()
