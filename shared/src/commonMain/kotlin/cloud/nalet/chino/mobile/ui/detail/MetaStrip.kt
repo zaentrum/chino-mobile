@@ -27,6 +27,7 @@ import cloud.nalet.chino.mobile.data.model.CastMember
 import cloud.nalet.chino.mobile.data.model.Item
 import cloud.nalet.chino.mobile.data.model.groupCredits
 import cloud.nalet.chino.mobile.ui.player.SubtitleLabelInput
+import cloud.nalet.chino.mobile.ui.player.saysForced
 import cloud.nalet.chino.mobile.ui.player.subtitleLabel
 import cloud.nalet.chino.mobile.ui.theme.ChinoCloudBlue
 import cloud.nalet.chino.mobile.ui.theme.ChinoFg2
@@ -193,11 +194,12 @@ internal fun MetaText(text: String, maxLines: Int = Int.MAX_VALUE) {
 
 /** The title's subtitles, each once, as the player's menu names them
  *  ([subtitleLabel]): the language, then the kind ("German", "English · for
- *  deaf and hard of hearing", "German · foreign-language parts only"); a
- *  track in no language by its label. */
+ *  deaf and hard of hearing"); a track in no language by its label. The
+ *  foreign-language parts are not named, nor a language that has only them. */
 internal fun subtitleSummary(item: Item): String? =
     item.subtitles
-        .map { sub -> subtitleLabel(SubtitleLabelInput(sub.lang, sub.label, sub.forced)) }
+        .filterNot { it.forced || saysForced(it.label) }
+        .map { sub -> subtitleLabel(SubtitleLabelInput(sub.lang, sub.label)) }
         .distinct()
         .joinToString(", ")
         .takeIf { it.isNotBlank() }
