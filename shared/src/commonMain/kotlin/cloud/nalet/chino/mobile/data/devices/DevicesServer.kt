@@ -1,0 +1,49 @@
+package cloud.nalet.chino.mobile.data.devices
+
+import cloud.nalet.chino.mobile.data.api.callsOf
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeoutConfig
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.accept
+import io.ktor.client.request.post
+import io.ktor.client.request.preparePost
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
+import io.ktor.utils.io.ByteReadChannel
+import kotlinx.coroutines.withContext
+
+/** The longest the connection's socket waits for a byte: past the silence the
+ *  app itself ends a connection after ([DEVICE_SILENCE_MS]). */
+private const val CONNECTION_SOCKET_MS = 60_000L
+
+/** chino-api's two routes of a person's own devices, each call [accountId]'s,
+ *  over the app's own client. A refusal is the client's ApiStatusException. */
+class DevicesServer(private val http: HttpClient) {
+    /** Connects and hands the stream of events to [read]; the connection
+     *  lasts as long as [read] does. */
+    suspend fun connect(accountId: String, body: DevicesConnect, read: suspend (ByteReadChannel) -> Unit) {
+        withContext(callsOf(accountId)) {
+            http.preparePost("v1/me/devices/connect") {
+                contentType(ContentType.Application.Json)
+                accept(ContentType.Text.EventStream)
+                setBody(body)
+                timeout {
+                    requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                    socketTimeoutMillis = CONNECTION_SOCKET_MS
+                }
+            }.execute { response -> read(response.bodyAsChannel()) }
+        }
+    }
+
+    /** Asks the device [ref] for [body]; returns when that device did it. */
+    suspend fun ask(accountId: String, ref: String, body: DeviceAskBody) {
+        withContext(callsOf(accountId)) {
+            http.post("v1/me/devices/$ref/ask") {
+                contentType(ContentType.Application.Json)
+                setBody(body)
+            }
+        }
+    }
+}

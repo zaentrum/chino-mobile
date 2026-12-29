@@ -51,6 +51,10 @@ data class ServerFeatures(
     /** The account keeps audio, subtitles, auto-skip intros, auto-play next
      *  and the countdown (change 16.C34): without it they are the phone's. */
     @SerialName("playback_settings") val playbackSettings: Boolean = false,
+    /** The server tells a person's devices of each other (change 14.C19):
+     *  without it the app connects to nothing, and shows no bar, list or
+     *  switch of it. Off where the server doesn't say. */
+    val devices: Boolean = false,
 )
 
 @Serializable

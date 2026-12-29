@@ -1,0 +1,351 @@
+package cloud.nalet.chino.mobile.data.devices
+
+import cloud.nalet.chino.mobile.data.api.ApiStatusException
+import cloud.nalet.chino.mobile.data.play.PlayDevice
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.readUTF8Line
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.random.Random
+
+/** A connection that says nothing for this long is gone: the server comments
+ *  every 20 s. */
+const val DEVICE_SILENCE_MS = 45_000L
+
+/** This long without a connection, the app says nothing of other devices. */
+const val DEVICES_LOST_MS = 10_000L
+
+/** How long an ask waits for its answer. */
+const val DEVICE_ASK_MS = 3_000L
+
+/** The pauses before the next connection: 1, 2, 4, then 8 s. */
+private const val FIRST_PAUSE_MS = 1_000L
+private const val LONGEST_PAUSE_MS = 8_000L
+
+/** The pause after the server answered that the account has as many devices
+ *  connected as may be. */
+internal const val DEVICES_FULL_PAUSE_MS = 60_000L
+
+/** How long before the sign-in of a connection ends the next one is asked
+ *  for, and the shortest time between two such looks. */
+internal const val RENEW_BEFORE_MS = 45_000L
+internal const val RENEW_AGAIN_MS = 10_000L
+
+/** How near its end a connection's sign-in has to be for the connection's end
+ *  to be that: the next is opened at once. */
+private const val SIGN_IN_OVER_MS = 5_000L
+
+/** The sign-in a connection is opened with: the account's token, and when it
+ *  ends, by the wall clock. */
+data class SignIn(val token: String, val endsAtMs: Long)
+
+/** Whose connection is wanted, and whether this device is shown to the
+ *  account's others. */
+data class DevicesWanted(val account: String, val shown: Boolean)
+
+/** A device as last told, and when that was, by this device's clock since it
+ *  started. */
+data class KnownDevice(val told: ToldDevice, val heardAtMs: Long)
+
+/** What [account] is told of its other devices. [ref]: this device's own.
+ *  [clockOffsetMs]: how far the server's clock is ahead of this device's
+ *  since it started. */
+data class DevicesSeen(
+    val account: String? = null,
+    val ref: String? = null,
+    val devices: Map<String, KnownDevice> = emptyMap(),
+    val clockOffsetMs: Long? = null,
+)
+
+/** What became of an ask. */
+enum class AskOutcome {
+    /** The device did it; what it plays now comes as an event. */
+    Done,
+
+    /** No answer in time, or none at all. Nothing is sent again. */
+    NoAnswer,
+    CannotPlay,
+    NeedsClick,
+
+    /** Refused for a reason there is no word for. */
+    Refused,
+}
+
+/** Why a connection ended. */
+private sealed interface End {
+    /** Another connection of this device took its place: none is opened. */
+    data object Replaced : End
+
+    /** The server has no devices, or won't take this one: none is opened. */
+    data object Off : End
+
+    /** A new sign-in, or the old one over: the next at once. */
+    data object Next : End
+    data class Later(val atLeastMs: Long) : End
+
+    /** Anything else: after a pause. */
+    data object Lost : End
+}
+
+/**
+ * The app's one connection to the account's other devices (14.C11, 14.C19):
+ * open while it is [want]ed, closed when it is not, another account's closed
+ * before the next is opened. Nothing waits for it.
+ *
+ * [device] and [client]: who connects. [signInOf]: an account's sign-in, a
+ * new one where the old is about to end. [sinceBoot]: this device's clock,
+ * which goes on while it sleeps; [epochNow]: the wall clock, which a
+ * sign-in's end is said by.
+ */
+class OwnDevices(
+    private val server: DevicesServer,
+    scope: CoroutineScope,
+    private val device: suspend () -> PlayDevice,
+    private val client: String,
+    private val signInOf: suspend (accountId: String) -> SignIn?,
+    private val sinceBoot: () -> Long,
+    private val epochNow: () -> Long,
+    private val jitter: (upToMs: Long) -> Long = { if (it > 0) Random.nextLong(it) else 0 },
+) {
+    private val wanted = MutableStateFlow<DevicesWanted?>(null)
+    private val _seen = MutableStateFlow(DevicesSeen())
+    val seen: StateFlow<DevicesSeen> = _seen.asStateFlow()
+
+    /** How often the server went out of reach, and came back into it. */
+    private val lost = MutableStateFlow(0)
+    private val back = MutableStateFlow(0)
+
+    init {
+        scope.launch { wanted.collectLatest { w -> if (w != null) keep(w) } }
+    }
+
+    /** [next]'s connection from now on; null: none. What another account was
+     *  told is gone with this call, and so is everything once none is wanted. */
+    fun want(next: DevicesWanted?) {
+        val before = wanted.value
+        if (before == next) return
+        // First what is known: a connection still on its way out writes only
+        // while the account it is for is the one known.
+        if (before?.account != next?.account) _seen.value = DevicesSeen(account = next?.account)
+        wanted.value = next
+    }
+
+    /** The server stopped answering the app, or answers it again. */
+    fun serverReached(reached: Boolean) {
+        if (reached) back.update { it + 1 } else lost.update { it + 1 }
+    }
+
+    /** Asks the device [ref] for [what] ("play" or "pause") once. */
+    suspend fun ask(ref: String, what: String): AskOutcome {
+        val account = wanted.value?.account ?: return AskOutcome.NoAnswer
+        val by = _seen.value.ref
+        return withTimeoutOrNull(DEVICE_ASK_MS) {
+            try {
+                server.ask(account, ref, DeviceAskBody(what, by))
+                AskOutcome.Done
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiStatusException) {
+                when {
+                    e.status == 409 -> when (refusalReason(e.body)) {
+                        "cannot_play" -> AskOutcome.CannotPlay
+                        "needs_click" -> AskOutcome.NeedsClick
+                        else -> AskOutcome.Refused
+                    }
+                    e.status == 429 -> AskOutcome.Refused
+                    else -> AskOutcome.NoAnswer
+                }
+            } catch (e: Exception) {
+                AskOutcome.NoAnswer
+            }
+        } ?: AskOutcome.NoAnswer
+    }
+
+    /** [w]'s connection, opened again whenever it ends, until cancelled. */
+    private suspend fun keep(w: DevicesWanted) = coroutineScope {
+        var pauses = 0
+        var forgetting: Job? = null
+        fun forgetSoon() {
+            if (forgetting == null) {
+                forgetting = launch {
+                    delay(DEVICES_LOST_MS)
+                    forget(w.account)
+                }
+            }
+        }
+        while (true) {
+            val backBefore = back.value
+            forgetSoon()
+            val end = connect(w) {
+                pauses = 0
+                forgetting?.cancel()
+                forgetting = null
+            }
+            val pause = when (end) {
+                End.Replaced, End.Off -> {
+                    forgetting?.cancel()
+                    forget(w.account)
+                    break
+                }
+                End.Next -> {
+                    forgetSoon()
+                    continue
+                }
+                is End.Later -> maxOf(end.atLeastMs, pauseAfter(pauses))
+                End.Lost -> pauseAfter(pauses)
+            }
+            forgetSoon()
+            pauses++
+            // The server back in reach cuts the pause short.
+            withTimeoutOrNull(pause + jitter(pause / 5)) { back.first { it != backBefore } }
+        }
+    }
+
+    private fun pauseAfter(pauses: Int): Long = minOf(FIRST_PAUSE_MS shl minOf(pauses, 3), LONGEST_PAUSE_MS)
+
+    /** Nothing is known of [account]'s devices any more. */
+    private fun forget(account: String) {
+        _seen.update { if (it.account == account) DevicesSeen(account = account) else it }
+    }
+
+    /** One connection, to its end. [greeted]: its hello arrived. */
+    private suspend fun connect(w: DevicesWanted, greeted: () -> Unit): End {
+        val signIn = try {
+            signInOf(w.account)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        } ?: return End.Lost
+        val lostBefore = lost.value
+        var end: End = End.Lost
+        var greetedAt: Long? = null
+        coroutineScope {
+            val reading = async {
+                try {
+                    val body = DevicesConnect(device(), client, shown = w.shown, can = emptyList())
+                    val sentAt = sinceBoot()
+                    server.connect(w.account, body) { stream ->
+                        read(w.account, stream, sentAt, {
+                            greetedAt = sinceBoot()
+                            greeted()
+                        }, { why -> if (why == "replaced") end = End.Replaced })
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: ApiStatusException) {
+                    end = refused(e)
+                } catch (e: Exception) {
+                    // No answer, or the connection broke.
+                }
+            }
+            // Out of reach, the connection is not waited on.
+            val outOfReach = launch {
+                lost.first { it != lostBefore }
+                reading.cancel()
+            }
+            // The next sign-in before this one ends.
+            val renewing = launch {
+                while (true) {
+                    delay(maxOf(signIn.endsAtMs - RENEW_BEFORE_MS - epochNow(), RENEW_AGAIN_MS))
+                    val next = try {
+                        signInOf(w.account)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        null
+                    }
+                    if (next != null && next.token != signIn.token) {
+                        end = End.Next
+                        reading.cancel()
+                    }
+                }
+            }
+            reading.join()
+            outOfReach.cancel()
+            renewing.cancel()
+        }
+        currentCoroutineContext().ensureActive()
+        // The connection ended with its sign-in: the next at once. Only one
+        // that lasted, so that no clock or sign-in makes the app ask without
+        // end.
+        val stood = greetedAt?.let { sinceBoot() - it >= RENEW_AGAIN_MS } == true
+        if (end == End.Lost && stood && epochNow() >= signIn.endsAtMs - SIGN_IN_OVER_MS) end = End.Next
+        return end
+    }
+
+    private fun refused(e: ApiStatusException): End = when (e.status) {
+        400, 404 -> End.Off
+        429 -> End.Later(DEVICES_FULL_PAUSE_MS)
+        503 -> End.Later((e.retryAfter?.toLongOrNull() ?: 0L).coerceIn(0L, 60L) * 1000)
+        else -> End.Lost
+    }
+
+    /** Reads [stream] to its end, or to its silence. */
+    private suspend fun read(
+        account: String,
+        stream: ByteReadChannel,
+        sentAt: Long,
+        greeted: () -> Unit,
+        said: (comment: String) -> Unit,
+    ) {
+        val lines = EventLines()
+        var hello = false
+        while (true) {
+            val line = withTimeoutOrNull(DEVICE_SILENCE_MS) { stream.readUTF8Line() } ?: return
+            when (val got = lines.line(line)) {
+                null -> Unit
+                is EventLines.Said.Comment -> said(got.text)
+                is EventLines.Said.Event -> when (val event = deviceEvent(got.name, got.data)) {
+                    is DeviceEvent.Hello -> {
+                        hello = true
+                        greet(account, event.hello, sentAt)
+                        greeted()
+                    }
+                    is DeviceEvent.Device -> if (hello) tell(account, event.device)
+                    is DeviceEvent.Gone -> if (hello) gone(account, event.ref)
+                    // This device says it can do nothing yet: nothing is asked
+                    // of it that it would carry out.
+                    is DeviceEvent.Ask, null -> Unit
+                }
+            }
+        }
+    }
+
+    /** The whole list: nothing of an earlier one stays. */
+    private fun greet(account: String, hello: DevicesHello, sentAt: Long) {
+        val now = sinceBoot()
+        _seen.update { seen ->
+            if (seen.account != account) return@update seen
+            DevicesSeen(
+                account = account,
+                ref = hello.ref,
+                devices = hello.devices.associate { it.ref to KnownDevice(it, now) },
+                clockOffsetMs = hello.arrived?.let { it - sentAt },
+            )
+        }
+    }
+
+    private fun tell(account: String, device: ToldDevice) {
+        val now = sinceBoot()
+        _seen.update { if (it.account != account) it else it.copy(devices = it.devices + (device.ref to KnownDevice(device, now))) }
+    }
+
+    private fun gone(account: String, ref: String) {
+        _seen.update { if (it.account != account) it else it.copy(devices = it.devices - ref) }
+    }
+}

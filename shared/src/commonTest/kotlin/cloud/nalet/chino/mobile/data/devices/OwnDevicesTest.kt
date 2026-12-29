@@ -1,0 +1,369 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
+package cloud.nalet.chino.mobile.data.devices
+
+import cloud.nalet.chino.mobile.data.api.respondText
+import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class OwnDevicesTest {
+    private fun phone(block: suspend TestScope.(Phone, StandInServer) -> Unit) = runTest {
+        val server = StandInServer(this)
+        block(Phone(this, server), server)
+    }
+
+    @Test
+    fun aConnectionSaysWhoConnects() = phone { phone, server ->
+        phone.open(shown = false)
+        val connection = server.connections.single()
+        assertEquals("Bearer token-of-anna", connection.authorization)
+        assertEquals(
+            """{"device":{"id":"0123456789abcdef0123456789abcdef","name":"Alex's phone","kind":"phone"},""" +
+                """"client":"chino-mobile","shown":false,"can":[]}""",
+            connection.body,
+        )
+    }
+
+    @Test
+    fun nothingIsConnectedUntilItIsWanted() = phone { phone, server ->
+        phone.pass(60_000)
+        assertTrue(server.connections.isEmpty())
+    }
+
+    @Test
+    fun helloBringsNoneOneOrThreeDevices() = phone { phone, _ ->
+        phone.open()
+        phone.last.hello()
+        assertEquals(OWN, phone.seen.ref)
+        assertEquals(emptyList(), phone.names)
+
+        phone.last.hello(deviceData())
+        assertEquals(listOf("Living Room TV"), phone.names)
+
+        phone.last.hello(
+            deviceData(),
+            deviceData(ref = TABLET, name = "Living Room TV", kind = "tablet"),
+            deviceData(ref = LAPTOP, name = "n".repeat(60), kind = "computer"),
+        )
+        assertEquals(listOf("Living Room TV", "Living Room TV", "n".repeat(60)), phone.names)
+    }
+
+    @Test
+    fun aDeviceComesChangesAndLeaves() = phone { phone, _ ->
+        phone.open()
+        phone.last.hello()
+        phone.last.device(deviceData())
+        assertNull(phone.seen.devices.getValue(TV).told.playing)
+
+        phone.pass(2_000)
+        phone.last.device(deviceData(playing = playingData()))
+        val playing = phone.seen.devices.getValue(TV)
+        assertEquals("playing", playing.told.playing?.state)
+        assertEquals(BOOT + 2_000, playing.heardAtMs)
+
+        phone.last.device(deviceData(connected = false, playing = playingData(itemId = null, title = null, code = null, positionSec = null)))
+        val gone = phone.seen.devices.getValue(TV).told
+        assertEquals(false, gone.connected)
+        assertNull(gone.playing?.title)
+        assertNull(gone.playing?.itemId)
+
+        phone.last.event("gone", """{"ref":"$TV"}""")
+        assertEquals(emptyList(), phone.names)
+    }
+
+    @Test
+    fun anEventCutInTheMiddleIsNotReadAndTheNextHelloIsTheWholeList() = phone { phone, server ->
+        phone.open()
+        phone.last.hello(deviceData(), deviceData(ref = TABLET, name = "Kitchen tablet", kind = "tablet"))
+        phone.last.say("event: gone\ndata: {\"ref\":\"$TV\"}")
+        phone.last.cut()
+        // Kept while the next connection is opened.
+        assertEquals(listOf("Living Room TV", "Kitchen tablet"), phone.names)
+
+        phone.pass(1_000)
+        assertEquals(2, server.connections.size)
+        phone.last.hello(deviceData(ref = LAPTOP, name = "Study", kind = "computer"))
+        assertEquals(listOf("Study"), phone.names)
+    }
+
+    @Test
+    fun theNextConnectionFollowsAfterOneTwoFourAndThenEightSeconds() = phone { phone, server ->
+        repeat(6) { server.refuse(HttpStatusCode.BadGateway) }
+        phone.open()
+        phone.pass(60_000)
+        assertEquals(listOf(0L, 1_000L, 3_000L, 7_000L, 15_000L, 23_000L), server.connections.take(6).map { it.openedAtMs })
+    }
+
+    @Test
+    fun aHelloStartsThePausesOver() = phone { phone, server ->
+        repeat(3) { server.refuse(HttpStatusCode.BadGateway) }
+        phone.open()
+        phone.pass(7_000)
+        phone.last.hello()
+        phone.last.end()
+        phone.pass(1_000)
+        assertEquals(5, server.connections.size)
+    }
+
+    @Test
+    fun aSilentConnectionIsLeftAfter45Seconds() = phone { phone, server ->
+        phone.open()
+        phone.last.hello(deviceData())
+        phone.pass(40_000)
+        phone.last.say(": hb\n\n")
+        phone.pass(44_999)
+        assertEquals(1, server.open.size)
+        assertEquals(1, server.connections.size)
+
+        phone.pass(1)
+        assertEquals(40_000L + 45_000, server.connections.single().closedAtMs)
+        phone.pass(1_000)
+        assertEquals(2, server.connections.size)
+    }
+
+    @Test
+    fun tenSecondsWithoutAConnectionNothingIsKnown() = phone { phone, server ->
+        phone.open()
+        phone.last.hello(deviceData())
+        repeat(20) { server.refuse(HttpStatusCode.BadGateway) }
+        phone.last.cut()
+        phone.pass(9_999)
+        assertEquals(listOf("Living Room TV"), phone.names)
+        phone.pass(1)
+        assertEquals(emptyList(), phone.names)
+        assertEquals("anna", phone.seen.account)
+    }
+
+    @Test
+    fun aConnectionThatIsNeverGreetedForgetsTheListToo() = phone { phone, server ->
+        phone.open()
+        phone.last.hello(deviceData())
+        phone.last.end()
+        phone.pass(1_000)
+        // Open, and saying nothing.
+        assertEquals(2, server.connections.size)
+        assertEquals(1, server.open.size)
+        phone.pass(9_000)
+        assertEquals(emptyList(), phone.names)
+    }
+
+    @Test
+    fun replacedByAnotherConnectionNoneIsOpenedAgain() = phone { phone, server ->
+        phone.open()
+        phone.last.hello(deviceData())
+        phone.last.end(why = "replaced")
+        assertEquals(emptyList(), phone.names)
+        phone.pass(600_000)
+        assertEquals(1, server.connections.size)
+
+        phone.put(away = true)
+        phone.put(away = false)
+        assertEquals(2, server.connections.size)
+    }
+
+    @Test
+    fun theServerStoppingIsConnectedAfreshAfterAPause() = phone { phone, server ->
+        phone.open()
+        phone.last.hello()
+        phone.last.end(why = "server")
+        assertEquals(1, server.connections.size)
+        phone.pass(1_000)
+        assertEquals(2, server.connections.size)
+    }
+
+    @Test
+    fun aFullAccountWaitsAMinute() = phone { phone, server ->
+        server.refuse(HttpStatusCode.TooManyRequests, """{"error":"too_many_devices","values":{"maxDevices":32}}""")
+        phone.open()
+        phone.pass(59_999)
+        assertEquals(1, server.connections.size)
+        phone.pass(1)
+        assertEquals(2, server.connections.size)
+    }
+
+    @Test
+    fun aServerNotReadyIsAskedAgainWhenItSaid() = phone { phone, server ->
+        server.refuse(HttpStatusCode.ServiceUnavailable, """{"error":"devices_not_now"}""", retryAfter = "5")
+        phone.open()
+        phone.pass(4_999)
+        assertEquals(1, server.connections.size)
+        phone.pass(1)
+        assertEquals(2, server.connections.size)
+    }
+
+    @Test
+    fun aServerWithoutDevicesIsNotAskedAgain() = phone { phone, server ->
+        server.refuse(HttpStatusCode.NotFound, """{"error":"devices_off"}""")
+        phone.open()
+        phone.pass(600_000)
+        assertEquals(1, server.connections.size)
+    }
+
+    @Test
+    fun anotherAccountsConnectionOpensOnceTheOldOneIsClosed() = phone { phone, server ->
+        phone.open("anna")
+        phone.last.hello(deviceData())
+        server.signedIn = "ben"
+        phone.devices.want(DevicesWanted("ben", true))
+        // Nothing of anna's is known from this moment.
+        assertEquals("ben", phone.seen.account)
+        assertEquals(emptyList(), phone.names)
+        assertNull(phone.seen.ref)
+        runCurrent()
+        val (first, second) = server.connections
+        assertEquals(0L, first.closedAtMs)
+        assertEquals("Bearer token-of-ben", second.authorization)
+        assertEquals(listOf(second), server.open)
+    }
+
+    @Test
+    fun putAwayTheConnectionClosesAndBackInFrontItOpens() = phone { phone, server ->
+        phone.open()
+        phone.last.hello(deviceData())
+        phone.put(away = true)
+        assertTrue(server.open.isEmpty())
+        assertEquals(emptyList(), phone.names)
+        phone.pass(600_000)
+        assertEquals(1, server.connections.size)
+
+        phone.put(away = false)
+        assertEquals(2, server.connections.size)
+        assertEquals(1, server.open.size)
+    }
+
+    @Test
+    fun theSwitchChangedConnectsAgainAndKeepsTheList() = phone { phone, server ->
+        phone.open(shown = true)
+        phone.last.hello(deviceData())
+        phone.devices.want(DevicesWanted("anna", shown = false))
+        runCurrent()
+        assertEquals(2, server.connections.size)
+        assertEquals(1, server.open.size)
+        assertTrue("\"shown\":false" in phone.last.body)
+        assertEquals(listOf("Living Room TV"), phone.names)
+    }
+
+    @Test
+    fun theNextSignInIsConnectedWithBeforeThisOneEnds() = phone { phone, server ->
+        phone.signInEndsAtMs = EPOCH + 300_000
+        phone.renewsAfterMs = 240_000
+        phone.open()
+        phone.last.hello(deviceData())
+        phone.pass(30_000)
+        phone.last.say(": hb\n\n")
+        repeat(7) {
+            phone.pass(30_000)
+            phone.last.say(": hb\n\n")
+        }
+        assertEquals(1, server.connections.size)
+        phone.pass(15_000)
+        assertEquals(1, phone.renewals)
+        assertEquals(2, server.connections.size)
+        assertEquals(255_000L, phone.last.openedAtMs)
+        assertEquals(listOf(phone.last), server.open)
+        assertEquals(listOf("Living Room TV"), phone.names)
+    }
+
+    @Test
+    fun aConnectionThatEndsWithItsSignInIsFollowedAtOnce() = phone { phone, server ->
+        phone.signInEndsAtMs = EPOCH + 30_000
+        phone.open()
+        phone.last.hello()
+        phone.pass(30_000)
+        phone.last.end()
+        assertEquals(2, server.connections.size)
+        assertEquals(30_000L, phone.last.openedAtMs)
+    }
+
+    @Test
+    fun aConnectionThatEndsAsItOpensIsNotFollowedAtOnceAgain() = phone { phone, server ->
+        phone.signInEndsAtMs = EPOCH - 1
+        phone.open()
+        phone.last.hello()
+        phone.last.end()
+        assertEquals(1, server.connections.size)
+    }
+
+    @Test
+    fun theServerOutOfReachEndsTheConnectionAndBackInReachOpensItAtOnce() = phone { phone, server ->
+        phone.open()
+        phone.last.hello(deviceData())
+        repeat(5) { server.refuse(HttpStatusCode.BadGateway) }
+        phone.devices.serverReached(false)
+        runCurrent()
+        assertEquals(0L, server.connections.first().closedAtMs)
+        phone.pass(10_000)
+        assertEquals(emptyList(), phone.names)
+        val tried = server.connections.size
+        phone.pass(100)
+        assertEquals(tried, server.connections.size)
+        phone.devices.serverReached(true)
+        runCurrent()
+        assertEquals(tried + 1, server.connections.size)
+        assertEquals(10_100L, phone.last.openedAtMs)
+    }
+
+    @Test
+    fun theServersClockIsReadFromHello() = phone { phone, _ ->
+        phone.open()
+        phone.last.hello(arrived = 9_000_000_000L)
+        assertEquals(9_000_000_000L - BOOT, phone.seen.clockOffsetMs)
+    }
+
+    @Test
+    fun anAskNamesWhoAsksAndIsSentOnce() = phone { phone, server ->
+        phone.open()
+        phone.last.hello(deviceData(playing = playingData()))
+        val asking = async { phone.devices.ask(TV, "pause") }
+        runCurrent()
+        assertEquals(AskOutcome.Done, asking.await())
+        val ask = server.asks.single()
+        assertEquals("/api/v1/me/devices/$TV/ask", ask.path)
+        assertEquals("Bearer token-of-anna", ask.authorization)
+        assertEquals("""{"do":"pause","by":"$OWN"}""", ask.body)
+    }
+
+    @Test
+    fun anAskWithoutAnAnswerIsGivenUpAfterThreeSeconds() = phone { phone, server ->
+        phone.open()
+        phone.last.hello(deviceData(playing = playingData()))
+        server.silentAsk()
+        val asking = async { phone.devices.ask(TV, "pause") }
+        phone.pass(2_999)
+        assertTrue(asking.isActive)
+        phone.pass(1)
+        assertEquals(AskOutcome.NoAnswer, asking.await())
+        phone.pass(60_000)
+        phone.last.say(": hb\n\n")
+        assertEquals(1, server.asks.size)
+    }
+
+    @Test
+    fun theServersRefusalsOfAnAsk() = phone { phone, server ->
+        phone.open()
+        phone.last.hello(deviceData(playing = playingData()))
+        suspend fun answered(status: HttpStatusCode, body: String): AskOutcome {
+            server.asked = { respondText(body, status) }
+            val asking = async { phone.devices.ask(TV, "pause") }
+            runCurrent()
+            return asking.await()
+        }
+        fun refused(reason: String) = """{"error":"device_refused","reason":"$reason","detail":"the device can't do what was asked"}"""
+
+        assertEquals(AskOutcome.NoAnswer, answered(HttpStatusCode.GatewayTimeout, """{"error":"device_no_answer"}"""))
+        assertEquals(AskOutcome.NoAnswer, answered(HttpStatusCode.NotFound, """{"error":"device_gone"}"""))
+        assertEquals(AskOutcome.NoAnswer, answered(HttpStatusCode.ServiceUnavailable, """{"error":"devices_not_now"}"""))
+        assertEquals(AskOutcome.CannotPlay, answered(HttpStatusCode.Conflict, refused("cannot_play")))
+        assertEquals(AskOutcome.NeedsClick, answered(HttpStatusCode.Conflict, refused("needs_click")))
+        assertEquals(AskOutcome.Refused, answered(HttpStatusCode.Conflict, refused("not_now")))
+        assertEquals(AskOutcome.Refused, answered(HttpStatusCode.TooManyRequests, """{"error":"too_many_asks"}"""))
+        assertEquals(7, server.asks.size)
+    }
+}
