@@ -38,4 +38,27 @@ class TitleViewingsTest {
         assertEquals("Europe/Zurich", url.parameters["tz"])
         assertEquals(TitleViewings(1, listOf("2026-11-05"), mapOf("ep1" to Viewings(2, listOf("2026-11-05", "2026-10-01")))), viewings)
     }
+
+    @Test
+    fun change6C29_theWordsAreTheRows() {
+        assertNull(allAccountsWords(null))
+        assertNull(allAccountsWords(null, show = true))
+        assertEquals("all accounts: 1 time", allAccountsWords(1.0))
+        assertEquals("all accounts: 5 times", allAccountsWords(5.0))
+        assertEquals("all accounts: 1.5 times", allAccountsWords(1.5, show = true))
+        assertEquals("all accounts: 1.0 times", allAccountsWords(1.0, show = true))
+        assertEquals("all accounts: 0.0 times", allAccountsWords(0.0, show = true))
+        assertEquals("all accounts: 12.3 times", allAccountsWords(12.3, show = true))
+    }
+
+    @Test
+    fun change6C29_theTotalsAreReadWhereSentAndAbsentFromAnOlderServer() = runTest {
+        var body = """{"count":0,"days":[],"all_accounts":1,"episodes_all_accounts":{"ep1":2}}"""
+        val server = FakeServer { respondJson(body) }
+        val sent = server.api.titleViewings("show", "Europe/Zurich")
+        assertEquals(1.0, sent.allAccounts)
+        assertEquals(mapOf("ep1" to 2), sent.episodesAllAccounts)
+        body = """{"count":0,"days":[]}"""
+        assertEquals(TitleViewings(), server.api.titleViewings("show", "Europe/Zurich"))
+    }
 }

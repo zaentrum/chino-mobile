@@ -311,4 +311,85 @@ class ViewingsDrawnTest {
         assertEquals(0, answered.get())
         nothingSaid()
     }
+
+    private fun count(text: String) = compose.onAllNodes(hasText(text)).fetchSemanticsNodes().size
+
+    private fun noAllAccounts() =
+        assertTrue(compose.onAllNodes(hasText("all accounts", substring = true)).fetchSemanticsNodes().isEmpty())
+
+    @Test
+    fun change6C29_aMoviesLineStandsUnderItsOwnAndAboveTheDays() {
+        viewings = """{"count":1,"days":["2026-11-05"],"all_accounts":5}"""
+        page("film")
+        waitForText("all accounts: 5 times")
+        assertTrue(top("watched once") < top("all accounts: 5 times"))
+        assertTrue(top("all accounts: 5 times") < top("5 nov 2026"))
+        assertTrue(top("5 nov 2026") < top("An invented story."))
+    }
+
+    @Test
+    fun change6C29_withNoViewingOfItsOwnTheLineStandsWhereThatWould() {
+        viewings = """{"count":0,"days":[],"all_accounts":1}"""
+        page("film")
+        waitForText("all accounts: 1 time")
+        assertTrue(top("all accounts: 1 time") < top("An invented story."))
+        assertTrue(compose.onAllNodes(hasText("watched ", substring = true)).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun change6C29_aShowHasOneDecimalAndAnEpisodeNeverWatchedHereSaysItsOwnCount() {
+        viewings = """{"count":0,"days":[],"episodes":{"ep1":{"count":1,"days":["2026-04-09"]}},""" +
+            """"all_accounts":1,"episodes_all_accounts":{"ep1":2,"ep2":3}}"""
+        page("show")
+        waitForText("all accounts: 1.0 times")
+        openSeason()
+        waitForText("all accounts: 3 times")
+        assertTrue(top("First Episode") < top("watched once"))
+        assertTrue(top("watched once") < top("all accounts: 2 times"))
+        assertTrue(top("all accounts: 2 times") < top("9 apr 2026"))
+        assertTrue(top("9 apr 2026") < top("Second Episode"))
+        assertTrue(top("Second Episode") < top("all accounts: 3 times"))
+    }
+
+    @Test
+    fun change6C29_aShowWhoseNumberRoundsToNothingSaysSo() {
+        viewings = """{"count":0,"days":[],"episodes":{},"all_accounts":0,"episodes_all_accounts":{}}"""
+        page("show")
+        waitForText("all accounts: 0.0 times")
+        openSeason()
+        assertEquals(1, compose.onAllNodes(hasText("all accounts", substring = true)).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun change6C29_aServerThatSendsNoTotalGetsNoLine() {
+        viewings = """{"count":1,"days":["2026-11-05"]}"""
+        page("film")
+        waitForText("watched once")
+        noAllAccounts()
+    }
+
+    @Test
+    fun change6C29_aFileOfSeveralEpisodesSaysTheTotalOfItsFirstEpisodeThatHasOne() {
+        episodes =
+            """{"id":"ep1","title":"First Episode","season_number":1,"episode_number":1,"covers":["ep2"],"episodeEnd":2},""" +
+                """{"id":"ep2","title":"Second Episode","season_number":1,"episode_number":2,"coveredBy":"ep1"}"""
+        viewings = """{"count":0,"days":[],"episodes":{},"all_accounts":2.5,"episodes_all_accounts":{"ep2":4}}"""
+        page("show")
+        waitForText("all accounts: 2.5 times")
+        openSeason()
+        waitForText("all accounts: 4 times")
+        assertEquals(1, count("all accounts: 4 times"))
+    }
+
+    @Test
+    fun change6C29_theTotalIsReadAgainAfterAMark() {
+        viewings = """{"count":0,"days":[]}"""
+        viewingsAfter = """{"count":1,"days":["2026-11-05"],"all_accounts":1}"""
+        page("film")
+        waitForText("An invented story.")
+        settle()
+        noAllAccounts()
+        mark(0)
+        waitForText("all accounts: 1 time")
+    }
 }
