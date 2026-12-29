@@ -516,30 +516,28 @@ private fun IosPlaybackSurface(
         c.prewarmNext(nextId)
     }
 
-    var autoNextSec by remember { mutableStateOf<Int?>(null) }
+    val autoNext = remember { mutableStateOf<Int?>(null) }
+    var autoNextSec by autoNext
     var autoNextDismissed by remember { mutableStateOf(false) }
     var advancing by remember { mutableStateOf(false) }
     val previewActive = previewSegment != null
-    LaunchedEffect(atEndNow, previewActive, nextId, settings.autoPlayNext, autoNextDismissed) {
-        if ((!atEndNow && !previewActive) || nextId == null || autoNextDismissed || !settings.autoPlayNext) {
-            autoNextSec = null
-            return@LaunchedEffect
-        }
-        autoNextSec = settings.countdownSec.coerceAtLeast(1)
-        while (true) {
-            delay(1_000)
-            val n = autoNextSec ?: break
-            if (n <= 1) {
-                if (!advancing) {
-                    advancing = true
-                    autoNextSec = 0
-                    onSwitchItem(nextId)
-                }
-                break
+    UpNextCountdown(
+        left = autoNext,
+        atEnd = atEndNow,
+        previewActive = previewActive,
+        nextId = nextId,
+        autoPlayNext = settings.autoPlayNext,
+        dismissed = autoNextDismissed,
+        seconds = settings.countdownSec,
+        // At its end the engine is set not to play too: that is no pause.
+        paused = { !c.engine.wantsPlay && !c.snapshot.ended },
+        playNext = { id ->
+            if (!advancing) {
+                advancing = true
+                onSwitchItem(id)
             }
-            autoNextSec = n - 1
-        }
-    }
+        },
+    )
     val advance: () -> Unit = {
         if (!advancing && nextId != null) {
             advancing = true

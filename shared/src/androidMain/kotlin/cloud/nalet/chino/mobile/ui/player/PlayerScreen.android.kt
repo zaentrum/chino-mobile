@@ -2117,32 +2117,27 @@ private fun PlaybackSurface(
     // recomposition re-enters at 0. The preview reuses this same countdown +
     // next-episode id + navigation the credits auto-advance already uses; the
     // "Next episode ▶" card just renders the seconds instead of AutoNextOverlay.
-    var autoNextSec by remember { mutableStateOf<Int?>(null) }
+    val autoNext = remember { mutableStateOf<Int?>(null) }
+    var autoNextSec by autoNext
     var autoNextDismissed by remember { mutableStateOf(false) }
     var advancing by remember { mutableStateOf(false) }
     val previewActive = activePreviewSegment != null
-    LaunchedEffect(atEnd, previewActive, state.nextEpisodeId, settings.autoPlayNext, autoNextDismissed) {
-        val nextId = state.nextEpisodeId
-        val wantAuto = settings.autoPlayNext
-        if ((!atEnd && !previewActive) || nextId == null || autoNextDismissed || !wantAuto) {
-            autoNextSec = null
-            return@LaunchedEffect
-        }
-        autoNextSec = settings.countdownSec.coerceAtLeast(1)
-        while (true) {
-            delay(1_000)
-            val n = autoNextSec ?: break
-            if (n <= 1) {
-                if (!advancing) {
-                    advancing = true
-                    autoNextSec = 0
-                    onSwitchItem(nextId)
-                }
-                break
+    UpNextCountdown(
+        left = autoNext,
+        atEnd = atEnd,
+        previewActive = previewActive,
+        nextId = state.nextEpisodeId,
+        autoPlayNext = settings.autoPlayNext,
+        dismissed = autoNextDismissed,
+        seconds = settings.countdownSec,
+        paused = { player.pausedByViewer() },
+        playNext = { nextId ->
+            if (!advancing) {
+                advancing = true
+                onSwitchItem(nextId)
             }
-            autoNextSec = n - 1
-        }
-    }
+        },
+    )
 
     // Quality switch: stamp the live position so the rebuilt player resumes
     // there, set the new rung, and bump reloadKey to force a teardown even
@@ -4083,7 +4078,7 @@ internal fun QualityMenuCard(
  *  Next-Episode countdown card; stays visible even when the chrome
  *  auto-hides (rendered outside the chrome's AnimatedVisibility). */
 @Composable
-private fun AutoNextOverlay(
+internal fun AutoNextOverlay(
     secondsLeft: Int,
     onDismiss: () -> Unit,
     onPlayNow: () -> Unit,
@@ -4583,6 +4578,10 @@ private fun segmentColor(kind: String): Color = when (kind.lowercase()) {
     "chapter" -> Color(0xFFFFFFFF)
     else -> Color(0xFFFFFFFF)
 }
+
+/** Paused, as up next's countdown asks: set not to play, by the person or
+ *  another device. A player that waits for its stream is still set to play. */
+internal fun Player.pausedByViewer(): Boolean = !playWhenReady
 
 /** While [player] plays a title - in picture in picture too - the app is
  *  not away: the account lock's 15 minutes count from the last second it
