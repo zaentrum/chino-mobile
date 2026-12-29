@@ -32,6 +32,8 @@ ICONS = {
  "Users":"users","Database":"database","Puzzle":"puzzle","CheckCheck":"check-check",
  # The mark of a double tap on the player's picture.
  "FastForward":"fast-forward","Rewind":"rewind",
+ # A person's own devices: the bar's button and each row's kind.
+ "MonitorSmartphone":"monitor-smartphone","Smartphone":"smartphone","Tablet":"tablet","Laptop":"laptop",
 }
 BASE="https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/{}.svg"
 

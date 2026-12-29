@@ -40,7 +40,7 @@ class DeviceBarTest {
     }
 
     private fun casting(session: String? = "s-cast", startedAtMs: Long = BOOT, state: PlayState = PlayState.Playing) =
-        CastHere("Bedroom", session, "Big Buck Bunny", "https://media.example.com/poster", state, 60_000, 600_000, BOOT, startedAtMs)
+        CastHere("Bedroom", session, "item-cast", "Big Buck Bunny", state, 60_000, 600_000, BOOT, startedAtMs)
 
     @Test
     fun noDeviceThatPlaysIsNoBar() = app { app ->
@@ -179,7 +179,16 @@ class DeviceBarTest {
         runCurrent()
         assertEquals(listOf("Bedroom", "Living Room TV"), app.shown.rows.map { it.name })
         assertEquals(CAST_ROW, app.shown.bar?.key)
-        assertEquals("Big Buck Bunny", app.shown.bar?.playing?.title)
+        // The server's word of the cast says its title, the phone's own cast
+        // which title it is.
+        assertEquals("Pioneer One — S01E03", app.shown.bar?.playing?.title)
+        assertEquals("item-cast", app.shown.bar?.playing?.itemId)
+
+        app.cast.value = casting(session = "another")
+        runCurrent()
+        assertEquals("Big Buck Bunny", app.shown.rows.first { it.key == CAST_ROW }.playing?.title)
+        app.cast.value = casting()
+        runCurrent()
 
         app.bar.press(app.shown.bar!!)
         runCurrent()
@@ -233,6 +242,32 @@ class DeviceBarTest {
         // The same refs, told to the other account: its own newest.
         hello(app, *two)
         assertEquals(TABLET, app.shown.bar?.key)
+    }
+
+    @Test
+    fun theListIsTheAccountsThatOpenedItAndAChoiceClosesIt() = app { app ->
+        hello(app, deviceData(playing = playingData()))
+        app.bar.openList()
+        runCurrent()
+        assertTrue(app.shown.listOpen)
+        app.bar.choose(TV)
+        runCurrent()
+        assertFalse(app.shown.listOpen)
+
+        app.bar.openList()
+        app.server.signedIn = "ben"
+        app.phone.devices.want(DevicesWanted("ben", true))
+        runCurrent()
+        assertFalse(app.shown.listOpen)
+    }
+
+    @Test
+    fun aCastsTitleIsSaidAsTheServersAre() {
+        assertEquals("Pioneer One — S01E03", castTitle("Pioneer One · S01E03", "Pioneer One"))
+        assertEquals("Pioneer One — S03E18–21", castTitle("Pioneer One · S03E18–21", "Pioneer One"))
+        assertEquals("Pioneer One · Earthfall", castTitle("Pioneer One · Earthfall", "Pioneer One"))
+        assertEquals("Sintel · Trailer", castTitle("Sintel · Trailer", null))
+        assertNull(castTitle(null, "Pioneer One"))
     }
 
     @Test

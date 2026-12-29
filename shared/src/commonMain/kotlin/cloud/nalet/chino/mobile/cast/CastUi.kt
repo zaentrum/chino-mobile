@@ -28,10 +28,11 @@ expect fun CastButton(modifier: Modifier = Modifier)
  * not play a title, that warning. Part of the screen's layout, above the
  * bottom navigation where there is one: nothing scrolls under it unseen.
  * [padNavigationBar]: the bar is the screen's last row and keeps clear of the
- * system's navigation bar itself.
+ * system's navigation bar itself. Without [controller] the warning alone:
+ * where the server has devices, the cast is shown in their bar.
  */
 @Composable
-expect fun CastBar(padNavigationBar: Boolean, modifier: Modifier = Modifier)
+expect fun CastBar(padNavigationBar: Boolean, modifier: Modifier = Modifier, controller: Boolean = true)
 
 /** What casting tells the screens. */
 object CastEvents {

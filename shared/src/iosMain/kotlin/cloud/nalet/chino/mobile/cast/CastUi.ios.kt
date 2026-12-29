@@ -10,4 +10,4 @@ import androidx.compose.ui.Modifier
 actual fun CastButton(modifier: Modifier) = Unit
 
 @Composable
-actual fun CastBar(padNavigationBar: Boolean, modifier: Modifier) = Unit
+actual fun CastBar(padNavigationBar: Boolean, modifier: Modifier, controller: Boolean) = Unit

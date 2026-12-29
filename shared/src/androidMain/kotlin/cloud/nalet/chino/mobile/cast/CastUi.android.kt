@@ -49,7 +49,7 @@ actual fun CastButton(modifier: Modifier) {
  * couldn't play, else nothing.
  */
 @Composable
-actual fun CastBar(padNavigationBar: Boolean, modifier: Modifier) {
+actual fun CastBar(padNavigationBar: Boolean, modifier: Modifier, controller: Boolean) {
     val cast by ChinoCast.state.collectAsState()
     val failure by ChinoCast.failure.collectAsState()
     val inset = if (padNavigationBar) Modifier.windowInsetsPadding(WindowInsets.navigationBars) else Modifier
@@ -58,7 +58,7 @@ actual fun CastBar(padNavigationBar: Boolean, modifier: Modifier) {
         warning != null -> Box(modifier = modifier.fillMaxWidth().background(ChinoBg).then(inset)) {
             CastFailureStrip(failure = warning, onDismiss = ChinoCast::dismissFailure)
         }
-        cast.connected && cast.hasMedia -> Box(modifier = modifier.fillMaxWidth().background(ChinoSurface).then(inset)) {
+        controller && cast.connected && cast.hasMedia -> Box(modifier = modifier.fillMaxWidth().background(ChinoSurface).then(inset)) {
             AndroidFragment<ChinoMiniControllerFragment>(modifier = Modifier.fillMaxWidth())
         }
     }

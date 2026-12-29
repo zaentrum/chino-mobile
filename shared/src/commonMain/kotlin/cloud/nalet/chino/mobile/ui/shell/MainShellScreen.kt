@@ -96,7 +96,10 @@ import cafe.adriel.voyager.core.screen.uniqueScreenKey
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cloud.nalet.chino.mobile.LocalAppContainer
-import cloud.nalet.chino.mobile.cast.CastBar
+import cloud.nalet.chino.mobile.ui.devices.DevicesList
+import cloud.nalet.chino.mobile.ui.devices.FootBar
+import cloud.nalet.chino.mobile.ui.devices.closeDeviceList
+import cloud.nalet.chino.mobile.ui.devices.deviceListOpen
 import cloud.nalet.chino.mobile.data.addons.pagesInMenu
 import cloud.nalet.chino.mobile.ui.addons.AddonPageScreen
 import cloud.nalet.chino.mobile.ui.addons.contributionsView
@@ -311,6 +314,7 @@ class MainShellScreen(
                 onCloseSearch = { onInput(ShellInput.Back) },
                 onHome = { onInput(ShellInput.Tab(Section.Home)) },
                 searchIconFocus = searchIconFocus,
+                zapShows = view.section == Section.Zap && !view.showsResults,
             ) {
                 SectionContent(this@MainShellScreen, view, tabStates, container, onNavigateToSection, titled = backBarTitle == null, overTheTabs = !isWide)
             }
@@ -492,6 +496,8 @@ private fun ShellLayout(
     onCloseSearch: () -> Unit,
     onHome: () -> Unit,
     searchIconFocus: FocusRequester,
+    /** Zap is what shows: no devices' bar over it. */
+    zapShows: Boolean,
     content: @Composable () -> Unit,
 ) {
     // The avatar's menu, open or not, kept as the phone turns and the bar
@@ -501,6 +507,7 @@ private fun ShellLayout(
         isWide = isWide,
         currentTab = currentTab,
         onChange = onChange,
+        zapShows = zapShows,
         topBar = {
             when {
                 backBar != null -> BackBar(title = backBar.first, onBack = backBar.second, slim = slimBar)
@@ -547,17 +554,35 @@ internal fun FrameLayout(
     currentTab: Section?,
     onChange: (Section) -> Unit,
     topBar: @Composable () -> Unit,
+    zapShows: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    // While the list of devices lies over the page, a screen reader reads the
+    // list, not what is under it.
+    val covered = deviceListOpen()
+    val closeList = closeDeviceList()
+    // A tab pressed beside the list closes it.
+    val change: (Section) -> Unit = {
+        closeList()
+        onChange(it)
+    }
     Row(modifier = Modifier.fillMaxSize()) {
-        if (isWide) SideRail(active = currentTab, onChange = onChange)
+        if (isWide) SideRail(active = currentTab, onChange = change)
         Column(modifier = Modifier.fillMaxHeight().weight(1f)) {
-            topBar()
-            Box(modifier = Modifier.fillMaxWidth().weight(1f)) { content() }
-            // The bar while casting: above the bottom navigation, never over
-            // it; wide, at the foot of the content.
-            CastBar(padNavigationBar = isWide)
-            if (!isWide) BottomNav(active = currentTab, onChange = onChange)
+            // The list of devices lies over the page and its bar, above the
+            // tabs and beside the rail.
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                Column(modifier = Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
+                    topBar()
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f)) { content() }
+                    // The bar of what plays elsewhere, or while casting:
+                    // above the bottom navigation, never over it; wide, at
+                    // the foot of the content.
+                    FootBar(padNavigationBar = isWide, onZap = zapShows)
+                }
+                DevicesList(padNavigationBar = isWide)
+            }
+            if (!isWide) BottomNav(active = currentTab, onChange = change)
         }
     }
 }

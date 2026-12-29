@@ -26,6 +26,9 @@ class AwayClock(private val now: () -> Long) {
         playedAt = now()
     }
 
+    /** Whether a player said within [ms] that it plays. */
+    fun playedWithin(ms: Long): Boolean = playedAt?.let { now() - it <= ms } == true
+
     /** The app came back to the front: how long it was away, null where it
      *  had not left. */
     fun cameBack(): Long? {

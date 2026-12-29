@@ -52,6 +52,7 @@ class PlaybackSettingsTest {
         override suspend fun setPreferredAudioLang(v: String) = flow.update { it.copy(preferredAudioLang = v) }
         override suspend fun setPreferredSubLang(v: String) = flow.update { it.copy(preferredSubLang = v) }
         override suspend fun setSessionsServer(v: String?) = flow.update { it.copy(sessionsServer = v) }
+        override suspend fun setShownOnOtherDevices(v: Boolean) = flow.update { it.copy(shownOnOtherDevices = v) }
     }
 
     private class Phone(vararg ids: String = arrayOf("anna")) {

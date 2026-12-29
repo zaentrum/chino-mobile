@@ -19,6 +19,7 @@ data class DeviceBarState(
     val bar: DeviceRow? = null,
     val pressing: Boolean = false,
     val notice: DeviceNotice? = null,
+    val listOpen: Boolean = false,
 )
 
 /** A choice, a press out and a notice are each of the account they were made
@@ -44,9 +45,18 @@ class DeviceBar(
     private val pressing = MutableStateFlow<Set<Mine>>(emptySet())
     private val said = MutableStateFlow<Said?>(null)
 
+    /** The list is open, for the account it was opened under. */
+    private val list = MutableStateFlow<Mine?>(null)
+
     val state: StateFlow<DeviceBarState> =
-        combine(devices.seen, cast, chosen, pressing, said) { seen, here, choice, out, notice ->
-            shown(seen, here, choice, out, notice)
+        combine(
+            combine(devices.seen, cast, ::Pair),
+            chosen,
+            pressing,
+            said,
+            list,
+        ) { (seen, here), choice, out, notice, open ->
+            shown(seen, here, choice, out, notice).copy(listOpen = open != null && open.account == seen.account)
         }.stateIn(scope, SharingStarted.Eagerly, shown(devices.seen.value, cast.value, null, emptySet(), null))
 
     private fun shown(seen: DevicesSeen, here: CastHere?, choice: Mine?, out: Set<Mine>, notice: Said?): DeviceBarState {
@@ -62,9 +72,19 @@ class DeviceBar(
         )
     }
 
-    /** A tap on a row of the list that plays: the bar turns to it. */
+    fun openList() {
+        list.value = Mine(devices.seen.value.account, "")
+    }
+
+    fun closeList() {
+        list.value = null
+    }
+
+    /** A tap on a row of the list that plays another title: the bar turns to
+     *  it, and the list closes. */
     fun choose(key: String) {
         chosen.value = Mine(devices.seen.value.account, key)
+        closeList()
     }
 
     /** The bar's button: pause what [row] plays, or play it on. One ask at a

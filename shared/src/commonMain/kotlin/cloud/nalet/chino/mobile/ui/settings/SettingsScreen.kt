@@ -56,6 +56,8 @@ import cloud.nalet.chino.mobile.ui.components.GroupCard
 import cloud.nalet.chino.mobile.ui.components.SelectField
 import cloud.nalet.chino.mobile.ui.components.SelectOption
 import cloud.nalet.chino.mobile.ui.components.SwitchLine
+import cloud.nalet.chino.mobile.ui.devices.DEVICES
+import cloud.nalet.chino.mobile.ui.devices.SHOW_ON_MY_OTHER_DEVICES
 import cloud.nalet.chino.mobile.ui.downloads.DownloadSettings
 import cloud.nalet.chino.mobile.ui.feedback.BugReportDialog
 import cloud.nalet.chino.mobile.ui.onboarding.AddServerScreen
@@ -66,6 +68,7 @@ import cloud.nalet.chino.mobile.ui.theme.ChinoMuted
 import com.composables.icons.lucide.Bug
 import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.Lucide
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -261,6 +264,23 @@ fun SettingsSection(
                     // Downloads: their quality and whether they use mobile data -
                     // where the platform keeps downloads and the server offers them.
                     DownloadSettings()
+
+                    // Only where the server tells a person's devices of each
+                    // other (features.devices, change 14.C19): whether they
+                    // are told of this one.
+                    if (features?.devices == true) {
+                        val shown by remember(container) { container.settings.flow.map { it.shownOnOtherDevices } }
+                            .collectAsState(initial = true)
+                        GroupCard(DEVICES) {
+                            Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                                SwitchLine(
+                                    label = SHOW_ON_MY_OTHER_DEVICES,
+                                    value = shown,
+                                    onChange = { v -> scope.launch { container.settings.setShownOnOtherDevices(v) } },
+                                )
+                            }
+                        }
+                    }
 
                     GroupCard(SERVER_GROUP) {
                         Column(modifier = Modifier.padding(vertical = 8.dp)) {

@@ -3,6 +3,7 @@ package cloud.nalet.chino.mobile.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,8 +15,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.X
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import cloud.nalet.chino.mobile.ui.theme.ChinoMuted
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -44,6 +51,8 @@ fun ErrorBanner(
     modifier: Modifier = Modifier,
     action: String? = null,
     onAction: () -> Unit = {},
+    /** A quiet cross at its end that puts it away; null: none. */
+    onDismiss: (() -> Unit)? = null,
 ) {
     Row(
         modifier = modifier
@@ -75,8 +84,23 @@ fun ErrorBanner(
                 }
             }
         }
+        if (onDismiss != null) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .align(Alignment.CenterVertically)
+                    .clickable(role = Role.Button, onClick = onDismiss)
+                    .semantics { contentDescription = DISMISS },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(imageVector = Lucide.X, contentDescription = null, tint = ChinoMuted, modifier = Modifier.size(16.dp))
+            }
+        }
     }
 }
+
+/** The cross's name for a screen reader. */
+internal const val DISMISS = "dismiss"
 
 /** The design system's glyph for an error: a cross, 14 dp, square ends. */
 @Composable

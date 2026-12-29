@@ -19,7 +19,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import cafe.adriel.voyager.navigator.CurrentScreen
 import cafe.adriel.voyager.navigator.Navigator
-import cloud.nalet.chino.mobile.cast.CastBar
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import cloud.nalet.chino.mobile.ui.devices.DevicesConnection
+import cloud.nalet.chino.mobile.ui.devices.DevicesList
+import cloud.nalet.chino.mobile.ui.devices.FootBar
+import cloud.nalet.chino.mobile.ui.devices.closeDeviceList
+import cloud.nalet.chino.mobile.ui.devices.deviceListOpen
+import cloud.nalet.chino.mobile.ui.devices.devicesBarThere
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.auth.LocalSignInLauncher
 import cloud.nalet.chino.mobile.data.auth.SignInLauncher
@@ -202,20 +211,37 @@ fun App(
                             // its code: who's watching as the server answers
                             // again (3.C16).
                             WhosWatchingOnceTheServerAnswers(navigator)
-                            // The bar while casting, part of the screen's
-                            // layout at its foot - a title's page, a person's,
-                            // the notices. The shell draws its own above its
-                            // bottom navigation, and the player none.
+                            // The bar of what plays elsewhere, or while
+                            // casting, part of the screen's layout at its foot
+                            // - a title's page, a person's, the notices. The
+                            // shell draws its own above its bottom navigation,
+                            // and the player none.
                             val top = navigator.lastItem
                             val ownBar = top is MainShellScreen || top is PlayerScreen ||
                                 top is AddonPageScreen
+                            // The connection to the account's other devices,
+                            // once an account is in use (14.C19).
+                            DevicesConnection(
+                                signedInScreen = top !is AddServerScreen && top !is AuthScreen && top !is AccountPickerScreen,
+                            )
+                            val closeList = closeDeviceList()
+                            LaunchedEffect(top) { closeList() }
                             // Where a card or a row of an addon leads: a title
                             // page or an addon's page, over the screen it is on.
                             val addonGo = remember(navigator) { NavigatorGo(navigator) }
                             CompositionLocalProvider(LocalAddonGo provides addonGo) {
-                                Column(modifier = Modifier.fillMaxSize()) {
-                                    Box(modifier = Modifier.fillMaxWidth().weight(1f)) { CurrentScreen() }
-                                    if (!ownBar) CastBar(padNavigationBar = true)
+                                // With the devices' bar at the foot, the page
+                                // over it keeps no room of its own for the
+                                // system's navigation bar.
+                                val barThere = !ownBar && devicesBarThere()
+                                val covered = !ownBar && deviceListOpen()
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    Column(modifier = Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
+                                        val room = if (barThere) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier
+                                        Box(modifier = Modifier.fillMaxWidth().weight(1f).then(room)) { CurrentScreen() }
+                                        if (!ownBar) FootBar(padNavigationBar = true)
+                                    }
+                                    if (!ownBar) DevicesList(padNavigationBar = true)
                                 }
                             }
                         }

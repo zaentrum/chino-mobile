@@ -28,6 +28,7 @@ internal class AndroidSettingsStore(private val ds: DataStore<Preferences>) : Se
             preferredAudioLang = p[KEY_AUDIO_LANG] ?: "eng",
             preferredSubLang = p[KEY_SUB_LANG] ?: "off",
             sessionsServer = p[KEY_SESSIONS_SERVER],
+            shownOnOtherDevices = p[KEY_SHOWN_ON_OTHER_DEVICES] ?: true,
         )
     }
 
@@ -63,6 +64,7 @@ internal class AndroidSettingsStore(private val ds: DataStore<Preferences>) : Se
     override suspend fun setSessionsServer(v: String?) {
         ds.edit { if (v == null) it.remove(KEY_SESSIONS_SERVER) else it[KEY_SESSIONS_SERVER] = v }
     }
+    override suspend fun setShownOnOtherDevices(v: Boolean) { ds.edit { it[KEY_SHOWN_ON_OTHER_DEVICES] = v } }
 
     private companion object {
         val KEY_SKIP_INTRO = booleanPreferencesKey("binge_auto_skip_intro")
@@ -73,5 +75,6 @@ internal class AndroidSettingsStore(private val ds: DataStore<Preferences>) : Se
         val KEY_SUB_LANG = stringPreferencesKey("subtitles_preferred_lang")
         val KEY_SESSIONS_SERVER = stringPreferencesKey("play_sessions_server")
         val KEY_PLAYBACK_BOOK = stringPreferencesKey("account_playback")
+        val KEY_SHOWN_ON_OTHER_DEVICES = booleanPreferencesKey("shown_on_other_devices")
     }
 }

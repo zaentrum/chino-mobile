@@ -50,6 +50,7 @@ private class IosSettingsStore(private val defaults: NSUserDefaults) : SettingsS
     override suspend fun setPreferredAudioLang(v: String) = update { it.copy(preferredAudioLang = v) }
     override suspend fun setPreferredSubLang(v: String) = update { it.copy(preferredSubLang = v) }
     override suspend fun setSessionsServer(v: String?) = update { it.copy(sessionsServer = v) }
+    override suspend fun setShownOnOtherDevices(v: Boolean) = update { it.copy(shownOnOtherDevices = v) }
 
     private fun update(block: (AppSettings) -> AppSettings) {
         val next = block(state.value)
@@ -75,6 +76,7 @@ private class IosSettingsStore(private val defaults: NSUserDefaults) : SettingsS
             preferredAudioLang = str(KEY_AUDIO_LANG, "eng"),
             preferredSubLang = str(KEY_SUB_LANG, "off"),
             sessionsServer = defaults.stringForKey(KEY_SESSIONS_SERVER),
+            shownOnOtherDevices = bool(KEY_SHOWN_ON_OTHER_DEVICES, true),
         )
     }
 
@@ -86,6 +88,7 @@ private class IosSettingsStore(private val defaults: NSUserDefaults) : SettingsS
         defaults.setObject(s.preferredAudioLang, KEY_AUDIO_LANG)
         defaults.setObject(s.preferredSubLang, KEY_SUB_LANG)
         defaults.setObject(s.sessionsServer, KEY_SESSIONS_SERVER)
+        defaults.setBool(s.shownOnOtherDevices, KEY_SHOWN_ON_OTHER_DEVICES)
     }
 
     private companion object {
@@ -98,5 +101,6 @@ private class IosSettingsStore(private val defaults: NSUserDefaults) : SettingsS
         const val KEY_SUB_LANG = "subtitles_preferred_lang"
         const val KEY_SESSIONS_SERVER = "play_sessions_server"
         const val KEY_PLAYBACK_BOOK = "account_playback"
+        const val KEY_SHOWN_ON_OTHER_DEVICES = "shown_on_other_devices"
     }
 }

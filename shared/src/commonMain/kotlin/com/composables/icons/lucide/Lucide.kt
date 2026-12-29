@@ -213,6 +213,22 @@ private var _minimize: ImageVector? = null
 public val Lucide.Minimize: ImageVector
     get() = _minimize ?: lucide("Minimize", listOf("M8 3v3a2 2 0 0 1-2 2H3", "M21 8h-3a2 2 0 0 1-2-2V3", "M3 16h3a2 2 0 0 1 2 2v3", "M16 21v-3a2 2 0 0 1 2-2h3")).also { _minimize = it }
 
+private var _monitorSmartphone: ImageVector? = null
+public val Lucide.MonitorSmartphone: ImageVector
+    get() = _monitorSmartphone ?: lucide("MonitorSmartphone", listOf("M18 8V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8", "M10 19v-3.96 3.15", "M7 19h5", "M18,12 h2 a2,2 0 0 1 2,2 v6 a2,2 0 0 1 -2,2 h-2 a2,2 0 0 1 -2,-2 v-6 a2,2 0 0 1 2,-2 Z")).also { _monitorSmartphone = it }
+
+private var _smartphone: ImageVector? = null
+public val Lucide.Smartphone: ImageVector
+    get() = _smartphone ?: lucide("Smartphone", listOf("M7,2 h10 a2,2 0 0 1 2,2 v16 a2,2 0 0 1 -2,2 h-10 a2,2 0 0 1 -2,-2 v-16 a2,2 0 0 1 2,-2 Z", "M12 18h.01")).also { _smartphone = it }
+
+private var _tablet: ImageVector? = null
+public val Lucide.Tablet: ImageVector
+    get() = _tablet ?: lucide("Tablet", listOf("M6,2 h12 a2,2 0 0 1 2,2 v16 a2,2 0 0 1 -2,2 h-12 a2,2 0 0 1 -2,-2 v-16 a2,2 0 0 1 2,-2 Z", "M12,18 L12.01,18")).also { _tablet = it }
+
+private var _laptop: ImageVector? = null
+public val Lucide.Laptop: ImageVector
+    get() = _laptop ?: lucide("Laptop", listOf("M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16")).also { _laptop = it }
+
 private var _pause: ImageVector? = null
 public val Lucide.Pause: ImageVector
     get() = _pause ?: lucide("Pause", listOf("M15,3 h3 a1,1 0 0 1 1,1 v16 a1,1 0 0 1 -1,1 h-3 a1,1 0 0 1 -1,-1 v-16 a1,1 0 0 1 1,-1 Z", "M6,3 h3 a1,1 0 0 1 1,1 v16 a1,1 0 0 1 -1,1 h-3 a1,1 0 0 1 -1,-1 v-16 a1,1 0 0 1 1,-1 Z")).also { _pause = it }

@@ -15,6 +15,14 @@ import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.api.callAccountOr
 import cloud.nalet.chino.mobile.data.api.callsOf
 import cloud.nalet.chino.mobile.data.api.readableRetryAfter
+import cloud.nalet.chino.mobile.data.devices.CastHere
+import cloud.nalet.chino.mobile.data.devices.PlayState
+import cloud.nalet.chino.mobile.data.devices.castTitle
+import cloud.nalet.chino.mobile.sinceBootMillis
+import com.google.android.gms.cast.MediaMetadata
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import cloud.nalet.chino.mobile.data.auth.StreamTokenManager
 import cloud.nalet.chino.mobile.data.play.PlaySession
 import cloud.nalet.chino.mobile.data.play.SessionState
@@ -259,6 +267,9 @@ internal object ChinoCast {
         container.leaveCasting = ::leave
         // The account is being deleted: nothing written for it meanwhile.
         container.holdCastWrites = ::holdWrites
+        // The devices' bar and list (14.C19): this phone's cast is one of them.
+        container.pressCast = ::playOrPause
+        container.openCastControls = ::openControls
         if (this.container !== container) {
             this.container = container
             ownerWatch?.cancel()
@@ -292,6 +303,67 @@ internal object ChinoCast {
         }
         // Written down, to be heard from again after the app was restarted.
         scope.launch { play.keepIds() }
+        // Its session, once open, says which row of the server's it is.
+        @OptIn(ExperimentalCoroutinesApi::class)
+        scope.launch { play.session.flatMapLatest { it?.state ?: flowOf(null) }.collect { publishHere() } }
+    }
+
+    /** The item the TV plays and when it began to, by the phone's clock. */
+    private var began: Pair<String, Long>? = null
+
+    /** What this phone casts, as the devices' bar shows it: the TV and what it
+     *  plays, while it has media. */
+    private fun publishHere() {
+        val c = container ?: return
+        val status = bridge.playback?.status()
+        val media = client()?.mediaInfo
+        val state = when (status?.state) {
+            RemotePlayerState.Playing -> PlayState.Playing
+            RemotePlayerState.Paused -> PlayState.Paused
+            RemotePlayerState.Loading -> PlayState.Loading
+            // Buffering says neither: what the TV was last meant to do.
+            RemotePlayerState.Buffering -> when (intent?.takeIf { it.first == status.tag?.load }?.second) {
+                true -> PlayState.Playing
+                false -> PlayState.Paused
+                null -> PlayState.Loading
+            }
+            else -> null
+        }
+        if (status == null || media == null || state == null || !_state.value.connected) {
+            began = null
+            c.castHere.value = null
+            return
+        }
+        val now = sinceBootMillis()
+        val what = status.tag?.itemId ?: media.contentId.orEmpty()
+        val since = began?.takeIf { it.first == what }?.second ?: now
+        began = what to since
+        c.castHere.value = CastHere(
+            name = _state.value.device.orEmpty(),
+            session = (play.session.value?.state?.value as? SessionState.Open)?.id,
+            itemId = status.tag?.itemId,
+            title = castTitle(
+                media.metadata?.getString(MediaMetadata.KEY_TITLE),
+                media.metadata?.getString(MediaMetadata.KEY_SERIES_TITLE),
+            ),
+            state = state,
+            positionMs = status.positionMs,
+            durationMs = status.durationMs.takeIf { it > 0 },
+            heardAtMs = now,
+            startedAtMs = since,
+        )
+    }
+
+    /** Play or pause on the TV, pressed in the devices' bar. */
+    private fun playOrPause(on: Boolean) {
+        val tv = client() ?: return
+        runCatching { if (on) tv.play() else tv.pause() }
+    }
+
+    /** Google's full controls of the cast, as its own bar opens them. */
+    private fun openControls() {
+        val app = appContext ?: return
+        app.startActivity(Intent(app, CastExpandedControlsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     /** The app comes to the front with a title of this phone's on the TV and
@@ -448,6 +520,7 @@ internal object ChinoCast {
         _state.update { it.copy(connected = false, connecting = false, device = null, hasMedia = false) }
         pending?.result?.complete(CastAnswer.Ended)
         keepAliveChanged()
+        publishHere()
     }
 
     /** The session to load into or set the volume of, while one is connected. */
@@ -574,6 +647,7 @@ internal object ChinoCast {
         if (load == null && busy == 0 && (over || (on && !ours))) play.end()
         lastSeen = tag?.let { it.load to meant }
         keepAliveChanged()
+        publishHere()
         // A title of this phone's stopped on the TV with an error, no load
         // waiting for it: loaded once more, else casting stops. The error
         // itself comes in a message of its own, often just after the status.

@@ -21,6 +21,9 @@ data class AppSettings(
     val preferredSubLang: String = "off",
     /** The server known to keep play sessions, by its API base URL. */
     val sessionsServer: String? = null,
+    /** Show on my other devices (change 14.C19): the phone's own, on at
+     *  first. */
+    val shownOnOtherDevices: Boolean = true,
 )
 
 interface SettingsStore {
@@ -32,6 +35,7 @@ interface SettingsStore {
     suspend fun setPreferredAudioLang(v: String)
     suspend fun setPreferredSubLang(v: String)
     suspend fun setSessionsServer(v: String?)
+    suspend fun setShownOnOtherDevices(v: Boolean)
 
     /** The choice made on this phone, in the form the server takes it
      *  (section 16.4.9, "A choice made before"): a value that is only the

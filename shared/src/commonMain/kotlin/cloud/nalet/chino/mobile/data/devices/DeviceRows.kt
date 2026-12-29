@@ -13,8 +13,8 @@ enum class PlayState { Playing, Paused, Loading }
 data class CastHere(
     val name: String,
     val session: String?,
+    val itemId: String?,
     val title: String?,
-    val poster: String?,
     val state: PlayState,
     val positionMs: Long,
     val durationMs: Long?,
@@ -23,13 +23,12 @@ data class CastHere(
 )
 
 /** What a row's device plays. [title]: with the episode's code; null where
- *  none is named. [poster]: a picture's address where the phone has one; else
- *  the title's [itemId] names it. [positionMs]: where it was at [heardAtMs].
- *  [startedAtMs]: by the server's clock. */
+ *  none is named. [itemId]: the title's, whose poster the bar shows.
+ *  [positionMs]: where it was at [heardAtMs]. [startedAtMs]: by the server's
+ *  clock. */
 data class RowPlaying(
     val itemId: String?,
     val title: String?,
-    val poster: String?,
     val state: PlayState,
     val positionMs: Long?,
     val durationMs: Long?,
@@ -72,14 +71,14 @@ data class DeviceRow(
  *  casts in place of the server's word of that cast. */
 fun deviceRows(seen: DevicesSeen, cast: CastHere?): List<DeviceRow> {
     val offset = seen.clockOffsetMs ?: 0L
-    var castStarted: Long? = null
-    var castRef: String? = null
+    // The server's word of this phone's cast: its title and its start are
+    // said as every other row's.
+    var ofCast: DevicePlaying? = null
     val rows = seen.devices.values.mapNotNull { known ->
         val told = known.told
         val playing = told.playing
         if (cast?.session != null && playing?.session == cast.session) {
-            castRef = told.ref
-            castStarted = playing.startedAt?.let(::epochMillis)
+            ofCast = playing
             return@mapNotNull null
         }
         DeviceRow(
@@ -96,8 +95,7 @@ fun deviceRows(seen: DevicesSeen, cast: CastHere?): List<DeviceRow> {
                 val rate = p.rate ?: 1.0
                 RowPlaying(
                     itemId = p.itemId,
-                    title = p.title?.let { title -> p.code?.let { "$title — $it" } ?: title },
-                    poster = null,
+                    title = titled(p),
                     state = state,
                     // As old as it was when written, and as far on since.
                     positionMs = p.positionSec?.let { sec ->
@@ -120,15 +118,14 @@ fun deviceRows(seen: DevicesSeen, cast: CastHere?): List<DeviceRow> {
             kind = "tv",
             connected = true,
             playing = RowPlaying(
-                itemId = null,
-                title = it.title,
-                poster = it.poster,
+                itemId = it.itemId ?: ofCast?.itemId,
+                title = ofCast?.let(::titled) ?: it.title,
                 state = it.state,
                 positionMs = it.positionMs,
                 durationMs = it.durationMs,
                 rate = 1.0,
                 heardAtMs = it.heardAtMs,
-                startedAtMs = castStarted ?: (it.startedAtMs + offset),
+                startedAtMs = ofCast?.startedAt?.let(::epochMillis) ?: (it.startedAtMs + offset),
             ),
             canPlay = true,
             canPause = true,
@@ -136,6 +133,20 @@ fun deviceRows(seen: DevicesSeen, cast: CastHere?): List<DeviceRow> {
     }
     return (rows + listOfNotNull(here)).sortedWith(compareBy<DeviceRow>({ it.name.lowercase() }, { it.name }, { it.key }))
 }
+
+/** A title with its episode's code; null where none is named. */
+private fun titled(p: DevicePlaying): String? = p.title?.let { title -> p.code?.let { "$title — $it" } ?: title }
+
+/** A cast's own title ("Pioneer One · S01E03") said as the server's are
+ *  ("Pioneer One — S01E03"): [series] the show's name, where it is an
+ *  episode's. */
+fun castTitle(title: String?, series: String?): String? {
+    if (title == null || series.isNullOrEmpty()) return title
+    val code = title.removePrefix("$series · ")
+    return if (code != title && EPISODE_CODE.matches(code)) "$series — $code" else title
+}
+
+private val EPISODE_CODE = Regex("""S\d+E\d+([–-]\d+)?""")
 
 /** The device the bar shows: the [chosen] one while it plays, else the one
  *  that began last. Null while none plays. */

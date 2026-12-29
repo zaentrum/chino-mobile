@@ -30,6 +30,17 @@ import cloud.nalet.chino.mobile.data.auth.RemovedAccount
 import cloud.nalet.chino.mobile.data.auth.StreamTokenManager
 import cloud.nalet.chino.mobile.data.auth.TokenManager
 import cloud.nalet.chino.mobile.data.auth.TokenStore
+import cloud.nalet.chino.mobile.currentTimeMillis
+import cloud.nalet.chino.mobile.sinceBootMillis
+import cloud.nalet.chino.mobile.data.devices.CastHere
+import cloud.nalet.chino.mobile.data.devices.DeviceBar
+import cloud.nalet.chino.mobile.data.devices.DevicesServer
+import cloud.nalet.chino.mobile.data.devices.DevicesWhen
+import cloud.nalet.chino.mobile.data.devices.OwnDevices
+import cloud.nalet.chino.mobile.data.devices.PLAYED_LATELY_MS
+import cloud.nalet.chino.mobile.data.devices.SignIn
+import cloud.nalet.chino.mobile.data.devices.followDevices
+import cloud.nalet.chino.mobile.data.play.PlayDevice
 import cloud.nalet.chino.mobile.data.downloads.DownloadPlanner
 import cloud.nalet.chino.mobile.data.downloads.DownloadStarts
 import cloud.nalet.chino.mobile.data.downloads.Downloads
@@ -65,6 +76,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -841,6 +854,74 @@ class AppContainer(
             keptWatchlistKinds = serverConfigStore.watchlistKindsBlocking(server),
             keepWatchlistKinds = { serverConfigStore.saveWatchlistKinds(server, it) },
         )
+    }
+
+    // ---- A person's own devices (14.C19) ---------------------------------
+
+    /** Whether the app is in front, and whether an account is in use: past
+     *  sign-in and who's watching. The app says both (ui/devices). */
+    val devicesInFront = MutableStateFlow(false)
+    val devicesSignedInScreen = MutableStateFlow(false)
+
+    /** What this phone casts, as the platform's cast says it; null where it
+     *  casts nothing. */
+    val castHere = MutableStateFlow<CastHere?>(null)
+
+    /** Play or pause of this phone's cast, and Google's full controls of it.
+     *  Set by the platform that casts. */
+    var pressCast: (play: Boolean) -> Unit = {}
+    var openCastControls: () -> Unit = {}
+
+    /** The app's connection to the account's other devices: none until it is
+     *  first asked for ([followOwnDevices]). */
+    val ownDevices: OwnDevices by lazy {
+        OwnDevices(
+            server = DevicesServer(http),
+            scope = appScope,
+            device = { screenName().let { PlayDevice(accountStore.installationId(), it.name, it.kind) } },
+            client = deviceStaticContext["client"] ?: "chino-mobile",
+            signInOf = { id ->
+                tokenManager.validAccessTokenOf(id)?.let { token ->
+                    val account = accountStore.snapshotBlocking().accounts.firstOrNull { it.id == id }
+                    account?.let { SignIn(token, it.expiresAtEpochMillis) }
+                }
+            },
+            sinceBoot = { sinceBootMillis() },
+            epochNow = { currentTimeMillis() },
+        )
+    }
+
+    /** The bar and the list of the devices. */
+    val deviceBar: DeviceBar by lazy { DeviceBar(ownDevices, castHere, { play -> pressCast(play) }, appScope) }
+
+    private var devicesFollowed = false
+
+    /** Connects and disconnects from now on as the app's state says, once
+     *  for the graph's life. */
+    fun followOwnDevices() {
+        if (devicesFollowed) return
+        devicesFollowed = true
+        appScope.launch {
+            followDevices(
+                DevicesWhen(
+                    inFront = devicesInFront,
+                    casting = castHere.map { it != null }.distinctUntilChanged(),
+                    signedIn = combine(accountStore.activeAccountId, devicesSignedInScreen) { id, past -> id.takeIf { past } },
+                    offered = serverReach.features.map { it?.devices == true },
+                    shown = settings.flow.map { it.shownOnOtherDevices }.distinctUntilChanged(),
+                ),
+                playing = { awayClock.playedWithin(PLAYED_LATELY_MS) },
+                want = ownDevices::want,
+            )
+        }
+        appScope.launch {
+            var was = serverReach.state.value
+            serverReach.state.collect { reach ->
+                if (reach == Reach.Unreachable && was != Reach.Unreachable) ownDevices.serverReached(false)
+                if (reach == Reach.Reachable && was == Reach.Unreachable) ownDevices.serverReached(true)
+                was = reach
+            }
+        }
     }
 
     /** Who the downloads shown now are for: the account signed in now, by
