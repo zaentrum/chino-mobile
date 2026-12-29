@@ -582,7 +582,10 @@ internal fun ReadyContent(
                         // How often the title was watched, a show's run-
                         // throughs, after the row and before the description.
                         viewings?.let {
-                            ViewedLines(it.count, it.days, size = 14.sp, runThroughs = item.kind == "series")
+                            ViewedLines(
+                                it.count, it.days, size = 14.sp,
+                                runThroughs = item.kind == "series", allAccounts = it.allAccounts,
+                            )
                         }
                         item.overview?.takeIf { it.isNotBlank() }?.let { overview ->
                             Text(
@@ -645,6 +648,7 @@ internal fun ReadyContent(
                         episodeWatched = episodeWatched,
                         episodeResume = episodeResume,
                         episodeViewings = viewings?.episodes.orEmpty(),
+                        episodeAllAccounts = viewings?.episodesAllAccounts.orEmpty(),
                         focusEpisodeId = ready.focusEpisodeId,
                         compact = compactEpisodes,
                         onEpisodePlay = { id -> onEpisodePlay?.invoke(id) },
@@ -1047,6 +1051,7 @@ private fun EpisodesSection(
     episodeWatched: Map<String, Boolean>,
     episodeResume: Map<String, EpisodeResume>,
     episodeViewings: Map<String, Viewings>,
+    episodeAllAccounts: Map<String, Int>,
     /** When set, the season containing this episode is auto-expanded and the
      *  row is scrolled into view + highlighted (episode-detail redirect). */
     focusEpisodeId: String?,
@@ -1080,6 +1085,7 @@ private fun EpisodesSection(
                     episodeWatched = episodeWatched,
                     episodeResume = episodeResume,
                     episodeViewings = episodeViewings,
+                    episodeAllAccounts = episodeAllAccounts,
                     focusEpisodeId = if (containsFocus) focusEpisodeId else null,
                     initiallyExpanded = containsFocus,
                     compact = compact,
@@ -1103,6 +1109,7 @@ private fun SeasonRow(
     episodeWatched: Map<String, Boolean>,
     episodeResume: Map<String, EpisodeResume>,
     episodeViewings: Map<String, Viewings>,
+    episodeAllAccounts: Map<String, Int>,
     focusEpisodeId: String?,
     initiallyExpanded: Boolean,
     compact: Boolean,
@@ -1218,6 +1225,9 @@ private fun SeasonRow(
                             // The file's, as watched is: a play of it is a
                             // viewing of each episode it holds.
                             viewings = entry.ids.firstNotNullOfOrNull { episodeViewings[it] },
+                            // Apart from this account's: an episode it never
+                            // watched has a total too.
+                            allAccounts = entry.ids.firstNotNullOfOrNull { episodeAllAccounts[it] },
                             focused = focusEpisodeId != null && focusEpisodeId in entry.ids,
                             compact = compact,
                             onClick = { onEpisodePlay(ep.id) },
@@ -1258,6 +1268,8 @@ private fun EpisodeRow(
     resume: EpisodeResume? = null,
     /** How often and when the episode was watched, under its length (6.C27). */
     viewings: Viewings? = null,
+    /** How often every account watched it (6.C29). */
+    allAccounts: Int? = null,
     /** True when this row is the redirect target — highlighted (ChinoAccent
      *  ring + tint) and scrolled into view once per page. */
     focused: Boolean = false,
@@ -1478,7 +1490,10 @@ private fun EpisodeRow(
                 }
                 if (several) heldList()
             }
-            viewings?.let { ViewedLines(it.count, it.days, size = 12.sp) }
+            ViewedLines(
+                viewings?.count ?: 0, viewings?.days.orEmpty(), size = 12.sp,
+                allAccounts = allAccounts?.toDouble(),
+            )
             // Subtle resume meta line for in-progress rows. Click behaviour
             // is unchanged — the row tap opens the player, which auto-resumes.
             // With a known (or runtime-fallback) duration: "Resume · Xm left"
