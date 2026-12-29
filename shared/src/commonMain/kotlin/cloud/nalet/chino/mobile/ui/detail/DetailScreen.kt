@@ -1226,8 +1226,9 @@ private fun SeasonRow(
                             // viewing of each episode it holds.
                             viewings = entry.ids.firstNotNullOfOrNull { episodeViewings[it] },
                             // Apart from this account's: an episode it never
-                            // watched has a total too.
-                            allAccounts = entry.ids.firstNotNullOfOrNull { episodeAllAccounts[it] },
+                            // watched has a total too. The highest of the
+                            // file's, never under this account's own.
+                            allAccounts = entry.ids.mapNotNull { episodeAllAccounts[it] }.maxOrNull(),
                             focused = focusEpisodeId != null && focusEpisodeId in entry.ids,
                             compact = compact,
                             onClick = { onEpisodePlay(ep.id) },
