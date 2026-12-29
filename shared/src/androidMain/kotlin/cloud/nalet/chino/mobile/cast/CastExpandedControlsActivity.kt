@@ -14,6 +14,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.ImageViewCompat
 import cloud.nalet.chino.mobile.shared.R
 import com.google.android.gms.cast.framework.CastButtonFactory
+import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import com.google.android.gms.cast.framework.media.TracksChooserDialogFragment
 import com.google.android.gms.cast.framework.media.widget.ExpandedControllerActivity
 import com.google.android.gms.cast.framework.R as CastR
@@ -60,6 +61,7 @@ class CastExpandedControlsActivity : ExpandedControllerActivity() {
                 // opens the chooser with the subtitles named as the app
                 // names them.
                 view.setOnClickListener { showTracks() }
+                tracksButton = view
                 continue
             }
             if (getButtonTypeAt(slot) != CastR.id.cast_button_type_custom) continue
@@ -91,12 +93,48 @@ class CastExpandedControlsActivity : ExpandedControllerActivity() {
         supportFragmentManager.findFragmentByTag(TRACKS_TAG)?.let {
             supportFragmentManager.beginTransaction().remove(it).commitNow()
         }
-        val active = client.mediaStatus?.activeTrackIds ?: LongArray(0)
+        val tracks = ChinoCast.tvTracks()
+        if (!castHasChoice(tracks)) return
+        // Without the foreign-language parts, which it does not list; they
+        // follow what is picked here ([CastLoader.followParts]).
+        val active = castChooserActive(tracks, client.mediaStatus?.activeTrackIds?.toList().orEmpty()).toLongArray()
         // The one way to hand it names of our own; it reads the TV's tracks
         // itself otherwise.
         @Suppress("DEPRECATION")
-        val chooser = TracksChooserDialogFragment.newInstance(info.withSubtitleNames(active), active)
+        val chooser = TracksChooserDialogFragment.newInstance(info.withSubtitleNames(active, tracks), active)
         chooser.show(supportFragmentManager, TRACKS_TAG)
+    }
+
+    /** The subtitles and audio button shows only where there is something to
+     *  choose - not for a TV whose one subtitle is the foreign-language parts.
+     *  After Google's own update of it, which counts every track. */
+    private fun showTracksButton() {
+        val view = tracksButton ?: return
+        view.post {
+            val tracks = ChinoCast.tvTracks()
+            if (tracks.isNotEmpty()) view.visibility = if (castHasChoice(tracks)) View.VISIBLE else View.INVISIBLE
+        }
+    }
+
+    private var tracksButton: ImageView? = null
+
+    private val tracksSeen = object : RemoteMediaClient.Callback() {
+        override fun onStatusUpdated() = showTracksButton()
+        override fun onMetadataUpdated() = showTracksButton()
+    }
+
+    private var watched: RemoteMediaClient? = null
+
+    override fun onResume() {
+        super.onResume()
+        watched = uiMediaController.remoteMediaClient?.also { it.registerCallback(tracksSeen) }
+        showTracksButton()
+    }
+
+    override fun onPause() {
+        watched?.unregisterCallback(tracksSeen)
+        watched = null
+        super.onPause()
     }
 
     private fun slotIcon(view: ImageView, icon: Int, name: String) {

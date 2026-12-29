@@ -354,9 +354,39 @@ internal class CastLoader(
      *  tracks - each side-loaded one known for the sidecar of [media] it is
      *  ([withWhatThePhoneKnows]); nothing sent where they are on already. */
     private suspend fun pickTracks(tv: CastTv, wish: CastTrackWish, media: CastMedia, master: HlsMaster?) {
+        loadedLast = media to master
         val tracks = withWhatThePhoneKnows(tv.tracks(), media, master)
         val ids = castActiveTracks(tracks, tv.activeTrackIds(), wish) ?: return
         tv.setActiveTracks(ids)
+    }
+
+    /** What the phone loaded last, and the master it read of it. */
+    private var loadedLast: Pair<CastMedia, HlsMaster?>? = null
+
+    /** The load and the tracks on that [followParts] looked at last: it acts
+     *  on a change only, so a TV that refuses is asked once. */
+    private var followed: Pair<String, Set<Long>>? = null
+
+    /** The TV's tracks, told what the phone knows of them where it plays what
+     *  the phone loaded ([withWhatThePhoneKnows]). */
+    fun known(tv: CastTv): List<TvTrack> {
+        val tag = tv.status()?.tag
+        val (media, master) = loadedLast?.takeIf { (m, _) -> tag != null && m.itemId == tag.itemId && m.extraId == tag.extraId }
+            ?: return tv.tracks()
+        return withWhatThePhoneKnows(tv.tracks(), media, master)
+    }
+
+    /** The TV's audio or subtitle may have been changed there: the
+     *  foreign-language parts come on where no listed subtitle is, and follow
+     *  the audio ([castPartsTracks]) - for a title of this phone's. */
+    suspend fun followParts(tv: CastTv): Unit = mutex.withLock {
+        val owner = writer()?.owner ?: return@withLock
+        val tag = tv.status()?.tag?.takeIf { it.owner == owner } ?: return@withLock
+        val active = tv.activeTrackIds()
+        val seen = tag.load to active.toSet()
+        if (seen == followed) return@withLock
+        followed = seen
+        castPartsTracks(known(tv), active)?.let { tv.setActiveTracks(it) }
     }
 
     private fun failure(tv: CastTv, itemId: String, report: CastErrorReport): CastFailure =

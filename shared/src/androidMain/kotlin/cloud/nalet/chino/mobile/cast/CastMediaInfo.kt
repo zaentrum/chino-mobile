@@ -175,9 +175,14 @@ internal fun MediaTrack.toTvTrack(): TvTrack = TvTrack(
  *  subtitle ([tvSubtitleNames]): what the chooser of the TV's tracks lists -
  *  of two that read the same one, the one [active] where it is one of them.
  *  Nothing else of the media is in it. */
-internal fun MediaInfo.withSubtitleNames(active: LongArray = LongArray(0)): MediaInfo {
+internal fun MediaInfo.withSubtitleNames(
+    active: LongArray = LongArray(0),
+    /** The media's tracks as the phone knows them: which of them are the
+     *  foreign-language parts, where the TV's own role and name do not say. */
+    known: List<TvTrack> = mediaTracks.orEmpty().map { it.toTvTrack() },
+): MediaInfo {
     val tracks = mediaTracks.orEmpty()
-    val names = tvSubtitleNames(tracks.map { it.toTvTrack() }, active.toList())
+    val names = tvSubtitleNames(known, active.toList())
     return MediaInfo.Builder(contentId.orEmpty())
         .setStreamType(streamType)
         .setMediaTracks(

@@ -484,6 +484,8 @@ internal object ChinoCast {
             val seen = lastSeen
             val playsAgain = seen != null && seen.first == tag.load && seen.second == false && meant == true
             if (load == null && (seen == null || seen.first != tag.load || playsAgain)) renew()
+            // Its audio or subtitle changed on the TV: the parts follow.
+            if (load == null) scope.launch(callsOf(activeAccountId)) { runCatching { loader.followParts(Tv) } }
         }
         lastSeen = tag?.let { it.load to meant }
         keepAliveChanged()
@@ -616,6 +618,9 @@ internal object ChinoCast {
     fun dismissFailure() {
         _failure.value = null
     }
+
+    /** The TV's tracks, told what the phone knows of them ([CastLoader.known]). */
+    internal fun tvTracks(): List<TvTrack> = loader.known(Tv)
 
     /** Stop casting: the session ends, and the receiver on the TV with it;
      *  the TV's last position is kept (onSessionEnding). */

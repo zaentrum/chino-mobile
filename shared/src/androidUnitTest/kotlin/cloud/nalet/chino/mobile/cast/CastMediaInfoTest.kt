@@ -43,6 +43,7 @@ class CastMediaInfoTest {
         seriesTitle: String? = null,
         extraId: String? = null,
         start: CastSubtitleStart = CastSubtitleStart.Sidecar("s2", "ger", forced = true),
+        audioLang: String? = null,
     ) = castMediaFor(
         CastMediaInput(
             apiBase = base,
@@ -60,6 +61,7 @@ class CastMediaInfoTest {
                 SidecarSubtitle(id = "s2", lang = "ger", url = "$base/v1/play/subs/s2.vtt?stream=$token", format = "srt", forced = true),
             ),
             subtitleStart = start,
+            audioLang = audioLang,
             writesProgress = extraId == null,
         ),
         tv,
@@ -99,7 +101,7 @@ class CastMediaInfoTest {
         }
         assertEquals(listOf("$base/v1/play/subs/s1.vtt?stream=tv456", "$base/v1/play/subs/s2.vtt?stream=tv456"), tracks.map { it.contentId })
         assertEquals(listOf("en", "de"), tracks.map { it.language })
-        assertEquals(listOf("English", "German · foreign-language parts only"), tracks.map { it.name })
+        assertEquals(listOf("English", "German"), tracks.map { it.name })
         assertEquals(listOf(listOf(MediaTrack.ROLE_SUBTITLE), listOf(MediaTrack.ROLE_FORCED_SUBTITLE)), tracks.map { it.roles })
     }
 
@@ -108,8 +110,13 @@ class CastMediaInfoTest {
         val request = media().toLoadRequest(owner = "k", metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE))
         assertEquals(true, request.autoplay)
         assertEquals(754_000, request.currentTime)
-        assertContentEquals(longArrayOf(1001L), request.activeTrackIds)
-        assertNull(media(start = CastSubtitleStart.Off).toLoadRequest("k", MediaMetadata()).activeTrackIds)
+        assertNull(request.activeTrackIds)
+        val english = media(start = CastSubtitleStart.Sidecar("s1", "eng", forced = false))
+        assertContentEquals(longArrayOf(1000L), english.toLoadRequest("k", MediaMetadata()).activeTrackIds)
+        // Off, German audio: its foreign-language parts come with the load.
+        val off = media(start = CastSubtitleStart.Off, audioLang = "ger")
+        assertContentEquals(longArrayOf(1001L), off.toLoadRequest("k", MediaMetadata()).activeTrackIds)
+        assertNull(media(start = CastSubtitleStart.Off, audioLang = "eng").toLoadRequest("k", MediaMetadata()).activeTrackIds)
     }
 
     @Test
@@ -209,21 +216,21 @@ class CastMediaInfoTest {
         )
         val info = MediaInfo.Builder("m1").setStreamType(MediaInfo.STREAM_TYPE_BUFFERED).setMediaTracks(tracks).build()
         val named = info.withSubtitleNames().mediaTracks.orEmpty()
-        assertEquals(listOf(2L, 5L, 6L, 7L), named.map { it.id })
-        assertEquals(
-            listOf("English 5.1", "English · for deaf and hard of hearing", "German · foreign-language parts only", "English"),
-            named.map { it.name },
-        )
-        assertEquals(listOf("en", "en", "de", "en"), named.map { it.language })
-        assertEquals(listOf(null, null, listOf(MediaTrack.ROLE_FORCED_SUBTITLE), null), named.map { it.roles })
+        // The foreign-language parts (6) are no row.
+        assertEquals(listOf(2L, 5L, 7L), named.map { it.id })
+        assertEquals(listOf("English 5.1", "English · for deaf and hard of hearing", "English"), named.map { it.name })
+        assertEquals(listOf("en", "en", "en"), named.map { it.language })
+        // Nor where only the phone knows a track is one.
+        val known = tracks.map { it.toTvTrack() }.map { if (it.id == 7L) it.copy(forced = true) else it }
+        assertEquals(listOf(2L, 5L), info.withSubtitleNames(known = known).mediaTracks.orEmpty().map { it.id })
         // The TV's own media stays as the TV reported it.
         assertEquals("English SDH", info.mediaTracks.orEmpty()[1].name)
         // Two that read the same: listed once, the one on where it is one of them.
         val twice = MediaInfo.Builder("m1").setStreamType(MediaInfo.STREAM_TYPE_BUFFERED).setMediaTracks(
             tracks + MediaTrack.Builder(8, MediaTrack.TYPE_TEXT).setLanguage("en").setName("English (2)").build(),
         ).build()
-        assertEquals(listOf(2L, 5L, 6L, 7L), twice.withSubtitleNames().mediaTracks.orEmpty().map { it.id })
-        assertEquals(listOf(2L, 5L, 6L, 8L), twice.withSubtitleNames(longArrayOf(8L)).mediaTracks.orEmpty().map { it.id })
+        assertEquals(listOf(2L, 5L, 7L), twice.withSubtitleNames().mediaTracks.orEmpty().map { it.id })
+        assertEquals(listOf(2L, 5L, 8L), twice.withSubtitleNames(longArrayOf(8L)).mediaTracks.orEmpty().map { it.id })
         assertEquals("English", twice.withSubtitleNames(longArrayOf(8L)).mediaTracks.orEmpty().last().name)
     }
 

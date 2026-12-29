@@ -180,6 +180,45 @@ class CastLoaderTest {
     }
 
     @Test
+    fun aChangeOnTheTvBringsThePartsOfItsAudio_12_C4() = runTest {
+        tv.loaded = {
+            it.tvTracks = listOf(
+                TvTrack(2, TvTrackType.Audio, "en", "English"),
+                TvTrack(3, TvTrackType.Audio, "de", "German"),
+                TvTrack(5, TvTrackType.Text, "en", "English"),
+                TvTrack(6, TvTrackType.Text, "en", "English", forced = true),
+                TvTrack(7, TvTrackType.Text, "de", "German", forced = true),
+            )
+            it.active = listOf(2)
+        }
+        loader.load(tv, input())
+        // Off on the phone: the TV's audio is English, its parts come on.
+        assertEquals(listOf(listOf(2L, 6L)), tv.trackSets)
+        loader.followParts(tv)
+        // German audio picked on the TV: the German parts.
+        tv.active = listOf(3, 6)
+        loader.followParts(tv)
+        assertEquals(listOf(3L, 7L), tv.trackSets.last())
+        // A listed subtitle picked there: it stays, nothing more is sent.
+        tv.active = listOf(3, 5)
+        val sent = tv.trackSets.size
+        loader.followParts(tv)
+        assertEquals(sent, tv.trackSets.size)
+        // "none" there: the parts again - and once, whatever the TV answers.
+        tv.active = listOf(3)
+        loader.followParts(tv)
+        assertEquals(listOf(3L, 7L), tv.trackSets.last())
+        tv.active = listOf(3)
+        loader.followParts(tv)
+        assertEquals(sent + 1, tv.trackSets.size)
+        // Another account's title is not touched.
+        writer = CastWriter("account-b", "owner-b")
+        tv.active = listOf(2)
+        loader.followParts(tv)
+        assertEquals(sent + 1, tv.trackSets.size)
+    }
+
+    @Test
     fun withoutAnAccountNothingIsLoaded() = runTest {
         writer = null
         assertEquals(CastLoadResult.Ended, loader.load(tv, input()))
