@@ -63,7 +63,15 @@ class WatchlistsRepository(
         val out: Map<Pair<String, String>, OutWrites> = emptyMap(),
         /** Those of [out] whose counts were read from the server since. */
         val recounted: Set<Pair<String, String>> = emptySet(),
+        /** Titles' lists read while it was not known which list is the
+         *  default one, for the watchlist flag once it is. */
+        val unplaced: List<Unplaced> = emptyList(),
     )
+
+    /** One such read: the lists of each title, with what
+     *  [UserFlagsRepository.watchlistRead] takes and whether the watchlist
+     *  was in by then. */
+    private class Unplaced(val has: Map<String, Set<String>>, val asked: Map<String, Any>, val loaded: Boolean)
 
     private val mutex = Mutex()
     private val kept = KeptPerAccount(Lists(), accountNow)
@@ -78,6 +86,10 @@ class WatchlistsRepository(
     val memberships: StateFlow<Map<String, Set<String>>> = kept.now { it }.let { now ->
         val watchlist = flags?.watchlist ?: return@let kept.now { it.memberships }
         ValueNow({ shown(now.value, watchlist.value) }, combine(now, watchlist, ::shown))
+    }
+
+    init {
+        flags?.watchlistPressed = ::watchlistPressed
     }
 
     private fun Lists.defaultId(): String? = lists.firstOrNull { it.isDefault }?.id
@@ -96,6 +108,7 @@ class WatchlistsRepository(
             if (kept.of(account).listsLoaded && !force) return null
             return try {
                 val lists = withContext(callsOf(account)) { api.listWatchlists().lists }
+                place(account, lists.firstOrNull { it.isDefault }?.id)
                 kept.change(account) { it.copy(lists = lists, listsLoaded = true, recounted = it.out.keys) }
                 // An answer for an account no longer signed in is none for
                 // the one that is: the next load asks for that one.
@@ -106,6 +119,18 @@ class WatchlistsRepository(
                 e
             }
         }
+    }
+
+    /** The reads that waited to know the default list, [main], go into the
+     *  watchlist flag. A watchlist read that came in after one stands. */
+    private fun place(account: String?, main: String?) {
+        val flags = flags ?: return
+        if (main == null) return
+        kept.of(account).unplaced.forEach { read ->
+            if (!read.loaded && flags.watchlistLoaded(account)) return@forEach
+            flags.watchlistRead(account, read.has.mapValues { main in it.value }, read.asked)
+        }
+        kept.change(account) { it.copy(unplaced = emptyList()) }
     }
 
     /** Forgets the cached lists and memberships: the account they belong to
@@ -144,8 +169,15 @@ class WatchlistsRepository(
         runCatching { withContext(callsOf(account)) { api.getMemberships(missing).memberships } }.onSuccess { fetched ->
             // Which list is the default one: after a load of them under way.
             mutex.withLock {}
-            kept.of(account).defaultId()?.let { main ->
-                flags?.watchlistRead(account, missing.associateWith { main in fetched[it].orEmpty() }, asked)
+            if (flags != null) {
+                val has = missing.associateWith { fetched[it]?.toSet() ?: emptySet() }
+                val main = kept.of(account).defaultId()
+                if (main != null) {
+                    flags.watchlistRead(account, has.mapValues { main in it.value }, asked)
+                } else {
+                    val read = Unplaced(has, asked, flags.watchlistLoaded(account))
+                    kept.change(account) { it.copy(unplaced = it.unplaced + read) }
+                }
             }
             kept.change(account) { now ->
                 val read = missing.associateWith { fetched[it]?.toSet() ?: emptySet() }
@@ -177,12 +209,11 @@ class WatchlistsRepository(
      *  Where refused, back to what the server last had. */
     fun setMembership(itemId: String, listId: String, present: Boolean) {
         val account = accountNow.value ?: return
+        // The default list is the watchlist: written as that flag is, once.
+        if (flags != null && kept.of(account).defaultId() == listId) return flags.setWatchlist(itemId, present)
         val pair = itemId to listId
         val fresh = Any()
         var entry = fresh
-        // The default list is the watchlist: written as that flag is, once.
-        val asFlag = flags?.takeIf { kept.of(account).defaultId() == listId }
-        val flagged = asFlag?.let { itemId in it.watchlist.value }
         val send: suspend (Boolean) -> Unit = { waits ->
             val took = runCatching {
                 sendPress(account, waits, bearerOf) { bearer ->
@@ -192,18 +223,39 @@ class WatchlistsRepository(
             }.isSuccess
             answered(account, pair, entry, present, took)
         }
-        val write = if (asFlag == null) turns.queue(scope, account to pair, send) else null
+        val write = turns.queue(scope, account to pair, send)
         kept.change(account) { now ->
-            val unread = if (itemId in now.memberships) now.unread else mapOf(itemId to emptyMap<String, Any>()) + now.unread
-            // Pressed on the watchlist flag since it was read here: the count
-            // goes by what that showed.
-            val before = now.copy(unread = unread).let { if (flagged == null) it else it.with(itemId, listId, flagged, count = false) }
-            val out = before.out.pressed(pair, listId in before.memberships[itemId].orEmpty(), fresh)
-            entry = out.getValue(pair).entry
-            before.copy(out = out).with(itemId, listId, present)
+            val next = now.pressing(pair, present, fresh)
+            entry = next.out.getValue(pair).entry
+            next
         }
-        write?.start()
-        asFlag?.setWatchlist(itemId, present) { took -> answered(account, pair, entry, present, took) }
+        write.start()
+    }
+
+    /** With one more press on [pair] shown, and counted in [Lists.out]. */
+    private fun Lists.pressing(pair: Pair<String, String>, present: Boolean, entry: Any): Lists {
+        val (itemId, listId) = pair
+        val out = out.pressed(pair, listId in memberships[itemId].orEmpty(), entry)
+        val unread = if (itemId in memberships) unread else mapOf(itemId to emptyMap<String, Any>()) + unread
+        return copy(out = out, unread = unread).with(itemId, listId, present)
+    }
+
+    /** A press of the watchlist flag, by any control, is one of the default
+     *  list: its memberships and count follow it, and its answer. */
+    private fun watchlistPressed(account: String, itemId: String, had: Boolean, present: Boolean): (Boolean) -> Unit {
+        val main = kept.of(account).defaultId() ?: return {}
+        val pair = itemId to main
+        val fresh = Any()
+        var entry = fresh
+        kept.change(account) { now ->
+            // What the flag showed, where a read of it has not come here: the
+            // count has it already.
+            val known = if (itemId in now.memberships) now else now.copy(unread = mapOf(itemId to emptyMap<String, Any>()) + now.unread)
+            val next = known.with(itemId, main, had, count = false).pressing(pair, present, fresh)
+            entry = next.out.getValue(pair).entry
+            next
+        }
+        return { took -> answered(account, pair, entry, present, took) }
     }
 
     /** A write of [pair] was answered, in the cache of the account it was

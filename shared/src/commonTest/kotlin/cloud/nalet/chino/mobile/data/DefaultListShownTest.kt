@@ -37,6 +37,8 @@ class DefaultListShownTest {
     /** Holds the answer to a read of the title's lists, or of the lists. */
     private var heldMemberships = CompletableDeferred(Unit)
     private var heldLists = CompletableDeferred(Unit)
+    private var heldWatchlist = CompletableDeferred(Unit)
+    private var listsDown = false
 
     private fun has(there: Boolean, id: String) = if (there) "[\"$id\"]" else "[]"
 
@@ -56,12 +58,17 @@ class DefaultListShownTest {
                 heldMemberships.await()
                 respondJson("""{"memberships":{"film":$answer}}""")
             }
+            path.endsWith("/watchlists") && listsDown -> respondText("down", HttpStatusCode.InternalServerError)
             path.endsWith("/watchlists") -> {
                 val count = if (inMain) 1 else 0
                 heldLists.await()
                 respondJson("""{"lists":[{"id":"main","name":"Watchlist","isDefault":true,"itemCount":$count}]}""")
             }
-            path.endsWith("/watchlist") -> respondJson("""{"items":${has(inWatchlist, "film")}}""")
+            path.endsWith("/watchlist") -> {
+                val answer = has(inWatchlist, "film")
+                heldWatchlist.await()
+                respondJson("""{"items":$answer}""")
+            }
             else -> respondJson("""{"items":[]}""")
         }
     }
@@ -215,5 +222,120 @@ class DefaultListShownTest {
         verdicts[1].complete(false)
         advanceUntilIdle()
         assertEquals(0, page.count())
+    }
+
+    @Test
+    fun issue118ASlowWatchlistReadDoesNotUndoATakenPickerPress() = runTest(dispatcher) {
+        val page = Page(this)
+        page.lists.warmLists()
+        page.lists.warmMemberships(listOf("film"))
+        heldWatchlist = CompletableDeferred()
+        launch { page.flags.warm() }
+        advanceUntilIdle()
+        page.picker(true)
+        advanceUntilIdle()
+        answer(true)
+        heldWatchlist.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf(true, true), page.shown())
+    }
+
+    @Test
+    fun issue118ASlowWatchlistReadIsNotWhatARefusedLaterPressGoesBackTo() = runTest(dispatcher) {
+        val page = Page(this)
+        page.lists.warmLists()
+        heldWatchlist = CompletableDeferred()
+        launch { page.flags.warm() }
+        advanceUntilIdle()
+        page.row(true)
+        advanceUntilIdle()
+        answer(true)
+        page.row(false)
+        advanceUntilIdle()
+        heldWatchlist.complete(Unit)
+        advanceUntilIdle()
+        verdicts[1].complete(false)
+        advanceUntilIdle()
+
+        assertEquals(true, "film" in page.flags.watchlist.value)
+    }
+
+    @Test
+    fun issue118TheCountFollowsTheButtonAndThePicker() = runTest(dispatcher) {
+        val page = page(has = true)
+        page.row(false)
+        advanceUntilIdle()
+        assertEquals(0, page.count())
+        answer(true)
+        page.picker(true)
+        advanceUntilIdle()
+
+        assertEquals(1, page.count())
+        verdicts[1].complete(true)
+        advanceUntilIdle()
+        assertEquals(1, page.count())
+    }
+
+    @Test
+    fun issue118TheCountFollowsTheButtonOnATitleWhoseListsWereNotRead() = runTest(dispatcher) {
+        inWatchlist = true
+        inMain = true
+        val page = Page(this)
+        page.flags.warm()
+        page.lists.warmLists()
+        page.row(false)
+        advanceUntilIdle()
+        answer(true)
+        page.picker(true)
+        advanceUntilIdle()
+
+        assertEquals(1, page.count())
+        verdicts[1].complete(true)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun issue118ARefusedPressOfTheButtonLeavesTheCount() = runTest(dispatcher) {
+        val page = page(has = true)
+        page.row(false)
+        advanceUntilIdle()
+        answer(false)
+
+        assertEquals(1, page.count())
+    }
+
+    @Test
+    fun issue118TheTitlesListsReadWhileTheListsFailedShowInBoth() = runTest(dispatcher) {
+        val page = Page(this)
+        page.flags.warm()
+        // Put in the list elsewhere since.
+        inWatchlist = true
+        inMain = true
+        listsDown = true
+        page.lists.warmLists()
+        page.lists.warmMemberships(listOf("film"))
+        listsDown = false
+        page.lists.warmLists()
+
+        assertEquals(listOf(true, true), page.shown())
+    }
+
+    @Test
+    fun issue118AWatchlistReadSinceStandsOverTheListsReadBefore() = runTest(dispatcher) {
+        val page = Page(this)
+        inWatchlist = true
+        inMain = true
+        listsDown = true
+        page.lists.warmLists()
+        page.lists.warmMemberships(listOf("film"))
+        // Taken out elsewhere, then the watchlist is read.
+        inWatchlist = false
+        inMain = false
+        page.flags.warm()
+        listsDown = false
+        page.lists.warmLists()
+
+        assertEquals(listOf(false, false), page.shown())
     }
 }
