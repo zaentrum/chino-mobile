@@ -29,7 +29,7 @@ class DeviceBarTest {
         val phone = Phone(this, server)
         val cast = MutableStateFlow<CastHere?>(null)
         lateinit var app: App
-        val bar = DeviceBar(phone.devices, cast, { app.castPresses += it }, backgroundScope)
+        val bar = DeviceBar(phone.devices, cast, { app.castPresses += it }, backgroundScope, now = { BOOT + testScheduler.currentTime })
         app = App(phone, server, bar, cast)
         phone.open()
         block(app)

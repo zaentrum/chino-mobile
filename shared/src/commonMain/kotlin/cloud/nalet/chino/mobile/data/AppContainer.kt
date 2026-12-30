@@ -927,8 +927,18 @@ class AppContainer(
         }
     }
 
-    /** The bar and the list of the devices. */
-    val deviceBar: DeviceBar by lazy { DeviceBar(ownDevices, castHere, { play -> pressCast(play) }, appScope) }
+    /** The bar, the list and the full controls of the devices, on the main
+     *  thread, at once where a press is made on it; their asks are sent off
+     *  it. */
+    val deviceBar: DeviceBar by lazy {
+        DeviceBar(
+            ownDevices,
+            castHere,
+            { play -> pressCast(play) },
+            CoroutineScope(appScope.coroutineContext + Dispatchers.Main.immediate),
+            sending = Dispatchers.Default,
+        )
+    }
 
     private var devicesFollowed = false
 

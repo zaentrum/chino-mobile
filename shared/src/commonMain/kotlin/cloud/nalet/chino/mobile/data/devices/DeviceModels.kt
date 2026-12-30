@@ -6,6 +6,10 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.put
 
 /*
  * A person's own devices, as chino-api says them (the contract: people.md,
@@ -157,13 +161,41 @@ fun deviceEvent(name: String, data: String): DeviceEvent? = try {
     null
 }
 
-/** The body of POST /v1/me/devices/{ref}/ask. [by]: the asking device's own
- *  ref, as hello said it. */
-@Serializable
-data class DeviceAskBody(
-    @SerialName("do") val what: String,
-    val by: String?,
-)
+/** The body of POST /v1/me/devices/{ref}/ask: only what [ask]'s `do` takes,
+ *  and a `track` of null written, which is no subtitles. [by]: the asking
+ *  device's own ref, as hello said it. */
+internal fun askBody(by: String?, ask: Ask): JsonObject = buildJsonObject {
+    put("do", ask.does)
+    by?.let { put("by", it) }
+    ask.positionSec?.let { put("positionSec", it) }
+    ask.part?.let { put("part", it) }
+    if (ask.does == "audio" || ask.does == "subtitles") put("track", JsonPrimitive(ask.track))
+    ask.level?.let { put("level", it) }
+    ask.muted?.let { put("muted", it) }
+}
+
+/** What a device answered to an ask: [state] and [positionSec] where it did
+ *  it. */
+internal data class AskReply(val outcome: Outcome, val state: String? = null, val positionSec: Double? = null)
+
+/** The answer of a device that did what was asked, as [body] says it. */
+internal fun doneReply(body: String): AskReply {
+    val said = try {
+        ChinoJson.parseToJsonElement(body) as? JsonObject
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+    fun value(name: String) = said?.get(name) as? JsonPrimitive
+    return AskReply(
+        Outcome.Done,
+        state = value("state")?.takeIf { it.isString }?.content,
+        positionSec = value("positionSec")?.doubleOrNull,
+    )
+}
+
+/** The title an ask or a place is about: the extra where it is one, which
+ *  has the item id of its film. */
+val DevicePlaying.titleKey: String? get() = extraId ?: itemId
 
 /** The reason of a 409 `device_refused`, or null. */
 internal fun refusalReason(body: String): String? = said(body, "reason")

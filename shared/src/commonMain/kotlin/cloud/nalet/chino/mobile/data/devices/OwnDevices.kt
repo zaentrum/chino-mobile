@@ -67,17 +67,21 @@ data class SignIn(val token: String, val endsAtMs: Long)
 data class DevicesWanted(val account: String, val shown: Boolean)
 
 /** A device as last told, and when that was, by this device's clock since it
- *  started. */
-data class KnownDevice(val told: ToldDevice, val heardAtMs: Long)
+ *  started. [word] grows with every word of any device, so what is newer can
+ *  be told. */
+data class KnownDevice(val told: ToldDevice, val heardAtMs: Long, val word: Long = 0L)
 
 /** What [account] is told of its other devices. [ref]: this device's own.
  *  [clockOffsetMs]: how far the server's clock is ahead of this device's
- *  since it started. */
+ *  since it started. [unreachableAtMs]: since when there has been no
+ *  connection for [DEVICES_LOST_MS], so that nothing is known; null while
+ *  there is one, or it is not yet that long. */
 data class DevicesSeen(
     val account: String? = null,
     val ref: String? = null,
     val devices: Map<String, KnownDevice> = emptyMap(),
     val clockOffsetMs: Long? = null,
+    val unreachableAtMs: Long? = null,
 )
 
 /** What became of an ask. */
@@ -156,6 +160,8 @@ class OwnDevices(
 
     private val asks = Channel<Queued>(Channel.UNLIMITED)
 
+    private var words = 0L
+
     init {
         scope.launch { wanted.collectLatest { w -> if (w != null) keep(w) } }
         scope.launch { for (queued in asks) carryOut(queued) }
@@ -211,30 +217,32 @@ class OwnDevices(
         if (reached) back.update { it + 1 } else lost.update { it + 1 }
     }
 
-    /** Asks the device [ref] for [what] ("play" or "pause") once. */
-    suspend fun ask(ref: String, what: String): AskOutcome {
-        val account = wanted.value?.account ?: return AskOutcome.NoAnswer
+    /** Asks the device [ref] for [ask] once, waiting [DEVICE_ASK_MS] for its
+     *  answer. */
+    internal suspend fun ask(ref: String, ask: Ask): AskReply {
+        val account = wanted.value?.account ?: return AskReply(Outcome.NoAnswer)
         val by = _seen.value.ref
         return withTimeoutOrNull(DEVICE_ASK_MS) {
             try {
-                server.ask(account, ref, DeviceAskBody(what, by))
-                AskOutcome.Done
+                doneReply(server.ask(account, ref, askBody(by, ask)))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiStatusException) {
-                when {
-                    e.status == 409 -> when (refusalReason(e.body)) {
-                        "cannot_play" -> AskOutcome.CannotPlay
-                        "needs_click" -> AskOutcome.NeedsClick
-                        else -> AskOutcome.Refused
-                    }
-                    e.status == 429 -> AskOutcome.Refused
-                    else -> AskOutcome.NoAnswer
-                }
+                AskReply(
+                    when {
+                        e.status == 409 -> when (refusalReason(e.body)) {
+                            "cannot_play" -> Outcome.CannotPlay
+                            "needs_click" -> Outcome.NeedsClick
+                            else -> Outcome.Refused
+                        }
+                        e.status == 429 -> Outcome.Refused
+                        else -> Outcome.NoAnswer
+                    },
+                )
             } catch (e: Exception) {
-                AskOutcome.NoAnswer
+                AskReply(Outcome.NoAnswer)
             }
-        } ?: AskOutcome.NoAnswer
+        } ?: AskReply(Outcome.NoAnswer)
     }
 
     /** [w]'s connection, opened again whenever it ends, until cancelled. */
@@ -245,7 +253,7 @@ class OwnDevices(
             if (forgetting == null) {
                 forgetting = launch {
                     delay(DEVICES_LOST_MS)
-                    forget(w.account)
+                    forget(w.account, unreachable = true)
                 }
             }
         }
@@ -296,9 +304,11 @@ class OwnDevices(
 
     private fun pauseAfter(pauses: Int): Long = minOf(FIRST_PAUSE_MS shl minOf(pauses, 3), LONGEST_PAUSE_MS)
 
-    /** Nothing is known of [account]'s devices any more. */
-    private fun forget(account: String) {
-        _seen.update { if (it.account == account) DevicesSeen(account = account) else it }
+    /** Nothing is known of [account]'s devices any more. [unreachable]: as
+     *  there is no connection to say it. */
+    private fun forget(account: String, unreachable: Boolean = false) {
+        val at = if (unreachable) sinceBoot() else null
+        _seen.update { if (it.account == account) DevicesSeen(account = account, unreachableAtMs = at) else it }
     }
 
     /** One connection, to its end. [greeted]: its hello arrived. */
@@ -413,20 +423,21 @@ class OwnDevices(
     /** The whole list: nothing of an earlier one stays. */
     private fun greet(account: String, hello: DevicesHello, sentAt: Long) {
         val now = sinceBoot()
+        val said = hello.devices.associate { it.ref to KnownDevice(it, now, ++words) }
         _seen.update { seen ->
             if (seen.account != account) return@update seen
             DevicesSeen(
                 account = account,
                 ref = hello.ref,
-                devices = hello.devices.associate { it.ref to KnownDevice(it, now) },
+                devices = said,
                 clockOffsetMs = hello.arrived?.let { it - sentAt },
             )
         }
     }
 
     private fun tell(account: String, device: ToldDevice) {
-        val now = sinceBoot()
-        _seen.update { if (it.account != account) it else it.copy(devices = it.devices + (device.ref to KnownDevice(device, now))) }
+        val known = KnownDevice(device, sinceBoot(), ++words)
+        _seen.update { if (it.account != account) it else it.copy(devices = it.devices + (device.ref to known)) }
     }
 
     private fun gone(account: String, ref: String) {

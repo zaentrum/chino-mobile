@@ -9,10 +9,12 @@ import io.ktor.client.request.post
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsChannel
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.utils.io.ByteReadChannel
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
 
 /** The longest the connection's socket waits for a byte: past the silence the
  *  app itself ends a connection after ([DEVICE_SILENCE_MS]). */
@@ -47,13 +49,13 @@ class DevicesServer(private val http: HttpClient) {
         }
     }
 
-    /** Asks the device [ref] for [body]; returns when that device did it. */
-    suspend fun ask(accountId: String, ref: String, body: DeviceAskBody) {
+    /** Asks the device [ref] for [body]; returns what it answered, once that
+     *  device did it. */
+    suspend fun ask(accountId: String, ref: String, body: JsonObject): String =
         withContext(callsOf(accountId)) {
             http.post("v1/me/devices/$ref/ask") {
                 contentType(ContentType.Application.Json)
                 setBody(body)
-            }
+            }.bodyAsText()
         }
-    }
 }

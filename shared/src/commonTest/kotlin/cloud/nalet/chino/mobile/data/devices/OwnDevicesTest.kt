@@ -423,7 +423,7 @@ class OwnDevicesTest {
     fun anAskNamesWhoAsksAndIsSentOnce() = phone { phone, server ->
         phone.open()
         phone.last.hello(deviceData(playing = playingData()))
-        val asking = async { phone.devices.ask(TV, "pause") }
+        val asking = async { phone.devices.pause(TV) }
         runCurrent()
         assertEquals(AskOutcome.Done, asking.await())
         val ask = server.asks.single()
@@ -437,7 +437,7 @@ class OwnDevicesTest {
         phone.open()
         phone.last.hello(deviceData(playing = playingData()))
         server.silentAsk()
-        val asking = async { phone.devices.ask(TV, "pause") }
+        val asking = async { phone.devices.pause(TV) }
         phone.pass(2_999)
         assertTrue(asking.isActive)
         phone.pass(1)
@@ -453,7 +453,7 @@ class OwnDevicesTest {
         phone.last.hello(deviceData(playing = playingData()))
         suspend fun answered(status: HttpStatusCode, body: String): AskOutcome {
             server.asked = { respondText(body, status) }
-            val asking = async { phone.devices.ask(TV, "pause") }
+            val asking = async { phone.devices.pause(TV) }
             runCurrent()
             return asking.await()
         }
@@ -468,4 +468,8 @@ class OwnDevicesTest {
         assertEquals(AskOutcome.Refused, answered(HttpStatusCode.TooManyRequests, """{"error":"too_many_asks"}"""))
         assertEquals(7, server.asks.size)
     }
+
+    /** A pause asked of [ref] once, and what became of it. */
+    private suspend fun OwnDevices.pause(ref: String): AskOutcome =
+        AskOutcome.valueOf(ask(ref, Ask(Control.Toggle, "pause")).outcome.name)
 }
