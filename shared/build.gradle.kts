@@ -149,6 +149,12 @@ kotlin {
             implementation(libs.compose.ui.test.junit4)
             implementation(libs.compose.ui.test.manifest)
             implementation(libs.espresso.idling.resource)
+            // The limit of each single test (TestLimit): a listener of the
+            // JUnit Platform, which runs the JUnit 4 tests through its
+            // vintage engine. kotlin.test stays on JUnit 4.
+            implementation(libs.kotlin.test.junit)
+            implementation(libs.junit.vintage.engine)
+            implementation(libs.junit.platform.launcher)
         }
     }
 }
@@ -186,11 +192,17 @@ android {
 
 // A test that fails shows its whole stack in the build's log (issue 32): the
 // workflow keeps the log, and the first line alone doesn't say which step threw.
-// Each test is named as it starts, and the task has a time limit below the
-// CI job's: a run that hangs fails with the log, and the last test STARTED
-// there is the one it hangs in.
+// Each single test has a limit of its own (TestLimit, on the JUnit Platform):
+// one that hangs fails by itself, named, its threads' stacks in the log. The
+// task's limit below the CI job's stays for what hangs outside every test.
 tasks.withType<Test>().configureEach {
     timeout.set(Duration.ofMinutes(12))
+    useJUnitPlatform()
+    // Seconds a single test may take; -PtestLimit=<seconds> for another.
+    systemProperty("chino.test.limit", providers.gradleProperty("testLimit").getOrElse("90"))
+    addTestOutputListener(TestOutputListener { _, event ->
+        if (event.message.startsWith("TEST LIMIT:")) logger.lifecycle(event.message.trimEnd())
+    })
     testLogging {
         events(
             org.gradle.api.tasks.testing.logging.TestLogEvent.STARTED,
