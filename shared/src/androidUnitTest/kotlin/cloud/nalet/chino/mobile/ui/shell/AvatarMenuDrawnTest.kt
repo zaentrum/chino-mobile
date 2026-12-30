@@ -65,6 +65,7 @@ import cloud.nalet.chino.mobile.data.auth.PlatformTokenStoreFactory
 import cloud.nalet.chino.mobile.data.auth.SignInLauncher
 import cloud.nalet.chino.mobile.data.auth.SignInResult
 import cloud.nalet.chino.mobile.drawnActivityRule
+import cloud.nalet.chino.mobile.whileTheScreensGoOn
 import cloud.nalet.chino.mobile.ui.AccessibilityNodes
 import cloud.nalet.chino.mobile.ui.addons.AddonPageScreen
 import cloud.nalet.chino.mobile.ui.auth.AccountPickerScreen
@@ -433,7 +434,7 @@ class AvatarMenuDrawnTest {
         val c = shell(read = false)
         open()
         assertEquals(listOf("account", "watch history", "settings", "sign out"), items())
-        runBlocking { c.contributions.read() }
+        compose.whileTheScreensGoOn { c.contributions.read() }
         compose.waitUntil(10_000) { items().size == 6 }
         assertEquals(listOf("account", "watch history", "settings", "discover · Sample addon", "kept · Sample addon", "sign out"), items())
     }
@@ -442,7 +443,7 @@ class AvatarMenuDrawnTest {
     fun change2_C1_aListThatFailsLeavesTheMenuItsOwnItems() {
         listFails = true
         val c = shell(read = false)
-        runBlocking { runCatching { c.contributions.read() } }
+        compose.whileTheScreensGoOn { runCatching { c.contributions.read() } }
         open()
         assertEquals(listOf("account", "watch history", "settings", "sign out"), items())
         // Nothing else stands in it: no word of the failure.
@@ -456,7 +457,7 @@ class AvatarMenuDrawnTest {
         assertEquals(listOf("account", "watch history", "settings", "discover · Sample addon", "kept · Sample addon", "sign out"), items())
         list = LIST.replace(Regex(",\\s*\\{[^}]*\"key\": \"kept\"[^}]*\\}"), "")
         assertTrue("\"kept\"" !in list)
-        runBlocking { c.contributions.read() }
+        compose.whileTheScreensGoOn { c.contributions.read() }
         compose.waitUntil(10_000) { items().size == 5 }
         assertEquals(listOf("account", "watch history", "settings", "discover · Sample addon", "sign out"), items())
         assertTrue(isOpen(), "it stays open")

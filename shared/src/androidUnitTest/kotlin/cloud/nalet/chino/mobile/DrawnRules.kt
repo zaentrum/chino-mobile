@@ -16,6 +16,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.espresso.IdlingRegistry
 import androidx.test.espresso.IdlingResource
 import androidx.test.ext.junit.rules.ActivityScenarioRule
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 
@@ -62,6 +66,18 @@ fun drawnPictureRule(): ComposeContentTestRule {
 fun ComposeTestRule.waitUntilIdle(timeoutMillis: Long, done: () -> Boolean) = waitUntil(timeoutMillis) {
     waitForIdle()
     done()
+}
+
+/**
+ * [work] done for the test while the screens' coroutines go on. In place of
+ * `runBlocking` where [work] may wait for one of them - for a lock a screen
+ * holds until the main thread is its own again: `runBlocking` holds that
+ * thread, and neither ever goes on.
+ */
+fun <T> ComposeTestRule.whileTheScreensGoOn(work: suspend () -> T): T {
+    val done = CoroutineScope(Dispatchers.Default).async { work() }
+    waitUntilIdle(10_000) { done.isCompleted }
+    return runBlocking { done.await() }
 }
 
 /** [millis] on a test's clock moved by hand, a frame at a time, with the

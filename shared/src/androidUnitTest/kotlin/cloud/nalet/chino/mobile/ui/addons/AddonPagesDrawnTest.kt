@@ -53,6 +53,7 @@ import cloud.nalet.chino.mobile.ui.search.SearchResultsSection
 import cloud.nalet.chino.mobile.ui.shell.MainShellScreen
 import cloud.nalet.chino.mobile.ui.shell.Section
 import cloud.nalet.chino.mobile.waitUntilIdle
+import cloud.nalet.chino.mobile.whileTheScreensGoOn
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -576,7 +577,7 @@ class AddonPagesDrawnTest {
         compose.waitUntil(20_000) { opens("Sintel, 2010") }
         // The page for one thing switched off since the card was drawn.
         list = LIST.replace(Regex(",\\s*\\{[^}]*\"slot\": \"detail\"[^}]*\\}"), "")
-        runBlocking { c.contributions.read() }
+        compose.whileTheScreensGoOn { c.contributions.read() }
         compose.waitUntil(10_000) { c.contributions.view.value.contributions.none { it.key == "title" } }
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Sintel, 2010", useUnmergedTree = true).performClick()
