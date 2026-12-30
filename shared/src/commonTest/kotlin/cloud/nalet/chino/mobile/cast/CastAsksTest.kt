@@ -61,8 +61,14 @@ class CastAsksTest {
             did += "stop"
         }
 
+        /** The title on its way to the TV. */
+        var onItsWay: String? = null
+
+        override fun coming(itemId: String) = onItsWay == itemId
+
         override fun load(itemId: String) {
             did += "load $itemId"
+            onItsWay = itemId
         }
     }
 
@@ -199,6 +205,20 @@ class CastAsksTest {
         assertEquals(DeviceAnswer.notNow, asks.take("pause"))
         asks.nowMs += 1
         assertEquals(DeviceAnswer.done("paused", 100), asks.take("pause"))
+    }
+
+    @Test
+    fun aTitleThatIsNotOnItsWayAnyMoreLeavesTheCastAtOnce() = asks { asks ->
+        assertEquals(DeviceAnswer.done("loading", 0), asks.take("next"))
+        asks.tv.onItsWay = null
+        assertEquals(DeviceAnswer.done("paused", 100), asks.take("pause"))
+    }
+
+    @Test
+    fun whatIsNotReadOfTheTitleYetIsNotNow() = asks { asks ->
+        asks.tv.title = CastTitle(previousId = null, nextId = "item-2", segments = null)
+        assertEquals(DeviceAnswer.notNow, asks.take("skip", part = "intro"))
+        assertEquals(DeviceAnswer.done("loading", 0), asks.take("next"))
     }
 
     @Test

@@ -32,7 +32,7 @@ internal data class CastNow(
 
 /** What is found of a title once the TV plays it: what next, previous and
  *  skip need. */
-internal data class CastTitle(val previousId: String?, val nextId: String?, val segments: List<Segment>)
+internal data class CastTitle(val previousId: String?, val nextId: String?, val segments: List<Segment>?)
 
 /** The cast as another device's asks work it: each command what the phone's
  *  own controls send the TV, saying whether the TV did it. */
@@ -44,8 +44,11 @@ internal interface CastControls {
      *  answer. */
     fun now(): CastNow?
 
-    /** What was found of [itemId]; null until it is. */
+    /** What was found of [itemId] so far; null before any of it is. */
     fun title(itemId: String): CastTitle?
+
+    /** Whether [itemId], asked for, is still on its way to the TV. */
+    fun coming(itemId: String): Boolean
 
     suspend fun play(): Boolean
 
@@ -96,8 +99,9 @@ internal class CastAsked(private val cast: CastControls, private val now: () -> 
         }
         val playing = cast.now() ?: return DeviceAnswer.notNow
         opening?.let { (itemId, atMs) ->
-            // What was asked of the title before is not for the one it asked for.
-            if (playing.itemId != itemId && now() - atMs < LEFT_MS) return DeviceAnswer.notNow
+            // What was asked of the title before is not for the one it asked
+            // for, while that one is on its way.
+            if (playing.itemId != itemId && cast.coming(itemId) && now() - atMs < LEFT_MS) return DeviceAnswer.notNow
             opening = null
         }
 
@@ -129,7 +133,7 @@ internal class CastAsked(private val cast: CastControls, private val now: () -> 
             "forward" -> seek(playing.positionMs + STEP_MS)
             "seek" -> ask.positionSec?.let { seek((it * 1000).toLong()) } ?: DeviceAnswer.notNow
             "skip" -> {
-                val part = cast.title(playing.itemId)?.let { skippableSegmentAt(it.segments, playing.positionMs) }
+                val part = cast.title(playing.itemId)?.segments?.let { skippableSegmentAt(it, playing.positionMs) }
                 if (part == null || part.kind.lowercase() != ask.part) DeviceAnswer.notNow else seek(part.endMs)
             }
             "next", "previous" -> {
