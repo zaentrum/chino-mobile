@@ -1,5 +1,6 @@
 package cloud.nalet.chino.mobile
 
+import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.snapshots.Snapshot
@@ -127,9 +128,21 @@ private fun ComposeTestRule.saidOnScreen(): String = runCatching {
  *   ended was dropped with the messages the test left, and from then on no
  *   write was handed on: no screen got idle again, in that test and every
  *   later one in the same run.
+ *
+ * A write is handed on without a test waiting for idle as well: a wait for
+ * what no look at the screen says - a request at the server - needs the
+ * screens to go on by themselves. So a write asks the main thread for a turn
+ * of these rules' own, wherever none is waiting in its queue: nothing kept
+ * here says one is, so one that was dropped is asked for again.
  */
 object MainThreadTurn : IdlingResource {
     @Volatile private var dispatcher: TestDispatcher? = null
+
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+    private val handOn = Runnable { Snapshot.sendApplyNotifications() }
+    private val atEveryWrite by lazy {
+        Snapshot.registerGlobalWriteObserver { if (!main.hasCallbacks(handOn)) main.post(handOn) }
+    }
 
     /** The dispatcher for the next test, on its thread; the turn is taken
      *  from now on. */
@@ -146,6 +159,7 @@ object MainThreadTurn : IdlingResource {
     }
 
     private fun take() {
+        atEveryWrite // from the first rule on, in this run
         val registry = IdlingRegistry.getInstance()
         if (this !in registry.resources) registry.register(this)
     }
