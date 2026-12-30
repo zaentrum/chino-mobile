@@ -49,10 +49,10 @@ internal fun shownSender(name: String): String {
     return if (at < name.length) name.substring(0, at) + "…" else name
 }
 
-/** Who asked for what just happened, with the icon of the device's kind. A
- *  screen reader says it as it appears. */
+/** Who asked for what just happened, with the icon of the device's kind, in
+ *  [lines] at most. A screen reader says it as it appears. */
 @Composable
-internal fun FromDeviceLine(by: AskedBy, modifier: Modifier = Modifier) {
+internal fun FromDeviceLine(by: AskedBy, modifier: Modifier = Modifier, lines: Int = 1) {
     Row(
         modifier = modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
@@ -63,14 +63,15 @@ internal fun FromDeviceLine(by: AskedBy, modifier: Modifier = Modifier) {
             text = if (by.name.isEmpty()) FromDeviceWords.ANOTHER else FromDeviceWords.from(by.name),
             color = Color.White,
             fontSize = 14.sp,
-            maxLines = 1,
+            maxLines = lines,
             overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
 /** A top bar's title with the line of [from]: at the right of a bar wider than
- *  [FROM_BESIDE_TITLE], else on its own line under the title. */
+ *  [FROM_BESIDE_TITLE], in one line, else under the title, where it may take
+ *  two. */
 @Composable
 internal fun RowScope.TitleAndFrom(barWidth: Dp, from: AskedBy?, title: @Composable (Modifier) -> Unit) {
     if (from != null && barWidth > FROM_BESIDE_TITLE) {
@@ -79,7 +80,7 @@ internal fun RowScope.TitleAndFrom(barWidth: Dp, from: AskedBy?, title: @Composa
     } else {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             title(Modifier)
-            from?.let { FromDeviceLine(it) }
+            from?.let { FromDeviceLine(it, lines = 2) }
         }
     }
 }
