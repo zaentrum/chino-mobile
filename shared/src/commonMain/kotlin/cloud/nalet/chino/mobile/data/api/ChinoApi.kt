@@ -818,7 +818,8 @@ data class TrackInfo(
      *  the 5.1 companions next to the stereo tracks (`eac3` in its caps): the
      *  master's one group, listed in its order. */
     val group: String? = null,
-    /** The track's rendition in that group ("a1"), with [group]. */
+    /** The folder of the track's playlist beside the master ("a1"), by which
+     *  every player of the title knows it. */
     val rendition: String? = null,
     /** For a native player (`native` in its caps): the 5.1 companion that
      *  plays this track where the player picks the 5.1 group; null where

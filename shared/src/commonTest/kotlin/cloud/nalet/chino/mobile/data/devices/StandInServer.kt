@@ -57,8 +57,25 @@ internal fun deviceData(
 internal fun helloData(vararg devices: String, arrived: Long? = null): String =
     "{" + (arrived?.let { "\"arrived\":$it," } ?: "") + "\"ref\":\"$OWN\",\"devices\":[${devices.joinToString(",")}]}"
 
-/** chino-api's two routes of a person's devices, in the real form: a stream
- *  that stays open and is written to, and an ask answered. */
+/** The server's clock as the tests say it arrived, and the end of an ask sent
+ *  then: the contract's own example of one. */
+internal const val ARRIVED = 1_794_768_128_000L
+internal const val UNTIL = 1_794_768_133_000L
+
+/** An ask of this device, as the server sends it on. */
+internal fun askData(
+    what: String = "pause",
+    id: String = "a-1",
+    from: String? = "Alex's phone",
+    until: Long? = UNTIL,
+    /** More fields, each with its comma in front. */
+    more: String = "",
+): String = "{\"id\":\"$id\"," + (from?.let { "\"from\":\"$it\"," } ?: "") +
+    (until?.let { "\"until\":$it," } ?: "") + "\"do\":\"$what\"$more}"
+
+/** chino-api's three routes of a person's devices, in the real form: a stream
+ *  that stays open and is written to, an ask answered, and the answer to an
+ *  ask of this device taken. */
 internal class StandInServer(private val test: TestScope) {
     inner class Connection(val authorization: String?, val body: String) {
         val stream = ByteChannel(autoFlush = true)
@@ -74,6 +91,7 @@ internal class StandInServer(private val test: TestScope) {
         suspend fun event(name: String, data: String) = say("event: $name\ndata: $data\n\n")
         suspend fun hello(vararg devices: String, arrived: Long? = null) = event("hello", helloData(*devices, arrived = arrived))
         suspend fun device(data: String) = event("device", data)
+        suspend fun ask(data: String) = event("ask", data)
 
         /** The server ends the connection, [why] said first where it says. */
         suspend fun end(why: String? = null) {
@@ -93,6 +111,12 @@ internal class StandInServer(private val test: TestScope) {
 
     val connections = mutableListOf<Connection>()
     val asks = mutableListOf<Ask>()
+
+    /** This device's answers to what was asked of it. */
+    val answers = mutableListOf<Ask>()
+
+    /** What answers one of them: taken, unless set. */
+    var answered: suspend MockRequestHandleScope.() -> HttpResponseData = { respond("", HttpStatusCode.NoContent) }
 
     /** The connections that are open. */
     val open: List<Connection> get() = connections.filter { it.closedAtMs == null }
@@ -129,6 +153,10 @@ internal class StandInServer(private val test: TestScope) {
         val path = request.url.encodedPath
         val authorization = request.headers[HttpHeaders.Authorization]
         val body = request.body.toByteArray().decodeToString()
+        if (path.startsWith("/api/v1/me/devices/asks/")) {
+            answers += Ask(path, authorization, body)
+            return answered()
+        }
         if (path.endsWith("/ask")) {
             asks += Ask(path, authorization, body)
             return asked()
@@ -151,7 +179,12 @@ internal const val EPOCH = 1_800_000_000_000L
 internal const val BOOT = 5_000_000L
 
 /** The app's connection over [server], on the test's clock. */
-internal class Phone(private val test: TestScope, val server: StandInServer) {
+internal class Phone(
+    private val test: TestScope,
+    val server: StandInServer,
+    jitter: (upToMs: Long) -> Long = { 0 },
+    take: suspend (DeviceAsked, account: String, holds: () -> Boolean) -> DeviceAnswer? = { _, _, _ -> null },
+) {
     /** When the sign-in of each account ends, and how often it was renewed. */
     var signInEndsAtMs = EPOCH + 3_600_000
     var renewals = 0
@@ -173,7 +206,8 @@ internal class Phone(private val test: TestScope, val server: StandInServer) {
         },
         sinceBoot = { BOOT + test.testScheduler.currentTime },
         epochNow = { EPOCH + test.testScheduler.currentTime },
-        jitter = { 0 },
+        jitter = jitter,
+        take = take,
     )
 
     /** Wanted, and connected. */

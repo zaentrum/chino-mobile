@@ -27,7 +27,8 @@ class OwnDevicesTest {
         assertEquals("Bearer token-of-anna", connection.authorization)
         assertEquals(
             """{"device":{"id":"0123456789abcdef0123456789abcdef","name":"Alex's phone","kind":"phone"},""" +
-                """"client":"chino-mobile","shown":false,"can":[]}""",
+                """"client":"chino-mobile","shown":false,"can":["play","pause","seek","back","forward","skip",""" +
+                """"next","previous","audio","subtitles","volume","stop"]}""",
             connection.body,
         )
     }
@@ -243,11 +244,68 @@ class OwnDevicesTest {
     }
 
     @Test
-    fun aServerWithoutDevicesIsNotAskedAgain() = phone { phone, server ->
-        server.refuse(HttpStatusCode.NotFound, """{"error":"devices_off"}""")
+    fun aServerThatSaysItHasNoDevicesIsAskedAgainAfterAMinute() = phone { phone, server ->
         phone.open()
+        phone.last.hello(deviceData())
+        server.refuse(HttpStatusCode.NotFound, """{"error":"devices_off"}""")
+        phone.last.end()
+        phone.pass(1_000)
+        assertEquals(2, server.connections.size)
+        // Its own word: nothing of other devices is said from this moment.
+        assertEquals(emptyList(), phone.names)
+        phone.pass(59_999)
+        assertEquals(2, server.connections.size)
+        phone.pass(1)
+        assertEquals(3, server.connections.size)
+    }
+
+    @Test
+    fun aRetryAfterOfNoneIsAMinute() = phone { phone, server ->
+        server.refuse(HttpStatusCode.ServiceUnavailable, retryAfter = "0")
+        phone.open()
+        phone.pass(59_999)
+        assertEquals(1, server.connections.size)
+        phone.pass(1)
+        assertEquals(2, server.connections.size)
+    }
+
+    @Test
+    fun theServerBackInReachDoesNotCutARefusalsWait() = phone { phone, server ->
+        server.refuse(HttpStatusCode.TooManyRequests, """{"error":"too_many_devices"}""")
+        phone.open()
+        phone.pass(5_000)
+        phone.devices.serverReached(true)
+        runCurrent()
+        phone.pass(54_999)
+        assertEquals(1, server.connections.size)
+        phone.pass(1)
+        assertEquals(2, server.connections.size)
+    }
+
+    @Test
+    fun theSpreadNeverMakesAWaitLongerThanFiveMinutes() = runTest {
+        val server = StandInServer(this)
+        val phone = Phone(this, server, jitter = { it })
+        server.refuse(HttpStatusCode.ServiceUnavailable, retryAfter = "290")
+        phone.open()
+        phone.pass(299_999)
+        assertEquals(1, server.connections.size)
+        phone.pass(1)
+        assertEquals(2, server.connections.size)
+    }
+
+    @Test
+    fun aReplacedConnectionOpensAgainAsTheAppComesToTheFront() = phone { phone, server ->
+        phone.open()
+        phone.last.hello(deviceData())
+        phone.last.end(why = "replaced")
         phone.pass(600_000)
         assertEquals(1, server.connections.size)
+        // A phone that casts never let go of it.
+        phone.devices.cameToFront()
+        runCurrent()
+        assertEquals(2, server.connections.size)
+        assertFalse(phone.devices.replaced)
     }
 
     @Test

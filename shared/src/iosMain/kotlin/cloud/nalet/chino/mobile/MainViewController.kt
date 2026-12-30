@@ -13,7 +13,10 @@ import cloud.nalet.chino.mobile.data.isLocalDevelopmentHost
 import cloud.nalet.chino.mobile.data.auth.IosSignInLauncher
 import cloud.nalet.chino.mobile.data.auth.PlatformAccountStoreFactory
 import cloud.nalet.chino.mobile.data.auth.PlatformTokenStoreFactory
+import cloud.nalet.chino.mobile.data.devices.BackgroundTasks
 import cloud.nalet.chino.mobile.data.play.PlayScreenName
+import platform.UIKit.UIApplication
+import platform.UIKit.UIBackgroundTaskInvalid
 import platform.UIKit.UIDevice
 import platform.UIKit.UIUserInterfaceIdiomPad
 import platform.UIKit.UIViewController
@@ -116,5 +119,24 @@ private fun buildContainer(
                 kind = if (device.userInterfaceIdiom == UIUserInterfaceIdiomPad) "tablet" else "phone",
             )
         },
-    )
+    ).also { it.backgroundTasks = SystemBackgroundTasks() }
+}
+
+/** The system's background task, given back once however often it is asked. */
+private class SystemBackgroundTasks : BackgroundTasks {
+    override fun begin(expired: () -> Unit): () -> Unit {
+        val app = UIApplication.sharedApplication
+        var task = UIBackgroundTaskInvalid
+        val end = {
+            if (task != UIBackgroundTaskInvalid) {
+                app.endBackgroundTask(task)
+                task = UIBackgroundTaskInvalid
+            }
+        }
+        task = app.beginBackgroundTaskWithName("paused from another device") {
+            expired()
+            end()
+        }
+        return end
+    }
 }

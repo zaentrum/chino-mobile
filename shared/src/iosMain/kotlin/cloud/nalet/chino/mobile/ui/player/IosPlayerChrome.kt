@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.interop.LocalUIViewController
 import cloud.nalet.chino.mobile.data.api.PlayInfo
 import cloud.nalet.chino.mobile.data.api.Segment
+import cloud.nalet.chino.mobile.data.devices.AskedBy
 import cloud.nalet.chino.mobile.ui.components.asPress
 import cloud.nalet.chino.mobile.ui.theme.ChinoHeading
 import cloud.nalet.chino.mobile.ui.theme.ChinoOnFill
@@ -128,6 +129,10 @@ internal data class AudioChoice(
     val detail: String?,
     val language: String?,
     val selected: Boolean,
+    /** The folder it plays from, by /play/info: what a beat says and another
+     *  device asks by; and its 5.1 companion's. */
+    val track: String? = null,
+    val surround: String? = null,
 )
 
 @Composable
@@ -216,6 +221,8 @@ internal class ChromeModel(
     val info: PlayInfo?,
     /** The chrome's fade, for the native AirPlay button over it. */
     val chromeAlpha: Float = 1f,
+    /** Who asked for what is on the screen, another device of the account's. */
+    val from: AskedBy? = null,
 )
 
 internal class ChromeActions(
@@ -250,7 +257,7 @@ internal fun PlayerChrome(m: ChromeModel, a: ChromeActions) {
     // menu covers them; only its bars take taps, the skip pill and the up-next
     // card between them stay tappable.
     Box(modifier = Modifier.fillMaxSize()) {
-        TopBar(title = m.title, onBack = a.onBack, onHome = a.onHome)
+        TopBar(title = m.title, from = m.from, onBack = a.onBack, onHome = a.onHome)
         Box(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().absorbStrayTaps()) {
             Box(
                 modifier = Modifier
@@ -469,8 +476,9 @@ private fun AirPlayButton(alpha: Float) {
 private const val AIRPLAY_GLYPH_INSET_PT = 4.0
 
 @Composable
-private fun TopBar(title: String, onBack: () -> Unit, onHome: () -> Unit) {
-    Box(modifier = Modifier.fillMaxWidth().absorbStrayTaps()) {
+private fun TopBar(title: String, from: AskedBy?, onBack: () -> Unit, onHome: () -> Unit) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().absorbStrayTaps()) {
+        val barWidth = maxWidth
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -488,17 +496,19 @@ private fun TopBar(title: String, onBack: () -> Unit, onHome: () -> Unit) {
             ChromeButton(icon = Lucide.House, onClick = onHome)
             // The title takes the rest of the row ("Series — S01E02 · Title"
             // needs it on a phone held upright). The web player's h1, in the
-            // heading face.
-            Text(
-                text = title,
-                color = Color.White,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = ChinoHeading,
-                modifier = Modifier.weight(1f),
-            )
+            // heading face. Who asked, at its right or under it (14.C15).
+            TitleAndFrom(barWidth, from) { place ->
+                Text(
+                    text = title,
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = ChinoHeading,
+                    modifier = place,
+                )
+            }
         }
     }
 }

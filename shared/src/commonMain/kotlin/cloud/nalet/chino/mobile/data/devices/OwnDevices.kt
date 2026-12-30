@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -32,6 +33,9 @@ const val DEVICES_LOST_MS = 10_000L
 /** How long an ask waits for its answer. */
 const val DEVICE_ASK_MS = 3_000L
 
+/** How long this device's own answer may take to get there. */
+private const val ANSWER_MS = 5_000L
+
 /** The pauses before the next connection, after one that was cut or got no
  *  answer: 1, 2, 4, then 8 s. They begin at 1 s again only after a connection
  *  that stood for [STOOD_MS]. */
@@ -40,7 +44,8 @@ private const val LONGEST_PAUSE_MS = 8_000L
 private const val STOOD_MS = 60_000L
 
 /** The pause after an answer that refuses: as long as its Retry-After says,
- *  within these, and [REFUSED_PAUSE_S] where it says none. */
+ *  within these, and [REFUSED_PAUSE_S] where it says none, or 0. The server
+ *  back in reach does not cut it short. */
 private const val REFUSED_PAUSE_S = 60L
 private const val LONGEST_REFUSED_PAUSE_S = 300L
 
@@ -91,21 +96,24 @@ enum class AskOutcome {
 
 /** Why a connection ended. */
 private sealed interface End {
-    /** Another connection of this device took its place: none is opened. */
+    /** Another connection of this device took its place: none is opened until
+     *  the app comes to the front. */
     data object Replaced : End
-
-    /** The server has no devices: none is opened. */
-    data object Off : End
 
     /** A new sign-in, or the old one over: the next at once. */
     data object Next : End
 
-    /** The server refused: the next after [pauseMs]. */
-    data class Refused(val pauseMs: Long) : End
+    /** The server refused - that it has no devices too, which it may have
+     *  again: the next after [pauseMs]. */
+    data class Refused(val pauseMs: Long, val off: Boolean = false) : End
 
     /** Cut, or no answer: after a short pause. */
     data object Lost : End
 }
+
+/** An ask as it arrived: on a connection of [account]'s, with the server's
+ *  clock [offsetMs] ahead of this device's. */
+private class Queued(val ask: DeviceAsked, val account: String, val offsetMs: Long?)
 
 /**
  * The app's one connection to the account's other devices (14.C11, 14.C19):
@@ -115,34 +123,75 @@ private sealed interface End {
  * [device] and [client]: who connects. [signInOf]: an account's sign-in, a
  * new one where the old is about to end. [sinceBoot]: this device's clock,
  * which goes on while it sleeps; [epochNow]: the wall clock, which a
- * sign-in's end is said by.
+ * sign-in's end is said by. [can]: what this device may be asked for, and
+ * [take] does it ([AskedPlayers]): one ask after the other, the answer sent
+ * with the sign-in of the account whose connection brought it.
  */
 class OwnDevices(
     private val server: DevicesServer,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     private val device: suspend () -> PlayDevice,
     private val client: String,
     private val signInOf: suspend (accountId: String) -> SignIn?,
     private val sinceBoot: () -> Long,
     private val epochNow: () -> Long,
     private val jitter: (upToMs: Long) -> Long = { if (it > 0) Random.nextLong(it) else 0 },
+    private val can: List<String> = DEVICE_CAN,
+    private val take: suspend (DeviceAsked, account: String, holds: () -> Boolean) -> DeviceAnswer? = { _, _, _ -> null },
 ) {
     private val wanted = MutableStateFlow<DevicesWanted?>(null)
     private val _seen = MutableStateFlow(DevicesSeen())
     val seen: StateFlow<DevicesSeen> = _seen.asStateFlow()
 
     /** Whether the server gave this device's place to another connection of
-     *  it. No other is opened until the app, put away since, is in front
-     *  again. */
+     *  it. No other is opened until the app is in front again. */
     var replaced = false
         private set
 
-    /** How often the server went out of reach, and came back into it. */
+    /** How often the server went out of reach, and came back into it, and how
+     *  often the app came to the front. */
     private val lost = MutableStateFlow(0)
     private val back = MutableStateFlow(0)
+    private val front = MutableStateFlow(0)
+
+    private val asks = Channel<Queued>(Channel.UNLIMITED)
 
     init {
         scope.launch { wanted.collectLatest { w -> if (w != null) keep(w) } }
+        scope.launch { for (queued in asks) carryOut(queued) }
+    }
+
+    /** The app came to the front: a connection that was replaced is opened
+     *  anew, also one of a phone that casts and so never let go of it. */
+    fun cameToFront() {
+        front.update { it + 1 }
+    }
+
+    /** One ask, done and answered. One of a connection that is no longer the
+     *  account's gets nothing, and neither does one that is late. */
+    private suspend fun carryOut(queued: Queued) {
+        if (wanted.value?.account != queued.account) return
+        val holds = { queued.ask.holds(sinceBoot(), queued.offsetMs) }
+        if (!holds()) return
+        val answer = try {
+            take(queued.ask, queued.account, holds)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            DeviceAnswer.notNow
+        } ?: return
+        // On its way while the next one is done.
+        scope.launch {
+            withTimeoutOrNull(ANSWER_MS) {
+                try {
+                    server.answer(queued.account, queued.ask.id, answer)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Nobody waits for it any more, or it can't get there.
+                }
+            }
+        }
     }
 
     /** [next]'s connection from now on; null: none. What another account was
@@ -210,23 +259,37 @@ class OwnDevices(
                 forgetting = null
             }
             if (greetedAt?.let { sinceBoot() - it >= STOOD_MS } == true) pauses = 0
-            val pause = when (end) {
-                End.Replaced, End.Off -> {
-                    replaced = end == End.Replaced
+            when (end) {
+                End.Replaced -> {
+                    val before = front.value
+                    replaced = true
                     forgetting?.cancel()
+                    forgetting = null
                     forget(w.account)
-                    break
+                    front.first { it != before }
+                    replaced = false
+                    pauses = 0
                 }
-                End.Next -> {
+                End.Next -> forgetSoon()
+                is End.Refused -> {
+                    if (end.off) {
+                        forgetting?.cancel()
+                        forgetting = null
+                        forget(w.account)
+                    } else {
+                        forgetSoon()
+                    }
+                    // What the server said is waited out, never more than the
+                    // longest it could say.
+                    delay(minOf(end.pauseMs + jitter(end.pauseMs / 5), LONGEST_REFUSED_PAUSE_S * 1000))
+                }
+                End.Lost -> {
                     forgetSoon()
-                    continue
+                    val pause = pauseAfter(pauses++)
+                    // The server back in reach cuts the pause short.
+                    withTimeoutOrNull(pause + jitter(pause / 5)) { back.first { it != backBefore } }
                 }
-                is End.Refused -> end.pauseMs
-                End.Lost -> pauseAfter(pauses++)
             }
-            forgetSoon()
-            // The server back in reach cuts the pause short.
-            withTimeoutOrNull(pause + jitter(pause / 5)) { back.first { it != backBefore } }
         }
     }
 
@@ -252,7 +315,7 @@ class OwnDevices(
         coroutineScope {
             val reading = async {
                 try {
-                    val body = DevicesConnect(device(), client, shown = w.shown, can = emptyList())
+                    val body = DevicesConnect(device(), client, shown = w.shown, can = can)
                     val sentAt = sinceBoot()
                     server.connect(w.account, body) { stream ->
                         read(w.account, stream, sentAt, {
@@ -304,11 +367,11 @@ class OwnDevices(
     }
 
     /** A 401 has had its new bearer and one more try by now, as every request
-     *  of the app's. Only the server's own word that it has no devices ends
-     *  the connection for good: any other 404 may pass. */
+     *  of the app's. The server's own word that it has no devices is waited
+     *  on for a minute: it may have them again. */
     private fun refused(e: ApiStatusException): End {
-        if (e.status == 404 && saysDevicesOff(e.body)) return End.Off
-        val seconds = e.retryAfter?.toLongOrNull()?.coerceIn(1L, LONGEST_REFUSED_PAUSE_S) ?: REFUSED_PAUSE_S
+        if (e.status == 404 && saysDevicesOff(e.body)) return End.Refused(REFUSED_PAUSE_S * 1000, off = true)
+        val seconds = e.retryAfter?.toLongOrNull()?.takeIf { it > 0 }?.coerceAtMost(LONGEST_REFUSED_PAUSE_S) ?: REFUSED_PAUSE_S
         return End.Refused(seconds * 1000)
     }
 
@@ -335,9 +398,12 @@ class OwnDevices(
                     }
                     is DeviceEvent.Device -> if (hello) tell(account, event.device)
                     is DeviceEvent.Gone -> if (hello) gone(account, event.ref)
-                    // This device says it can do nothing yet: nothing is asked
-                    // of it that it would carry out.
-                    is DeviceEvent.Ask, null -> Unit
+                    // One asked before the greeting, or of another account's
+                    // connection, is not taken up.
+                    is DeviceEvent.Ask -> if (hello && _seen.value.account == account) {
+                        asks.trySend(Queued(event.ask, account, _seen.value.clockOffsetMs))
+                    }
+                    null -> Unit
                 }
             }
         }

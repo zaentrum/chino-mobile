@@ -18,7 +18,7 @@ import kotlinx.coroutines.withContext
  *  app itself ends a connection after ([DEVICE_SILENCE_MS]). */
 private const val CONNECTION_SOCKET_MS = 60_000L
 
-/** chino-api's two routes of a person's own devices, each call [accountId]'s,
+/** chino-api's routes of a person's own devices, each call [accountId]'s,
  *  over the app's own client. A refusal is the client's ApiStatusException. */
 class DevicesServer(private val http: HttpClient) {
     /** Connects and hands the stream of events to [read]; the connection
@@ -34,6 +34,16 @@ class DevicesServer(private val http: HttpClient) {
                     socketTimeoutMillis = CONNECTION_SOCKET_MS
                 }
             }.execute { response -> read(response.bodyAsChannel()) }
+        }
+    }
+
+    /** What became of the ask [id] of this device. */
+    suspend fun answer(accountId: String, id: String, answer: DeviceAnswer) {
+        withContext(callsOf(accountId)) {
+            http.post("v1/me/devices/asks/$id") {
+                contentType(ContentType.Application.Json)
+                setBody(answer)
+            }
         }
     }
 

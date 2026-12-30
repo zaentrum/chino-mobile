@@ -3,6 +3,7 @@
 package cloud.nalet.chino.mobile.data.devices
 
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -113,6 +114,130 @@ class DevicesFollowTest {
         app.front.value = true
         runCurrent()
         assertEquals(anna, app.wanted)
+    }
+
+    /** The app with what its player says, and the system's task. */
+    private class Playing(test: TestScope, pausedKeptMs: Long = PAUSED_KEPT_MS) {
+        val front = MutableStateFlow(true)
+        val player = MutableStateFlow<Boolean?>(null)
+        val held = MutableStateFlow(false)
+        var playing = false
+        var fronts = 0
+        var wanted: DevicesWanted? = null
+
+        init {
+            test.backgroundScope.launch {
+                followDevices(
+                    DevicesWhen(front, flowOf(false), flowOf("anna"), flowOf(true), flowOf(true), player, held),
+                    playing = { playing },
+                    want = { wanted = it },
+                    front = { fronts++ },
+                    pausedKeptMs = pausedKeptMs,
+                )
+            }
+            test.runCurrent()
+        }
+
+        fun plays(yes: Boolean, test: TestScope) {
+            playing = yes
+            player.value = yes
+            test.runCurrent()
+        }
+    }
+
+    @Test
+    fun pausedWhilePutAwayItIsKeptOneMinuteMore() = runTest {
+        val app = Playing(this)
+        app.plays(true, this)
+        app.front.value = false
+        runCurrent()
+        app.plays(false, this)
+        advanceTimeBy(59_999)
+        assertEquals(anna, app.wanted)
+        advanceTimeBy(1)
+        runCurrent()
+        assertNull(app.wanted)
+    }
+
+    @Test
+    fun playedAgainWithinTheMinuteItIsAMinuteAgainAtTheNextPause() = runTest {
+        val app = Playing(this)
+        app.plays(true, this)
+        app.front.value = false
+        app.plays(false, this)
+        advanceTimeBy(40_000)
+        app.plays(true, this)
+        advanceTimeBy(600_000)
+        assertEquals(anna, app.wanted)
+        app.plays(false, this)
+        advanceTimeBy(59_999)
+        assertEquals(anna, app.wanted)
+        advanceTimeBy(1)
+        runCurrent()
+        assertNull(app.wanted)
+    }
+
+    @Test
+    fun pausedAsItIsPutAwayNothingIsKept() = runTest {
+        val app = Playing(this)
+        app.plays(true, this)
+        app.plays(false, this)
+        app.front.value = false
+        advanceTimeBy(5_001)
+        assertNull(app.wanted)
+    }
+
+    @Test
+    fun aPlayerThatClosesWhilePutAwayKeepsNothing() = runTest {
+        val app = Playing(this)
+        app.plays(true, this)
+        app.front.value = false
+        runCurrent()
+        app.playing = false
+        app.player.value = null
+        advanceTimeBy(5_001)
+        assertNull(app.wanted)
+    }
+
+    @Test
+    fun whereTheSystemGivesNoMinuteTheTaskAloneKeepsIt() = runTest {
+        val app = Playing(this, pausedKeptMs = 0)
+        app.plays(true, this)
+        app.front.value = false
+        app.held.value = true
+        app.plays(false, this)
+        advanceTimeBy(20_000)
+        assertEquals(anna, app.wanted)
+        app.held.value = false
+        runCurrent()
+        assertNull(app.wanted)
+    }
+
+    @Test
+    fun whatWasSeenPlayingAMomentAgoKeepsNothingForAPlayerThatIsPaused() = runTest {
+        val app = Playing(this, pausedKeptMs = 0)
+        app.plays(true, this)
+        app.front.value = false
+        app.held.value = true
+        app.player.value = false
+        runCurrent()
+        // The task is taken back early: the title played seconds ago.
+        app.held.value = false
+        runCurrent()
+        assertNull(app.wanted)
+        advanceTimeBy(5_001)
+        assertNull(app.wanted)
+    }
+
+    @Test
+    fun comingToTheFrontIsTold() = runTest {
+        val app = Playing(this)
+        assertEquals(1, app.fronts)
+        app.front.value = false
+        runCurrent()
+        app.front.value = true
+        runCurrent()
+        assertEquals(2, app.fronts)
     }
 
     @Test

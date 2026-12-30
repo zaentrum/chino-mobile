@@ -14,6 +14,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +45,9 @@ import cloud.nalet.chino.mobile.data.api.PlayInfo
 import cloud.nalet.chino.mobile.data.api.Segment
 import cloud.nalet.chino.mobile.data.api.TrackInfo
 import cloud.nalet.chino.mobile.data.api.artworkUrl
+import cloud.nalet.chino.mobile.data.devices.AskedBy
+import cloud.nalet.chino.mobile.data.devices.AskedControls
+import cloud.nalet.chino.mobile.data.devices.AskedPlayer
 import cloud.nalet.chino.mobile.data.play.PlaySession
 import cloud.nalet.chino.mobile.data.play.SessionState
 import cloud.nalet.chino.mobile.feedback.withoutQuotedAnswers
@@ -55,6 +60,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
+import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationState
 import platform.UIKit.UIDevice
 
 /**
@@ -189,6 +196,55 @@ actual class PlayerScreen actual constructor(
             }
         }
 
+        // Another device of the account's asks the player up for what the
+        // buttons do, and who asked for what it shows: the next title's player
+        // takes the latter over from the one that was asked for it.
+        val fromDevice = remember { mutableStateOf(container.askedPlayers.carriedFrom(itemId, openedFor)) }
+        val surface = remember { AskedSurface() }
+        val asked = remember {
+            object : AskedPlayer {
+                override val account = openedFor
+
+                override fun covered() = reportDraft != null || surface.covered() || nav.lastItem !== this@PlayerScreen
+
+                // Nothing is downloaded on iOS.
+                override fun download() = false
+
+                override fun controls(): AskedControls? {
+                    val held = play.session.value?.state?.value
+                    val plays = state != null && notAvailable == null && loadError == null &&
+                        held !is SessionState.Busy && held !is SessionState.Stopped && held != SessionState.Missing
+                    return surface.controls().takeIf { plays }
+                }
+
+                // An ask is no way around the limit of streams, a stopped
+                // stream or a title that is gone.
+                override fun whyNone(): String {
+                    val held = play.session.value?.state?.value
+                    return when {
+                        held is SessionState.Busy -> "too_many_streams"
+                        held is SessionState.Stopped -> "session_ended"
+                        held == SessionState.Missing || notAvailable != null || surface.gone() -> "title_not_found"
+                        else -> "not_now"
+                    }
+                }
+
+                override fun stop(): Int? {
+                    val at = surface.controls()?.positionMs()
+                    // Silent and ended now: in the background the screen only
+                    // goes once the app is in front again.
+                    surface.halt()
+                    play.end()
+                    closeByItself()
+                    return at?.let { (it / 1000L).toInt() }
+                }
+            }
+        }
+        DisposableEffect(asked) {
+            val leave = container.askedPlayers.register(asked)
+            onDispose { leave() }
+        }
+
         val ready = state
         val missing = notAvailable
         when {
@@ -208,6 +264,9 @@ actual class PlayerScreen actual constructor(
             else -> IosPlaybackSurface(
                 state = ready,
                 openedFor = openedFor,
+                asked = surface,
+                fromDevice = fromDevice,
+                onPlays = { container.askedPlayers.says(asked, it) },
                 onBack = close,
                 onHome = { nav.replaceAll(MainShellScreen()) },
                 // Replace, so back from the next episode does not walk the chain.
@@ -409,12 +468,27 @@ private suspend fun loadTrickplay(container: AppContainer, state: IosPlayState, 
         .getOrDefault(emptyList())
 }
 
+/** What the screen's surface gives another device's asks while it is there. */
+private class AskedSurface {
+    var controls: () -> AskedControls? = { null }
+    var halt: () -> Unit = {}
+    var covered: () -> Boolean = { false }
+
+    /** The title's media isn't there. */
+    var gone: () -> Boolean = { false }
+}
+
 @OptIn(ExperimentalForeignApi::class)
 @Composable
 private fun IosPlaybackSurface(
     state: IosPlayState,
     /** The account the player opened for ([IosPlaybackController]). */
     openedFor: String?,
+    asked: AskedSurface,
+    /** Who asked for what it shows, for as long as the controls show. */
+    fromDevice: MutableState<AskedBy?>,
+    /** Whether it plays, as often as it looks. */
+    onPlays: (Boolean) -> Unit,
     onBack: () -> Unit,
     onHome: () -> Unit,
     onSwitchItem: (String) -> Unit,
@@ -432,8 +506,12 @@ private fun IosPlaybackSurface(
     val c = remember { IosPlaybackController(state, container, openedFor, onSwitchItem, session) }
 
     DisposableEffect(c) {
+        c.onPlays = onPlays
         c.start()
-        onDispose { c.release() }
+        onDispose {
+            c.release()
+            onPlays(false)
+        }
     }
     // An extra closes at its end; a title stays there (the up-next
     // countdown, the chrome).
@@ -498,6 +576,8 @@ private fun IosPlaybackSurface(
         if (scrubbing || volumeDragging || openPopover != OpenPopover.NONE) return@LaunchedEffect
         delay(if (playing) 4_000L else 8_000L)
         chromeVisible = false
+        // Who asked is said for as long as the controls show.
+        fromDevice.value = null
     }
 
     // ---- Binge: prewarm, up-next countdown, preview card (Android's rules) ----
@@ -558,10 +638,87 @@ private fun IosPlaybackSurface(
     // info dialog (which Compose draws, so below it).
     val chromeAlpha by animateFloatAsState(if (chromeVisible && failure == null && openPopover != OpenPopover.INFO) 1f else 0f)
 
+    // What another device asks, done by the same functions as the buttons.
+    val controls = remember(c) {
+        object : AskedControls {
+            override fun state(): String = when {
+                !c.engine.wantsPlay || c.snapshot.ended -> "paused"
+                !c.started || c.snapshot.waiting -> "loading"
+                else -> "playing"
+            }
+
+            override fun ended() = c.snapshot.ended
+
+            override fun positionMs() = c.snapshot.positionMs.coerceAtLeast(0L)
+
+            override fun durationMs() = c.durationMs.takeIf { it > 0 }
+
+            override fun play() = c.play()
+
+            override fun pause() {
+                c.pause()
+                // Put away, the system gives a moment for what follows.
+                container.pauseTask?.paused()
+            }
+
+            override fun seekTo(ms: Long) = c.seek(ms)
+
+            override fun part() = skippableSegmentAt(state.segments, c.snapshot.positionMs)?.kind?.lowercase()
+
+            override fun skip() {
+                skippableSegmentAt(state.segments, c.snapshot.positionMs)?.let(c::skip)
+            }
+
+            override fun open(next: Boolean): String? {
+                val id = if (next) state.nextEpisodeId else state.prevEpisodeId
+                // In the background the screen doesn't change: no other title
+                // can be opened there.
+                val away = UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateBackground
+                if (id == null || advancing || away) return null
+                advancing = true
+                onSwitchItem(id)
+                return id
+            }
+
+            override fun tracksKnown() = c.tracksKnown
+
+            override fun audio(track: String) = c.selectAudioTrack(track)
+
+            override fun subtitles(track: String?) = c.selectSubtitleTrack(track)
+
+            override fun volume(level: Int?, muted: Boolean?) {
+                level?.let { c.setVolume(it / 100f) }
+                if (muted != null && muted != c.muted) c.toggleMute()
+            }
+
+            override fun asked(from: AskedBy) {
+                fromDevice.value = from
+                noteInteraction()
+            }
+        }
+    }
+    SideEffect {
+        asked.controls = { controls.takeIf { c.failure == null } }
+        asked.halt = { controls.pause() }
+        asked.covered = { reportDraft != null }
+        asked.gone = { c.failure?.notFound == true }
+    }
+    DisposableEffect(asked) {
+        onDispose {
+            asked.controls = { null }
+            asked.halt = {}
+            asked.covered = { false }
+            asked.gone = { false }
+        }
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            // A press in the player is the person's here: who asked is no
+            // longer said.
+            .onAnyPress { fromDevice.value = null }
             .pointerInput(Unit) {
                 detectTapGestures(onTap = {
                     chromeVisible = true
@@ -641,6 +798,7 @@ private fun IosPlaybackSurface(
                     unavailableNote = unavailableNote,
                     info = state.info,
                     chromeAlpha = chromeAlpha,
+                    from = fromDevice.value,
                 ),
                 a = ChromeActions(
                     onBack = onBack,

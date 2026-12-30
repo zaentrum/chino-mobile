@@ -13,7 +13,9 @@ import cloud.nalet.chino.mobile.data.auth.streamTokenOf
 import cloud.nalet.chino.mobile.data.auth.withStreamToken
 import cloud.nalet.chino.mobile.data.play.PlayReport
 import cloud.nalet.chino.mobile.data.play.PlaySession
+import cloud.nalet.chino.mobile.data.play.PlayerShows
 import cloud.nalet.chino.mobile.data.play.SessionState
+import cloud.nalet.chino.mobile.data.play.Shown
 import cloud.nalet.chino.mobile.feedback.bugFingerprint
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
@@ -28,6 +30,7 @@ import platform.Foundation.NSOperationQueue
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationState
+import kotlin.math.roundToInt
 
 /** How long a title may take to show its first frame before the player gives
  *  up and says so (chino-web's STARTUP_DEADLINE_MS). Counted while the app is
@@ -151,6 +154,9 @@ internal class IosPlaybackController(
 
     var pipActive by mutableStateOf(false)
         private set
+
+    /** Whether it plays, as often as it looks. */
+    var onPlays: (Boolean) -> Unit = {}
 
     private var markedWatched = false
     private var trailerPlaySent = false
@@ -314,7 +320,9 @@ internal class IosPlaybackController(
         subtitleText = if (cues.isEmpty()) "" else cueTextAt(cues, s.positionMs)
         val held = session()
         // A player that says why it stopped plays nothing.
-        held?.report(PlayReport(paused = saysPaused(engine.wantsPlay, ended = false, failed = failure != null), positionSec = (s.positionMs / 1000).toInt(), height = s.height.takeIf { it > 0 }))
+        val paused = saysPaused(engine.wantsPlay, ended = false, failed = failure != null)
+        held?.report(PlayReport(paused = paused, positionSec = (s.positionMs / 1000).toInt(), height = s.height.takeIf { it > 0 }, shows = shows()))
+        onPlays(!paused)
         if (started && s.playing) recovery.played()
         if (failure == null) {
             val failed = engine.failure()
@@ -345,6 +353,52 @@ internal class IosPlaybackController(
             lastPublishAt = now
             publishNowPlaying()
         }
+    }
+
+    /** What a beat says beside playing or paused and where. */
+    private fun shows() = PlayerShows(
+        loading = failure == null && (snapshot.waiting || !started),
+        durationSec = (durationMs / 1000).toInt().takeIf { it > 0 },
+        rate = speed.toDouble(),
+        audio = audioChoices.firstOrNull { it.selected }?.track,
+        subtitle = subtitleShown(),
+        volume = (volume * 100).roundToInt(),
+        muted = muted,
+        part = Shown(skippableSegmentAt(state.segments, snapshot.positionMs)?.kind?.lowercase()),
+    )
+
+    /** The subtitle that is on: none - the foreign-language parts are no
+     *  choice of anybody's -, its name, or nothing while the tracks aren't
+     *  known or the one on has no name (one only an extra's master has). */
+    private fun subtitleShown(): Shown? {
+        if (!started) return null
+        val on = subtitleChoices.firstOrNull { it.id == activeSubtitleId && !it.forced } ?: return Shown(null)
+        return subtitleName(on)?.let(::Shown)
+    }
+
+    private fun subtitleName(choice: SubtitleChoice): String? =
+        choice.id.takeIf { masterSubtitleIndex(it) == null }?.let(::sidecarSubtitleName)
+
+    /** Whether it knows which tracks it has. */
+    val tracksKnown: Boolean get() = started || audioChoices.isNotEmpty()
+
+    /** Plays the track another device names; false where there is none. */
+    fun selectAudioTrack(track: String): Boolean {
+        val choice = askedAudio(audioChoices, track, rendition = { it.track }, surround = { it.surround }) ?: return false
+        selectAudio(choice)
+        return true
+    }
+
+    /** Shows the subtitle another device names, null: none; false where there
+     *  is none of that name. */
+    fun selectSubtitleTrack(track: String?): Boolean {
+        if (track == null) {
+            selectSubtitle(null)
+            return true
+        }
+        val choice = subtitleChoices.firstOrNull { it.available && subtitleName(it) == track } ?: return false
+        selectSubtitle(choice)
+        return true
     }
 
     /**
@@ -651,7 +705,15 @@ internal fun audioChoicesFor(
         renditions.mapIndexed { i, r -> AudioLabelInput(langs[i], name = matched[i]?.displayName ?: r.name, detail = details[i]) },
     )
     return renditions.mapIndexed { i, r ->
-        AudioChoice(index = r.index, label = labels[i], detail = details[i], language = langs[i], selected = r.selected)
+        AudioChoice(
+            index = r.index,
+            label = labels[i],
+            detail = details[i],
+            language = langs[i],
+            selected = r.selected,
+            track = matched[i]?.rendition,
+            surround = matched[i]?.surround?.rendition,
+        )
     }
 }
 

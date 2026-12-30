@@ -4,6 +4,7 @@ import cloud.nalet.chino.mobile.data.api.ChinoJson
 import cloud.nalet.chino.mobile.data.play.PlayDevice
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonObject
 
 /*
@@ -72,7 +73,10 @@ data class DevicesHello(
 data class DeviceGone(val ref: String)
 
 /** What another device asks of this one. [until]: the time of the server's
- *  clock the ask holds to; past it, it is neither carried out nor answered. */
+ *  clock the ask holds to; past it, it is neither carried out nor answered.
+ *  [cast]: it is asked of what this phone casts. Beside [what], what it
+ *  names: where to ([positionSec]), which [part] to skip, which [track] (null
+ *  with [trackSaid]: no subtitles), the [level] from 0 to 100 or [muted]. */
 @Serializable
 data class DeviceAsked(
     val id: String,
@@ -80,13 +84,49 @@ data class DeviceAsked(
     @SerialName("do") val what: String,
     val until: Long? = null,
     val cast: Boolean = false,
+    val positionSec: Double? = null,
+    val part: String? = null,
+    val track: String? = null,
+    val level: Double? = null,
+    val muted: Boolean? = null,
+    /** Whether the ask names a track at all: it may name none, by null. */
+    @Transient val trackSaid: Boolean = false,
 ) {
     /** Whether the ask still holds at [nowMs] of this device's clock, the
-     *  server's being [offsetMs] ahead of it. Without either the ask does not
-     *  say until when, and holds. */
+     *  server's being [offsetMs] ahead of it. Where it doesn't say until
+     *  when, or the server's clock isn't known, it can't be told to: it is
+     *  not carried out. */
     fun holds(nowMs: Long, offsetMs: Long?): Boolean =
-        until == null || offsetMs == null || nowMs + offsetMs <= until
+        until != null && offsetMs != null && nowMs + offsetMs <= until
 }
+
+/** The body of POST /v1/me/devices/asks/{id}: the state after it, or why it
+ *  could not be done. */
+@Serializable
+data class DeviceAnswer(
+    val done: Boolean,
+    val state: String? = null,
+    val positionSec: Int? = null,
+    val reason: String? = null,
+) {
+    companion object {
+        fun done(state: String? = null, positionSec: Int? = null) = DeviceAnswer(true, state, positionSec)
+
+        fun refused(reason: String) = DeviceAnswer(false, reason = reason)
+
+        /** There is no player to do it with, or none that may now. */
+        val notNow = refused("not_now")
+
+        /** This phone can't play or do what was named. */
+        val cannotPlay = refused("cannot_play")
+    }
+}
+
+/** What this phone says it can be asked for (connect's `can`), for what its
+ *  players do and for what it casts. */
+val DEVICE_CAN = listOf(
+    "play", "pause", "seek", "back", "forward", "skip", "next", "previous", "audio", "subtitles", "volume", "stop",
+)
 
 /** An event of the connection, read. */
 sealed interface DeviceEvent {
@@ -103,7 +143,11 @@ fun deviceEvent(name: String, data: String): DeviceEvent? = try {
         "hello" -> DeviceEvent.Hello(ChinoJson.decodeFromString(DevicesHello.serializer(), data))
         "device" -> DeviceEvent.Device(ChinoJson.decodeFromString(ToldDevice.serializer(), data))
         "gone" -> DeviceEvent.Gone(ChinoJson.decodeFromString(DeviceGone.serializer(), data).ref)
-        "ask" -> DeviceEvent.Ask(ChinoJson.decodeFromString(DeviceAsked.serializer(), data))
+        "ask" -> {
+            val said = ChinoJson.parseToJsonElement(data) as? JsonObject
+            val ask = ChinoJson.decodeFromString(DeviceAsked.serializer(), data)
+            DeviceEvent.Ask(ask.copy(trackSaid = said?.containsKey("track") == true))
+        }
         else -> null
     }
 } catch (e: IllegalArgumentException) {

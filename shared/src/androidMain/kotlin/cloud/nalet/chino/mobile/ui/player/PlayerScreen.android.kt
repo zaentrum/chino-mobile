@@ -66,6 +66,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -132,10 +134,15 @@ import cloud.nalet.chino.mobile.cast.CastButton
 import cloud.nalet.chino.mobile.cast.CastFailureStrip
 import cloud.nalet.chino.mobile.cast.CastHandoff
 import cloud.nalet.chino.mobile.cast.CastLoadResult
+import cloud.nalet.chino.mobile.data.devices.AskedBy
+import cloud.nalet.chino.mobile.data.devices.AskedControls
+import cloud.nalet.chino.mobile.data.devices.AskedPlayer
 import cloud.nalet.chino.mobile.data.downloads.playingHereToast
 import cloud.nalet.chino.mobile.data.play.PlayReport
 import cloud.nalet.chino.mobile.data.play.PlaySession
+import cloud.nalet.chino.mobile.data.play.PlayerShows
 import cloud.nalet.chino.mobile.data.play.SessionState
+import cloud.nalet.chino.mobile.data.play.Shown
 import cloud.nalet.chino.mobile.ui.components.Toast
 import cloud.nalet.chino.mobile.ui.components.ToastKind
 import cloud.nalet.chino.mobile.cast.CastMediaInput
@@ -318,8 +325,15 @@ actual class PlayerScreen actual constructor(
         val sessionState = session?.let { held -> held.state.collectAsState().value }
         // In the background a paused player says nothing; back in front, it
         // asks at once whether its session still stands.
-        LifecycleEventEffect(Lifecycle.Event.ON_STOP) { play.away(true) }
-        LifecycleEventEffect(Lifecycle.Event.ON_START) { play.away(false) }
+        var away by remember { mutableStateOf(false) }
+        LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+            away = true
+            play.away(true)
+        }
+        LifecycleEventEffect(Lifecycle.Event.ON_START) {
+            away = false
+            play.away(false)
+        }
         // A warning of the TV about another title is not this player's; one
         // about this title, shown here, goes with the player.
         DisposableEffect(itemId) {
@@ -646,6 +660,56 @@ actual class PlayerScreen actual constructor(
                 }
             }
         }
+        // What another device of the account asks of this player (14.C15),
+        // and who asked for what it shows: the next title's player takes the
+        // latter over from the one that was asked for it.
+        val fromDevice = remember { mutableStateOf(container.askedPlayers.carriedFrom(itemId, openedFor)) }
+        val surface = remember { AskedSurface() }
+        var reporting by remember { mutableStateOf(false) }
+        val asked = remember {
+            object : AskedPlayer {
+                override val account = openedFor
+
+                override fun covered() = reporting || nav.lastItem !== this@PlayerScreen
+
+                override fun download() = downloadNote != null || ready?.local != null
+
+                override fun controls(): AskedControls? {
+                    val held = play.session.value?.state?.value
+                    val plays = ready != null && stop == null && notAvailable == null && castStart == null &&
+                        castStopped == null && held !is SessionState.Busy && held !is SessionState.Stopped &&
+                        held != SessionState.Missing
+                    return surface.controls.takeIf { plays }
+                }
+
+                // An ask is no way around the limit of streams, a stopped
+                // stream or a title that is gone.
+                override fun whyNone(): String {
+                    val held = play.session.value?.state?.value
+                    return when {
+                        held is SessionState.Busy -> "too_many_streams"
+                        held is SessionState.Stopped || castStopped != null -> "session_ended"
+                        held == SessionState.Missing || notAvailable != null ||
+                            stop?.failure == PlaybackFailure.NotYetAvailable -> "title_not_found"
+                        else -> "not_now"
+                    }
+                }
+
+                override fun stop(): Int? {
+                    val at = surface.controls?.positionMs()
+                    // Silent and ended now: in the background the screen only
+                    // goes once the app is in front again.
+                    surface.halt()
+                    play.end()
+                    closeByItself()
+                    return at?.let { (it / 1000L).toInt() }
+                }
+            }
+        }
+        DisposableEffect(asked) {
+            val leave = container.askedPlayers.register(asked)
+            onDispose { leave() }
+        }
         val missing = notAvailable
         val note = downloadNote
         val casting = castStart
@@ -670,6 +734,7 @@ actual class PlayerScreen actual constructor(
                 stop = stop!!,
                 itemId = itemId,
                 extraId = extraId,
+                onReporting = { reporting = it },
                 onBack = close,
                 onTryAgain = {
                     stop?.atMs?.takeIf { it >= 0 }?.let { retryAtSec = (it / 1000L).toInt() }
@@ -743,6 +808,12 @@ actual class PlayerScreen actual constructor(
                 itemId = itemId,
                 openedFor = openedFor,
                 stand = stand,
+                asked = surface,
+                fromDevice = fromDevice,
+                // In the background the screen doesn't change: no other title
+                // can be opened there.
+                canSwitch = { !away },
+                onPlays = { container.askedPlayers.says(asked, it) },
                 onBack = close,
                 // Home: reset the stack to the signed-in shell root. Same idiom
                 // the auth/profile flows use (replaceAll(MainShellScreen())),
@@ -943,12 +1014,12 @@ internal data class SubtitleTrack(
 )
 
 /** Format id prefix of the side-loaded sidecars, so a track tells which it is. */
-private const val SIDECAR_ID_PREFIX = "sidecar:"
+internal const val SIDECAR_ID_PREFIX = "sidecar:"
 
 /** Whether a text track's [SubtitleTrack.key] is a side-loaded sidecar's:
  *  Media3 merges the master and the sidecars into one source and puts each
  *  one's place before its tracks' ids — "1:sidecar:<id>". */
-private fun isSidecarKey(key: String): Boolean =
+internal fun isSidecarKey(key: String): Boolean =
     key.startsWith(SIDECAR_ID_PREFIX) || key.substringAfter(':', "").startsWith(SIDECAR_ID_PREFIX)
 
 /** [SubtitleTrack.key] of "no subtitles". */
@@ -1161,7 +1232,15 @@ private fun DownloadNotPlaying(message: String, onBack: () -> Unit) {
  *  "back", and "Report a bug" where the server takes reports, pre-filled
  *  with the details. [extraId] is the extra that failed, in extra mode. */
 @Composable
-private fun ErrorState(stop: PlaybackStop, itemId: String, extraId: String?, onBack: () -> Unit, onTryAgain: () -> Unit) {
+private fun ErrorState(
+    stop: PlaybackStop,
+    itemId: String,
+    extraId: String?,
+    /** Whether the bug report's dialog lies over the player. */
+    onReporting: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    onTryAgain: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val device = cloud.nalet.chino.mobile.ui.downloads.LocalDeviceKind.current
     val sentence = stop.failure.screenSentence(device)
@@ -1170,6 +1249,11 @@ private fun ErrorState(stop: PlaybackStop, itemId: String, extraId: String?, onB
     // itself); non-null draft = dialog open. Plain holder class, not
     // data — ByteArray equality is identity anyway.
     var bugDraft by remember { mutableStateOf<PlayerBugDraft?>(null) }
+    val reporting = bugDraft != null
+    DisposableEffect(reporting) {
+        onReporting(reporting)
+        onDispose { onReporting(false) }
+    }
     val retries = stop.failure.canTryAgain
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         cloud.nalet.chino.mobile.ui.components.CouldntLoad(
@@ -1290,6 +1374,13 @@ private fun ImmersiveFullscreenEffect(active: Boolean) {
     }
 }
 
+/** What the playing surface gives its screen for another device's asks: its
+ *  controls, and how it falls silent. */
+private class AskedSurface {
+    var controls: AskedControls? = null
+    var halt: () -> Unit = {}
+}
+
 @Composable
 private fun PlaybackSurface(
     state: PlayState,
@@ -1304,6 +1395,14 @@ private fun PlaybackSurface(
     /** The way the player stands: a title opens sideways on a phone, and
      *  the phone's fullscreen button turns it. */
     stand: PlayerStandHold,
+    /** Where its controls are put for another device's asks. */
+    asked: AskedSurface,
+    /** Who asked for what it shows, for as long as the controls show. */
+    fromDevice: MutableState<AskedBy?>,
+    /** Whether another title can be opened now. */
+    canSwitch: () -> Boolean,
+    /** Whether it plays, as often as it looks. */
+    onPlays: (Boolean) -> Unit,
     onBack: () -> Unit,
     onHome: () -> Unit,
     onSwitchItem: (String) -> Unit,
@@ -1852,6 +1951,20 @@ private fun PlaybackSurface(
             sidecarFiles.release()
         }
     }
+    // The names every player of the title knows the tracks by.
+    fun audioName(track: AudioTrack): String? =
+        renditionName(player, track.group.getTrackFormat(track.trackIndex).id)
+
+    fun subtitleName(track: SubtitleTrack): String? =
+        subtitleNameOf(player, track.key, track.group.getTrackFormat(track.trackIndex).id)
+
+    // The subtitle a beat says is on: none, its name, or nothing while the
+    // tracks aren't known or the one on has no name.
+    fun subtitleShown(): Shown? {
+        if (player.currentTracks.isEmpty) return null
+        val on = subtitleTracks.firstOrNull { it.selected && !it.forced } ?: return Shown(null)
+        return subtitleName(on)?.let(::Shown)
+    }
     // Marked watched once per screen: the iOS player's moment (reachedWatched),
     // in the credits or past 95 % of a known duration, while playing.
     var markedWatched by remember { mutableStateOf(false) }
@@ -1872,18 +1985,30 @@ private fun PlaybackSurface(
             }
             durationMs = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L
             bufferedMs = player.bufferedPosition
-            // What the session's next beat says.
+            // What the session's beats say.
+            val paused = saysPaused(
+                playWhenReady = player.playWhenReady,
+                ended = player.playbackState == Player.STATE_ENDED,
+                failed = player.playerError != null,
+            )
             playing?.report(
                 PlayReport(
-                    paused = saysPaused(
-                        playWhenReady = player.playWhenReady,
-                        ended = player.playbackState == Player.STATE_ENDED,
-                        failed = player.playerError != null,
-                    ),
+                    paused = paused,
                     positionSec = (player.currentPosition / 1000L).toInt(),
                     height = player.videoSize.height.takeIf { it > 0 },
+                    shows = PlayerShows(
+                        loading = player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_IDLE,
+                        durationSec = player.duration.takeIf { it != C.TIME_UNSET }?.let { (it / 1000L).toInt() },
+                        rate = playbackSpeed.toDouble(),
+                        audio = audioTracks.firstOrNull { it.selected }?.let { audioName(it) },
+                        subtitle = subtitleShown(),
+                        volume = (volume * 100).roundToInt(),
+                        muted = muted,
+                        part = Shown(skippableSegmentAt(state.segments, player.currentPosition)?.kind?.lowercase()),
+                    ),
                 ),
             )
+            onPlays(!paused)
             // Only a position the player reports while playing counts as
             // played; the guard drops one short of a seek still under way.
             if (player.isPlaying) {
@@ -2008,6 +2133,56 @@ private fun PlaybackSurface(
         ) ?: return@LaunchedEffect
         delay(grace)
         chromeVisible = false
+        // Who asked is said for as long as the controls show.
+        fromDevice.value = null
+    }
+
+    // ---- The player's controls, as its buttons and another device's asks work them ----
+    fun pressPlay() {
+        player.play()
+    }
+
+    fun pressPause() {
+        player.pause()
+        saveProgress(player)
+    }
+
+    fun skipPart(segment: Segment) {
+        seekTo(segment.endMs)
+        playbackEvent("skip_segment", mapOf("kind" to segment.kind))
+    }
+
+    fun toggleMute() {
+        muted = !muted
+        player.volume = if (muted) 0f else volume
+    }
+
+    fun setLevel(level: Float) {
+        volume = level.coerceIn(0f, 1f)
+        muted = false
+        player.volume = volume
+    }
+
+    fun selectAudio(track: AudioTrack) {
+        if (track.playable) {
+            pickedAudio = track.name
+            applyAudioSelection(player, track)
+        }
+    }
+
+    // The viewer's from now on: a track stays on whatever the audio, an Off
+    // stays off.
+    fun selectSubtitle(track: SubtitleTrack?) {
+        subtitleSession.viewerPicks(track?.key)
+        // "off" leaves the foreign-language parts on.
+        val on = subtitleKeyOn(
+            subtitleSession,
+            subtitleTracks,
+            subtitleMenuOf(subtitleTracks, state.subtitlePref, state.audioPref, state.serverSubtitleLanguages),
+            playingAudioLanguage(audioTracks, state.firstAudioLang),
+        )
+        subtitleKey = on
+        applySubtitleSelection(player, subtitleTracks.firstOrNull { it.key == on })
     }
 
     val displayPositionMs = if (scrubbing) scrubPreviewMs else positionMs
@@ -2221,10 +2396,90 @@ private fun PlaybackSurface(
         context.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager
     }
 
+    // What another device asks, done by the same functions as the buttons.
+    fun seekAsked(ms: Long) = seekTo(ms)
+    fun setMuted(quiet: Boolean) {
+        if (quiet != muted) toggleMute()
+    }
+    val controls = object : AskedControls {
+        override fun state(): String = when {
+            !player.playWhenReady || player.playbackState == Player.STATE_ENDED -> "paused"
+            player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_IDLE -> "loading"
+            else -> "playing"
+        }
+
+        override fun ended() = player.playbackState == Player.STATE_ENDED
+
+        override fun positionMs() = player.currentPosition.coerceAtLeast(0L)
+
+        override fun durationMs() = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+
+        override fun play() = pressPlay()
+
+        override fun pause() = pressPause()
+
+        override fun seekTo(ms: Long) = seekAsked(ms)
+
+        override fun part() = skippableSegmentAt(state.segments, player.currentPosition)?.kind?.lowercase()
+
+        override fun skip() {
+            skippableSegmentAt(state.segments, player.currentPosition)?.let(::skipPart)
+        }
+
+        override fun open(next: Boolean): String? {
+            val id = if (next) state.nextEpisodeId else state.prevEpisodeId
+            if (id == null || advancing || !canSwitch()) return null
+            advancing = true
+            onSwitchItem(id)
+            return id
+        }
+
+        override fun tracksKnown() = !player.currentTracks.isEmpty
+
+        override fun audio(track: String): Boolean {
+            val found = audioTracks.firstOrNull { it.playable && audioName(it) == track } ?: return false
+            selectAudio(found)
+            return true
+        }
+
+        override fun subtitles(track: String?): Boolean {
+            if (track == null) {
+                selectSubtitle(null)
+                return true
+            }
+            val menu = subtitleMenuOf(subtitleTracks, state.subtitlePref, state.audioPref, state.serverSubtitleLanguages)
+            val found = (menu.top + menu.more).firstOrNull { subtitleName(it) == track } ?: return false
+            selectSubtitle(found)
+            return true
+        }
+
+        override fun volume(level: Int?, muted: Boolean?) {
+            level?.let { setLevel(it / 100f) }
+            if (muted != null) setMuted(muted)
+        }
+
+        override fun asked(from: AskedBy) {
+            fromDevice.value = from
+            noteInteraction()
+        }
+    }
+    SideEffect { asked.controls = controls }
+    DisposableEffect(player) {
+        asked.halt = { pressPause() }
+        onDispose {
+            asked.controls = null
+            asked.halt = {}
+            onPlays(false)
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            // A press in the player is the person's here: who asked is no
+            // longer said.
+            .onAnyPress { fromDevice.value = null }
             .pictureTaps { atMs, rightHalf, oneFinger ->
                 pictureTaps.tap(
                     atMs = atMs,
@@ -2388,12 +2643,7 @@ private fun PlaybackSurface(
                 audioTracks = audioTracks,
                 subtitleTracks = subtitleTracks,
                 onPlayPause = {
-                    if (player.isPlaying) {
-                        player.pause()
-                        saveProgress(player)
-                    } else {
-                        player.play()
-                    }
+                    if (player.isPlaying) pressPause() else pressPlay()
                     noteInteraction()
                 },
                 onSkipBack = {
@@ -2423,15 +2673,10 @@ private fun PlaybackSurface(
                     noteInteraction()
                 },
                 onToggleMute = {
-                    muted = !muted
-                    player.volume = if (muted) 0f else volume
+                    toggleMute()
                     noteInteraction()
                 },
-                onVolumeChange = { v ->
-                    volume = v.coerceIn(0f, 1f)
-                    muted = false
-                    player.volume = volume
-                },
+                onVolumeChange = { v -> setLevel(v) },
                 onVolumeDragStart = { volumeDragging = true },
                 onVolumeDragEnd = {
                     volumeDragging = false
@@ -2453,26 +2698,12 @@ private fun PlaybackSurface(
                     noteInteraction()
                 },
                 onSelectAudio = { t ->
-                    if (t.playable) {
-                        pickedAudio = t.name
-                        applyAudioSelection(player, t)
-                    }
+                    selectAudio(t)
                     openPopover = OpenPopover.NONE
                     noteInteraction()
                 },
                 onSelectSubtitle = { t ->
-                    // The viewer's from now on: a track stays on whatever
-                    // the audio, an Off stays off.
-                    subtitleSession.viewerPicks(t?.key)
-                    // "off" leaves the foreign-language parts on.
-                    val on = subtitleKeyOn(
-                        subtitleSession,
-                        subtitleTracks,
-                        subtitleMenuOf(subtitleTracks, state.subtitlePref, state.audioPref, state.serverSubtitleLanguages),
-                        playingAudioLanguage(audioTracks, state.firstAudioLang),
-                    )
-                    subtitleKey = on
-                    applySubtitleSelection(player, subtitleTracks.firstOrNull { it.key == on })
+                    selectSubtitle(t)
                     openPopover = OpenPopover.NONE
                     noteInteraction()
                 },
@@ -2500,6 +2731,7 @@ private fun PlaybackSurface(
                 },
                 onPrevEpisode = state.prevEpisodeId?.let { id -> { onSwitchItem(id) } },
                 onNextEpisode = state.nextEpisodeId?.let { id -> { onSwitchItem(id) } },
+                from = fromDevice.value,
                 onBack = onBack,
                 onHome = onHome,
                 onControlsTop = { top -> subtitleClearancePx = subtitles[0]?.clearance(top) ?: 0f },
@@ -2564,10 +2796,7 @@ private fun PlaybackSurface(
         if (skipSeg != null && !(skipSeg.kind.equals("credits", ignoreCase = true) && countdownShowing)) {
             SkipSegmentButton(
                 label = skipSegmentLabel(skipSeg.kind),
-                onClick = {
-                    seekTo(skipSeg.endMs)
-                    playbackEvent("skip_segment", mapOf("kind" to skipSeg.kind))
-                },
+                onClick = { skipPart(skipSeg) },
             )
         }
         // The TV couldn't play the title: the warning, over this player,
@@ -2755,6 +2984,8 @@ private fun Chrome(
     onToggleFullscreen: () -> Unit,
     onPrevEpisode: (() -> Unit)?,
     onNextEpisode: (() -> Unit)?,
+    /** Who asked for what is on the screen, another device of the account's. */
+    from: AskedBy?,
     onBack: () -> Unit,
     onHome: () -> Unit,
     /** Where the controls start, in window pixels, each time they are laid
@@ -2778,6 +3009,7 @@ private fun Chrome(
             title = state.title,
             onBack = onBack,
             onHome = onHome,
+            from = from,
         )
         Box(
             modifier = Modifier
@@ -2948,8 +3180,9 @@ private fun Chrome(
 }
 
 @Composable
-private fun TopBar(title: String, onBack: () -> Unit, onHome: () -> Unit) {
-    Box(modifier = Modifier.fillMaxWidth().ownTaps()) {
+private fun TopBar(title: String, onBack: () -> Unit, onHome: () -> Unit, from: AskedBy? = null) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().ownTaps()) {
+        val barWidth = maxWidth
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -2992,16 +3225,19 @@ private fun TopBar(title: String, onBack: () -> Unit, onHome: () -> Unit) {
             // Title" was cut short on a phone held upright. The playback mode
             // is not on the always-visible chrome — it lives in the Playback
             // info dialog (Info button).
-            Text(
-                text = title,
-                color = Color.White,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = ChinoHeading,
-                modifier = Modifier.weight(1f),
-            )
+            // Who asked, at the title's right or under it (14.C15).
+            TitleAndFrom(barWidth, from) { place ->
+                Text(
+                    text = title,
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = ChinoHeading,
+                    modifier = place,
+                )
+            }
             // The Cast button, on the right: Google's icon in the chrome's
             // circle, there while a device is on the network.
             CastButton(

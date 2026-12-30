@@ -417,7 +417,7 @@ private fun DeviceLine(
     }
 }
 
-private fun iconOf(kind: String): ImageVector = when (kind) {
+internal fun iconOf(kind: String): ImageVector = when (kind) {
     "tv" -> Lucide.Tv
     "phone" -> Lucide.Smartphone
     "tablet" -> Lucide.Tablet

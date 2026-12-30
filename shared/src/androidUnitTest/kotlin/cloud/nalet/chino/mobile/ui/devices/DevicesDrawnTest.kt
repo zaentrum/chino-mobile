@@ -108,7 +108,9 @@ class DevicesDrawnTest {
         // A tap on the bar beside its buttons opens nothing for another device
         // (the full controls are 14.C21).
         assertEquals(0, count(hasText(barLine) and hasClickAction()))
-        assertTrue("\"can\":[]" in served.connects.single(), served.connects.single())
+        // And says what may be asked of this one.
+        val can = "\"can\":[\"play\",\"pause\",\"seek\",\"back\",\"forward\",\"skip\",\"next\",\"previous\",\"audio\",\"subtitles\",\"volume\",\"stop\"]"
+        assertTrue(can in served.connects.single(), served.connects.single())
     }
 
     @Test

@@ -32,12 +32,16 @@ import cloud.nalet.chino.mobile.data.auth.TokenManager
 import cloud.nalet.chino.mobile.data.auth.TokenStore
 import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.sinceBootMillis
+import cloud.nalet.chino.mobile.data.devices.AskedPlayers
+import cloud.nalet.chino.mobile.data.devices.BackgroundTasks
 import cloud.nalet.chino.mobile.data.devices.CastHere
 import cloud.nalet.chino.mobile.data.devices.DeviceBar
 import cloud.nalet.chino.mobile.data.devices.DevicesServer
 import cloud.nalet.chino.mobile.data.devices.DevicesWhen
 import cloud.nalet.chino.mobile.data.devices.OwnDevices
+import cloud.nalet.chino.mobile.data.devices.PAUSED_KEPT_MS
 import cloud.nalet.chino.mobile.data.devices.PLAYED_LATELY_MS
+import cloud.nalet.chino.mobile.data.devices.PauseTask
 import cloud.nalet.chino.mobile.data.devices.SignIn
 import cloud.nalet.chino.mobile.data.devices.followDevices
 import cloud.nalet.chino.mobile.data.play.PlayDevice
@@ -79,6 +83,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -321,6 +326,7 @@ class AppContainer(
             screen = screenName,
             client = deviceStaticContext["client"] ?: "chino-mobile",
             server = sessionsKept,
+            tellsMore = { serverReach.features.value?.devices == true },
         )
     }
 
@@ -888,7 +894,37 @@ class AppContainer(
             },
             sinceBoot = { sinceBootMillis() },
             epochNow = { currentTimeMillis() },
+            take = { ask, account, holds -> askedPlayers.take(ask, account, holds) },
         )
+    }
+
+    /** Where the asks of the person's other devices are done: by the player
+     *  that is up, or by what this phone casts (14.C15). */
+    val askedPlayers: AskedPlayers by lazy {
+        AskedPlayers(Dispatchers.Main, { sinceBootMillis() }, ::kindOfDevice)
+    }
+
+    /** The kind of the other device named [name]; null where the list has
+     *  none of that name, or of two kinds. */
+    private fun kindOfDevice(name: String): String? =
+        ownDevices.seen.value.devices.values.map { it.told }.filter { it.name == name }.map { it.kind }.distinct().singleOrNull()
+
+    /** The system's background tasks, on a platform that suspends an app
+     *  without one (iOS): a pause from another device holds one. Set by that
+     *  platform before anything is followed. */
+    var backgroundTasks: BackgroundTasks? = null
+
+    /** The task of such a pause; null on a platform without. */
+    val pauseTask: PauseTask? by lazy {
+        backgroundTasks?.let { tasks ->
+            PauseTask(
+                scope = CoroutineScope(appScope.coroutineContext + Dispatchers.Main),
+                tasks = tasks,
+                inFront = { devicesInFront.value },
+                playing = { askedPlayers.playing.value == true },
+                close = { ownDevices.want(null) },
+            )
+        }
     }
 
     /** The bar and the list of the devices. */
@@ -909,10 +945,19 @@ class AppContainer(
                     signedIn = combine(accountStore.activeAccountId, devicesSignedInScreen) { id, past -> id.takeIf { past } },
                     offered = serverReach.features.map { it?.devices == true },
                     shown = settings.flow.map { it.shownOnOtherDevices }.distinctUntilChanged(),
+                    player = askedPlayers.playing,
+                    held = pauseTask?.held ?: flowOf(false),
                 ),
                 playing = { awayClock.playedWithin(PLAYED_LATELY_MS) },
                 replaced = { ownDevices.replaced },
                 want = ownDevices::want,
+                front = {
+                    ownDevices.cameToFront()
+                    appScope.launch(Dispatchers.Main) { pauseTask?.front() }
+                },
+                // A platform with background tasks suspends the app: it holds
+                // one instead of a minute.
+                pausedKeptMs = if (backgroundTasks == null) PAUSED_KEPT_MS else 0,
             )
         }
         appScope.launch {
