@@ -62,8 +62,9 @@ class TestLimit : TestExecutionListener {
         Runtime.getRuntime().halt(EXIT)
     }
 
-    /** A line of the build's log (the test task passes [MARK] on). */
-    private fun say(text: String) = System.err.println("$MARK $text")
+    /** Lines of the build's log: the test task passes on those that begin
+     *  with [MARK], so each line does. */
+    private fun say(text: String) = text.lineSequence().forEach { System.err.println("$MARK $it") }
 
     companion object {
         /** The test that runs now, as [TestLimit] named it: a system
