@@ -49,6 +49,7 @@ junit = "4.13.2"
 # TestLimit.kt).
 junitVintage = "5.11.4"
 junitPlatform = "1.11.4"
+# kotlin.test stays on JUnit 4 there (gradle.properties).
 
 # WorkManager: sends the positions played without a connection once one is
 # back, and restarts downloads below Android 12 (Media3's WorkManagerScheduler).
