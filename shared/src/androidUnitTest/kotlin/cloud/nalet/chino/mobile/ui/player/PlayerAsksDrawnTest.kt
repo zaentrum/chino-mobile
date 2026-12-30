@@ -243,7 +243,7 @@ class PlayerAsksDrawnTest {
         }
     }
 
-    private fun shows(text: String) =compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    private fun shows(text: String) = compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
     /** The title in the top bar, there while the controls show. */
     private fun controlsShow() = compose
