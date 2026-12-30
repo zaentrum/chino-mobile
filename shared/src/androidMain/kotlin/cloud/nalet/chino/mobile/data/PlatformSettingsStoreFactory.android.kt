@@ -2,14 +2,17 @@ package cloud.nalet.chino.mobile.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 private val Context.settingsDataStore by preferencesDataStore(name = "chino_settings")
 
@@ -45,8 +48,15 @@ internal class AndroidSettingsStore(private val ds: DataStore<Preferences>) : Se
 
     override val playbackBook: Flow<String?> = ds.data.map { it[KEY_PLAYBACK_BOOK] }
 
+    /** As the account store's: DataStore runs [change] in the context it was
+     *  asked from and holds every later write until it has, so a write never
+     *  waits for the caller's thread. */
+    private suspend fun edit(change: (MutablePreferences) -> Unit) {
+        withContext(Dispatchers.Unconfined) { ds.edit { change(it) } }
+    }
+
     override suspend fun updatePlaybackBook(change: (String?) -> String?) {
-        ds.edit { p ->
+        edit { p ->
             val before = p[KEY_PLAYBACK_BOOK]
             val after = change(before)
             if (after != before) {
@@ -55,16 +65,16 @@ internal class AndroidSettingsStore(private val ds: DataStore<Preferences>) : Se
         }
     }
 
-    override suspend fun setAutoSkipIntro(v: Boolean) { ds.edit { it[KEY_SKIP_INTRO] = v } }
-    override suspend fun setAutoSkipCredits(v: Boolean) { ds.edit { it[KEY_SKIP_CREDITS] = v } }
-    override suspend fun setAutoPlayNext(v: Boolean) { ds.edit { it[KEY_AUTOPLAY_NEXT] = v } }
-    override suspend fun setCountdownSec(v: Int) { ds.edit { it[KEY_COUNTDOWN_SEC] = v.coerceIn(1, 15) } }
-    override suspend fun setPreferredAudioLang(v: String) { ds.edit { it[KEY_AUDIO_LANG] = v } }
-    override suspend fun setPreferredSubLang(v: String) { ds.edit { it[KEY_SUB_LANG] = v } }
+    override suspend fun setAutoSkipIntro(v: Boolean) { edit { it[KEY_SKIP_INTRO] = v } }
+    override suspend fun setAutoSkipCredits(v: Boolean) { edit { it[KEY_SKIP_CREDITS] = v } }
+    override suspend fun setAutoPlayNext(v: Boolean) { edit { it[KEY_AUTOPLAY_NEXT] = v } }
+    override suspend fun setCountdownSec(v: Int) { edit { it[KEY_COUNTDOWN_SEC] = v.coerceIn(1, 15) } }
+    override suspend fun setPreferredAudioLang(v: String) { edit { it[KEY_AUDIO_LANG] = v } }
+    override suspend fun setPreferredSubLang(v: String) { edit { it[KEY_SUB_LANG] = v } }
     override suspend fun setSessionsServer(v: String?) {
-        ds.edit { if (v == null) it.remove(KEY_SESSIONS_SERVER) else it[KEY_SESSIONS_SERVER] = v }
+        edit { if (v == null) it.remove(KEY_SESSIONS_SERVER) else it[KEY_SESSIONS_SERVER] = v }
     }
-    override suspend fun setShownOnOtherDevices(v: Boolean) { ds.edit { it[KEY_SHOWN_ON_OTHER_DEVICES] = v } }
+    override suspend fun setShownOnOtherDevices(v: Boolean) { edit { it[KEY_SHOWN_ON_OTHER_DEVICES] = v } }
 
     private companion object {
         val KEY_SKIP_INTRO = booleanPreferencesKey("binge_auto_skip_intro")

@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 private val Context.accountDataStore by preferencesDataStore(name = "chino_accounts")
 
@@ -80,6 +81,14 @@ internal class AndroidAccountStore(
     override val blobFlow: Flow<AccountStoreBlob> = state.map { it.blob }.distinctUntilChanged()
 
     override fun readBlobBlocking(): AccountStoreBlob = state.value.blob
+
+    /** A change runs on the caller's thread until it has to wait, then on
+     *  DataStore's, and never waits to be given the caller's thread back.
+     *  DataStore runs a write's edit in the context it was asked from and
+     *  holds every later write of the file until it has: a write asked from a
+     *  screen must not need the screen's thread to get done. */
+    override suspend fun <T> change(block: suspend () -> T): T =
+        withContext(Dispatchers.Unconfined) { super.change(block) }
 
     override suspend fun writeBlob(blob: AccountStoreBlob) {
         var number = 0L

@@ -6,11 +6,13 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 private val Context.serverConfigDataStore by preferencesDataStore(name = "chino_server_config")
 
@@ -44,6 +46,10 @@ internal class AndroidServerConfigStore(private val store: DataStore<Preferences
     override val blobFlow: Flow<ServerConfigBlob> = state.asStateFlow()
 
     override fun readBlobBlocking(): ServerConfigBlob = state.value
+
+    /** As the account store's: a write never waits for the caller's thread. */
+    override suspend fun <T> change(block: suspend () -> T): T =
+        withContext(Dispatchers.Unconfined) { super.change(block) }
 
     override suspend fun writeBlob(blob: ServerConfigBlob) {
         store.edit { prefs ->

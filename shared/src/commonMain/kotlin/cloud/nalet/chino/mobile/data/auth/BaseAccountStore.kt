@@ -28,6 +28,10 @@ abstract class BaseAccountStore : AccountStore {
     /** One change of the blob at a time: each reads it and writes it whole. */
     private val changing = Mutex()
 
+    /** [block] as the one change going on. A platform whose storage must not
+     *  wait for the caller's thread runs it elsewhere. */
+    protected open suspend fun <T> change(block: suspend () -> T): T = changing.withLock { block() }
+
     /** Synchronous read used by snapshotBlocking + currentAccessTokenBlocking +
      *  the addOrUpdate / remove / setActive read-modify-write cycle. Platform
      *  storages (DataStore prefs, NSUserDefaults) all expose a synchronous
@@ -63,7 +67,7 @@ abstract class BaseAccountStore : AccountStore {
         blobFlow.map { it.activeOpenWithoutItsCode() }.distinctUntilChanged()
     }
 
-    override suspend fun addOrUpdate(account: Account, setActive: Boolean) = changing.withLock {
+    override suspend fun addOrUpdate(account: Account, setActive: Boolean) = change {
         val blob = readBlobBlocking()
         val before = blob.accounts.firstOrNull { it.id == account.id }
         val without = blob.accounts.filter { it.id != account.id }
@@ -85,7 +89,7 @@ abstract class BaseAccountStore : AccountStore {
         ))
     }
 
-    override suspend fun remove(id: String) = changing.withLock {
+    override suspend fun remove(id: String) = change {
         val blob = readBlobBlocking()
         val updated = blob.accounts.filter { it.id != id }
         // Nobody is active after the active account goes: not the next one,
@@ -95,30 +99,30 @@ abstract class BaseAccountStore : AccountStore {
         writeBlob(blob.copy(accounts = updated, activeId = newActive, openWithoutItsCode = blob.openWithoutItsCode.takeUnless { it == id }))
     }
 
-    override suspend fun keepLockAndCap(id: String, lockSet: Boolean?, capped: Boolean?, limited: Boolean?) = changing.withLock {
+    override suspend fun keepLockAndCap(id: String, lockSet: Boolean?, capped: Boolean?, limited: Boolean?) = change {
         val blob = readBlobBlocking()
-        if (blob.accounts.none { it.id == id }) return@withLock
+        if (blob.accounts.none { it.id == id }) return@change
         writeBlob(blob.copy(accounts = blob.accounts.map {
             if (it.id == id) it.copy(lockSet = lockSet, capped = capped, limited = limited ?: it.limited) else it
         }))
     }
 
-    override suspend fun markAskedForCode(id: String) = changing.withLock {
+    override suspend fun markAskedForCode(id: String) = change {
         val blob = readBlobBlocking()
-        if (blob.accounts.none { it.id == id }) return@withLock
+        if (blob.accounts.none { it.id == id }) return@change
         writeBlob(blob.copy(accounts = blob.accounts.map { if (it.id == id) it.copy(askedForCode = true) else it }))
     }
 
-    override suspend fun installationId(): String = changing.withLock {
+    override suspend fun installationId(): String = change {
         val blob = readBlobBlocking()
         blob.installationId?.takeIf { INSTALLATION_ID.matches(it) } ?: newInstallationId().also {
             writeBlob(blob.copy(installationId = it))
         }
     }
 
-    override suspend fun removeDeleted(id: String): RemovedAccount? = changing.withLock {
+    override suspend fun removeDeleted(id: String): RemovedAccount? = change {
         val blob = readBlobBlocking()
-        if (blob.accounts.none { it.id == id }) return@withLock null
+        if (blob.accounts.none { it.id == id }) return@change null
         val wasActive = blob.activeId == id
         // Nobody signed in after the account signed in: not the next one,
         // whose name the deleted account's screens would write in.
@@ -130,9 +134,9 @@ abstract class BaseAccountStore : AccountStore {
         if (wasActive) RemovedAccount.WasActive else RemovedAccount.WasOther
     }
 
-    override suspend fun setActive(id: String, withoutItsCode: Boolean) = changing.withLock {
+    override suspend fun setActive(id: String, withoutItsCode: Boolean) = change {
         val blob = readBlobBlocking()
-        if (blob.accounts.none { it.id == id }) return@withLock
+        if (blob.accounts.none { it.id == id }) return@change
         // Bump lastUsedAt so the picker preserves recency ordering across
         // sessions — most-recent shows leftmost.
         val now = cloud.nalet.chino.mobile.currentTimeMillis()
@@ -142,9 +146,9 @@ abstract class BaseAccountStore : AccountStore {
         writeBlob(blob.copy(accounts = updated, activeId = id, openWithoutItsCode = id.takeIf { withoutItsCode }))
     }
 
-    override suspend fun keepOpenWithoutItsCode(id: String) = changing.withLock {
+    override suspend fun keepOpenWithoutItsCode(id: String) = change {
         val blob = readBlobBlocking()
-        if (blob.activeId != id || blob.accounts.none { it.id == id }) return@withLock
+        if (blob.activeId != id || blob.accounts.none { it.id == id }) return@change
         writeBlob(blob.copy(openWithoutItsCode = id))
     }
 
@@ -159,7 +163,7 @@ abstract class BaseAccountStore : AccountStore {
         return blob.accounts.firstOrNull { it.id == blob.activeId }?.accessToken
     }
 
-    override suspend fun updateTokensForBlocking(accountId: String, tokens: Tokens, replacing: String?) = changing.withLock {
+    override suspend fun updateTokensForBlocking(accountId: String, tokens: Tokens, replacing: String?) = change {
         val blob = readBlobBlocking()
         val updated = blob.accounts.map {
             if (it.id == accountId && (replacing == null || it.refreshToken == replacing)) {
