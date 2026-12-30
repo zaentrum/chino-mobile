@@ -4,11 +4,14 @@ import cloud.nalet.chino.mobile.data.api.SidecarSubtitle
 import cloud.nalet.chino.mobile.data.play.PlayerShows
 import cloud.nalet.chino.mobile.data.play.Shown
 import cloud.nalet.chino.mobile.ui.player.HlsMaster
+import cloud.nalet.chino.mobile.ui.player.MasterSubtitle
+import cloud.nalet.chino.mobile.ui.player.SubtitleKind
 import cloud.nalet.chino.mobile.ui.player.isSdhSubtitle
 import cloud.nalet.chino.mobile.ui.player.languageTag
 import cloud.nalet.chino.mobile.ui.player.sameSubtitleKey
 import cloud.nalet.chino.mobile.ui.player.sidecarForced
 import cloud.nalet.chino.mobile.ui.player.sidecarSubtitleName
+import cloud.nalet.chino.mobile.ui.player.subtitleKind
 import kotlin.math.roundToInt
 
 /*
@@ -21,13 +24,13 @@ import kotlin.math.roundToInt
 
 /** The media the TV plays as far as its tracks can be named: the [tracks] as
  *  it lists them, the ids [active], the [master] it was given from [masterUrl]
- *  (null while neither was read) and the title's [sidecars]. */
+ *  and the title's [sidecars] (null while they were not read). */
 internal class CastTracksSeen(
     val tracks: List<TvTrack>,
     val active: List<Long>,
     val master: HlsMaster?,
     val masterUrl: String?,
-    val sidecars: List<SidecarSubtitle>,
+    val sidecars: List<SidecarSubtitle>?,
 )
 
 /** The folder of a rendition's playlist, [uri] as the master at [master]
@@ -73,16 +76,40 @@ internal fun castTrackName(track: TvTrack, seen: CastTracksSeen): String? {
     return when (track.type) {
         TvTrackType.Audio -> rendition(track, listed, master.audio, { it.language }, { it.name })
             ?.let { renditionFolder(url, it.uri) }
-        TvTrackType.Text -> rendition(track, listed, master.subtitles, { it.language }, { it.name })?.let { of ->
-            // A rendition of a subtitle the server lists goes by its id.
-            val key = sameSubtitleKey(of.language, of.forced, isSdhSubtitle(of.name, of.characteristics))
-            seen.sidecars.firstOrNull { sameSubtitleKey(it.lang, sidecarForced(it), isSdhSubtitle(it.label)) == key }
-                ?.let { sidecarSubtitleName(it.id) }
-                ?: renditionFolder(url, of.uri)
+        TvTrackType.Text -> seen.sidecars?.let { sidecars ->
+            rendition(track, listed, master.subtitles, { it.language }, { it.name })?.let { of ->
+                // A rendition of a subtitle the server lists goes by its id.
+                sidecarOf(of, master.subtitles, sidecars)?.let { sidecarSubtitleName(it.id) } ?: renditionFolder(url, of.uri)
+            }
         }
         else -> null
     }
 }
+
+/** Which of the server's [sidecars] the [rendition] is, one of the master's
+ *  [renditions]; null where it can't be told. One of a kind — language,
+ *  forced, for the hard of hearing — on each side is that one. Of several, the
+ *  one whose label is the rendition's name, where each is there once. Their
+ *  places say nothing: the server lists them in no order of the package's. */
+private fun sidecarOf(rendition: MasterSubtitle, renditions: List<MasterSubtitle>, sidecars: List<SidecarSubtitle>): SidecarSubtitle? {
+    fun kindOf(of: MasterSubtitle) = sameSubtitleKey(of.language, of.forced, isSdhSubtitle(of.name, of.characteristics))
+    val kind = kindOf(rendition)
+    val alike = renditions.filter { kindOf(it) == kind }
+    // A picture subtitle is never a rendition of the master.
+    val same = sidecars.filter {
+        subtitleKind(it.format) == SubtitleKind.Text && sameSubtitleKey(it.lang, sidecarForced(it), isSdhSubtitle(it.label)) == kind
+    }
+    if (alike.size == 1 && same.size == 1) return same.single()
+    // "German" and "German (2)" are one name, numbered by the master: which
+    // of the two a label "German" means isn't said.
+    val name = rendition.name?.let(::unnumbered) ?: return null
+    if (alike.count { it.name?.let(::unnumbered) == name } != 1) return null
+    return same.singleOrNull { it.label == rendition.name }
+}
+
+private val NUMBERED = Regex(""" \(\d+\)$""")
+
+private fun unnumbered(name: String) = name.replace(NUMBERED, "")
 
 /** The tracks to have on for the audio [name]; null where the TV's media has
  *  none of that name. */

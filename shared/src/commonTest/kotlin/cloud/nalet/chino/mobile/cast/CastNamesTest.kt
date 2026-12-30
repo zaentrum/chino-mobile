@@ -78,6 +78,70 @@ class CastNamesTest {
         assertEquals("sub-9", castTrackName(italian, unread))
     }
 
+    /** A master with German subtitles of [names], in that order, as the TV
+     *  lists them, and the server's [listed]. */
+    private fun germans(vararg names: String, listed: List<SidecarSubtitle>): CastTracksSeen {
+        val renditions = names.mapIndexed { i, name ->
+            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"$name\",LANGUAGE=\"de\",URI=\"s$i/index.m3u8\"\n"
+        }.joinToString("")
+        val tracks = names.mapIndexed { i, name -> TvTrack(10L + i, TvTrackType.Text, "de", name) }
+        val of = parseHlsMaster("#EXTM3U\n$renditions#EXT-X-STREAM-INF:BANDWIDTH=800000,SUBTITLES=\"subs\"\nv0/index.m3u8\n")
+        return CastTracksSeen(tracks, emptyList(), of, url, listed)
+    }
+
+    private fun CastTracksSeen.named() = tracks.map { castTrackName(it, this) }
+
+    private fun sidecar(id: String, label: String? = null, format: String? = null) =
+        SidecarSubtitle(id = id, lang = "de", url = "u", label = label, format = format)
+
+    @Test
+    fun twoSubtitlesOfALanguageArePairedByTheirNamesNotTheirPlaces() {
+        val seen = germans("Dialog", "Original", listed = listOf(sidecar("sub-o", "Original"), sidecar("sub-d", "Dialog")))
+        assertEquals(listOf("sub-d", "sub-o"), seen.named())
+        assertEquals(listOf(11L), castSubtitleIds(seen, "sub-o"))
+    }
+
+    @Test
+    fun twoWhoseNamesDontTellThemApartGoByTheirFolders() {
+        val bare = germans("German", "German (2)", listed = listOf(sidecar("sub-1"), sidecar("sub-2")))
+        assertEquals(listOf("s0", "s1"), bare.named())
+        assertNull(castSubtitleIds(bare, "sub-1"))
+        assertEquals(listOf(11L), castSubtitleIds(bare, "s1"))
+        // One label twice, and one that the master's numbering took apart.
+        assertEquals(listOf("s0", "s1"), germans("Dialog", "Dialog (2)", listed = listOf(sidecar("sub-1", "Dialog"), sidecar("sub-2", "Dialog"))).named())
+        assertEquals(listOf("s0", "s1"), germans("Dialog", "Dialog (2)", listed = listOf(sidecar("sub-1", "Dialog"), sidecar("sub-2"))).named())
+    }
+
+    @Test
+    fun ofThreeOnlyThoseWhoseNamesPairThemGoByAnId() {
+        val seen = germans("Dialog", "Original", "Kurz", listed = listOf(sidecar("sub-o", "Original"), sidecar("sub-d", "Dialog"), sidecar("sub-x", "Lang")))
+        assertEquals(listOf("sub-d", "sub-o", "s2"), seen.named())
+    }
+
+    @Test
+    fun aCommentaryFirstInTheFileIsNotTakenForTheDialogue() {
+        val seen = germans("Kommentar", "German", listed = listOf(sidecar("sub-d"), sidecar("sub-k", "Kommentar")))
+        assertEquals(listOf("sub-k", "s1"), seen.named())
+    }
+
+    @Test
+    fun whereTheSidesDontCountTheSameOnlyANamePairs() {
+        assertEquals(listOf("s0", "sub-o"), germans("Dialog", "Original", listed = listOf(sidecar("sub-o", "Original"))).named())
+        assertEquals(listOf("s0"), germans("Dialog", listed = listOf(sidecar("sub-1"), sidecar("sub-2"))).named())
+        assertEquals(listOf("sub-d"), germans("Dialog", listed = listOf(sidecar("sub-o", "Original"), sidecar("sub-d", "Dialog"))).named())
+        // A picture subtitle is no rendition of the master.
+        assertEquals(listOf("sub-1"), germans("German", listed = listOf(sidecar("sub-p", format = "pgs"), sidecar("sub-1"))).named())
+    }
+
+    @Test
+    fun beforeTheServersAreReadNoRenditionOfASubtitleIsNamed() {
+        val unread = CastTracksSeen(all, listOf(1, 2), master, url, null)
+        assertNull(castTrackName(germanText, unread))
+        assertNull(castTrackName(french, unread))
+        assertEquals("sub-9", castTrackName(italian, unread))
+        assertEquals("a0", castTrackName(german, unread))
+    }
+
     @Test
     fun anAudioAskedForTakesThePlaceOfTheOneOn() {
         assertEquals(listOf(1L, 1002, 3), castAudioIds(seen(active = listOf(1, 2, 1002)), "audio/1"))
