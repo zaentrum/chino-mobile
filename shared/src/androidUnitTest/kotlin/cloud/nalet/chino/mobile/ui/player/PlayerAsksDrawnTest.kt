@@ -8,11 +8,21 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
+import androidx.lifecycle.Lifecycle
+import androidx.test.platform.app.InstrumentationRegistry
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.CurrentScreen
 import cafe.adriel.voyager.navigator.Navigator
@@ -81,6 +91,9 @@ class PlayerAsksDrawnTest {
 
     @Volatile private var beat: () -> MockResponse = { MockResponse().setResponseCode(204) }
 
+    /** What the server says it can do. */
+    @Volatile private var features = """{"devices":true}"""
+
     private val web = MockWebServer().apply {
         dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -89,7 +102,7 @@ class PlayerAsksDrawnTest {
                 asked += "${request.method} $path"
                 val item = route.removePrefix("/api/v1/items/").substringBefore('/')
                 return when {
-                    route == "/api/config" -> json("""{"product":"chino","features":{"devices":true}}""")
+                    route == "/api/config" -> json("""{"product":"chino","features":$features}""")
                     route == "/api/v1/me/stream-token" -> json("""{"stream_token":"t"}""")
                     route == "/api/v1/play/sessions" -> openings.poll() ?: json("""{"id":"s1","stream":"pass-1","beatSeconds":30}""", 201)
                     route.endsWith("/beat") -> beat().also { beats += request.body.readUtf8() }
@@ -200,9 +213,13 @@ class PlayerAsksDrawnTest {
         compose.runOnUiThread { nav.push(PlayerScreen(itemId = itemId, fromStart = true)) }
     }
 
+    /** Waits for [done], a state: each look takes the main thread's turn, as a
+     *  look at the screen does. Without it what was written just before may
+     *  never be drawn, where [done] looks at the server alone. */
     private fun waitFor(what: String, done: () -> Boolean) {
         try {
             compose.waitUntil(30_000) {
+                compose.waitForIdle()
                 compose.mainClock.advanceTimeBy(250)
                 org.robolectric.shadows.ShadowLooper.idleMainLooper(250, java.util.concurrent.TimeUnit.MILLISECONDS)
                 done()
@@ -222,6 +239,8 @@ class PlayerAsksDrawnTest {
     private fun press(text: String) {
         compose.onNode(hasText(text) and hasClickAction()).performClick()
     }
+
+    private fun button(name: String) = compose.onNode(hasContentDescription(name) and hasClickAction())
 
     /** The player is up, its length and its tracks known. */
     private fun playerUp() {
@@ -308,6 +327,80 @@ class PlayerAsksDrawnTest {
         compose.waitForIdle()
         assertTrue(controlsShow())
         assertTrue(!shows("from Alex's phone"))
+    }
+
+    /** A screen reader's double tap and a key send no press: what they set
+     *  off is the person's here all the same. */
+    @Test
+    @OptIn(ExperimentalTestApi::class)
+    fun whatAScreenReaderOrAKeySetsOffTakesTheLineAwayToo() {
+        playerUp()
+        fun said() {
+            ask("pause")
+            waitFor("said who asked") { shows("from Alex's phone") }
+        }
+        fun gone(what: String) {
+            compose.waitForIdle()
+            assertTrue(!shows("from Alex's phone"), "$what left the line")
+        }
+
+        said()
+        // Another device's ask takes it away no more than the person does nothing.
+        assertEquals(DeviceAnswer.cannotPlay, ask("audio", track = "a7"))
+        assertTrue(shows("from Alex's phone"))
+        button("play").performSemanticsAction(SemanticsActions.OnClick)
+        gone("play")
+
+        said()
+        button("speed").performSemanticsAction(SemanticsActions.OnClick)
+        gone("speed")
+
+        said()
+        compose.onNode(hasText("Skip Intro") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        gone("skip intro")
+
+        said()
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(60f) }
+        gone("the seek bar")
+
+        said()
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        button("playback info").performSemanticsAction(SemanticsActions.RequestFocus)
+        button("playback info").performKeyInput { pressKey(Key.Enter) }
+        gone("a key")
+    }
+
+    /** With the report's dialog over it, the player is not looked at. */
+    @Test
+    fun aCoveredPlayerTakesNothingNotEvenStop() {
+        features = """{"devices":true,"feedback":true}"""
+        master = { MockResponse().setResponseCode(500) }
+        openPlayer()
+        waitFor("offered a report") { shows("Report a bug") }
+        press("Report a bug")
+        waitFor("showed the report") { shows("Cancel") }
+        assertEquals(DeviceAnswer.notNow, ask("stop"))
+        press("Cancel")
+        waitFor("closed the report") { !shows("Cancel") }
+        assertEquals(true, ask("stop")?.done)
+    }
+
+    /** Put away, the screen doesn't change: no other title is opened there. */
+    @Test
+    fun aPlayerPutAwayOpensNoOtherTitle() {
+        playerUp()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        assertEquals(DeviceAnswer.notNow, ask("next"))
+        assertEquals(true, ask("pause")?.done)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        assertEquals(true, ask("next")?.done)
+
+        waitFor("said its length") { beats.any { "\"itemId\":\"two\"" in it && "\"durationSec\":120" in it } }
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        assertEquals(DeviceAnswer.notNow, ask("previous"))
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        assertEquals(true, ask("previous")?.done)
     }
 
     @Test

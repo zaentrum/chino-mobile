@@ -737,6 +737,7 @@ actual class PlayerScreen actual constructor(
                 onReporting = { reporting = it },
                 onBack = close,
                 onTryAgain = {
+                    fromDevice.value = null
                     stop?.atMs?.takeIf { it >= 0 }?.let { retryAtSec = (it / 1000L).toInt() }
                     ready = null
                     stop = null
@@ -2120,6 +2121,14 @@ private fun PlaybackSurface(
     var chromeVisible by remember { mutableStateOf(true) }
     var lastInteraction by remember { mutableStateOf(cloud.nalet.chino.mobile.currentTimeMillis()) }
     val noteInteraction: () -> Unit = { lastInteraction = cloud.nalet.chino.mobile.currentTimeMillis() }
+    // What the person here does with a control of the player takes the line
+    // of who asked away. A press says so as it lands (onAnyPress); a screen
+    // reader's double tap and a key send no press, so each control says it.
+    // What another device asks goes by none of these.
+    val personActed: () -> Unit = {
+        fromDevice.value = null
+        noteInteraction()
+    }
     val screenReaderOnControls = screenReaderFocus != ScreenReaderFocus.None
     // Playing, for the controls: also while a double tap's seek settles.
     val playingForControls = isPlaying || skipSettling
@@ -2568,6 +2577,7 @@ private fun PlaybackSurface(
             null
         } else {
             PictureZoomAction(filled = zoomAtRest.second) {
+                fromDevice.value = null
                 val f = fitter[0]
                 val fit = f?.fit
                 if (f != null && fit != null && fit.fillApplies) settleAt(f, fit, if (zoomAtRest.second) 0f else 1f)
@@ -2644,18 +2654,19 @@ private fun PlaybackSurface(
                 subtitleTracks = subtitleTracks,
                 onPlayPause = {
                     if (player.isPlaying) pressPause() else pressPlay()
-                    noteInteraction()
+                    personActed()
                 },
                 onSkipBack = {
                     seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
-                    noteInteraction()
+                    personActed()
                 },
                 onSkipForward = {
                     val dur = player.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
                     seekTo((player.currentPosition + 10_000L).coerceAtMost(dur))
-                    noteInteraction()
+                    personActed()
                 },
                 onScrubStart = { ms ->
+                    fromDevice.value = null
                     scrubbing = true
                     scrubPreviewMs = ms
                 },
@@ -2665,22 +2676,25 @@ private fun PlaybackSurface(
                 onScrubCommit = { ms ->
                     seekTo(ms)
                     scrubbing = false
-                    noteInteraction()
+                    personActed()
                 },
                 // A pinch took the drag over: the bar shows the title again.
                 onScrubCancel = {
                     scrubbing = false
-                    noteInteraction()
+                    personActed()
                 },
                 onToggleMute = {
                     toggleMute()
-                    noteInteraction()
+                    personActed()
                 },
-                onVolumeChange = { v -> setLevel(v) },
+                onVolumeChange = { v ->
+                    fromDevice.value = null
+                    setLevel(v)
+                },
                 onVolumeDragStart = { volumeDragging = true },
                 onVolumeDragEnd = {
                     volumeDragging = false
-                    noteInteraction()
+                    personActed()
                 },
                 onToggleCaptions = {
                     // Captions button now opens the inline captions menu;
@@ -2695,42 +2709,52 @@ private fun PlaybackSurface(
                     } else {
                         OpenPopover.CAPTIONS
                     }
-                    noteInteraction()
+                    personActed()
                 },
                 onSelectAudio = { t ->
                     selectAudio(t)
                     openPopover = OpenPopover.NONE
-                    noteInteraction()
+                    personActed()
                 },
                 onSelectSubtitle = { t ->
                     selectSubtitle(t)
                     openPopover = OpenPopover.NONE
-                    noteInteraction()
+                    personActed()
                 },
                 onTogglePopover = { p ->
                     openPopover = if (openPopover == p) OpenPopover.NONE else p
-                    noteInteraction()
+                    personActed()
                 },
                 onSelectSpeed = { s ->
                     playbackSpeed = s
                     player.playbackParameters = PlaybackParameters(s)
                     openPopover = OpenPopover.NONE
-                    noteInteraction()
+                    personActed()
                 },
                 currentQuality = currentQuality,
                 onSelectQuality = { q ->
                     switchQuality(q)
                     openPopover = OpenPopover.NONE
-                    noteInteraction()
+                    personActed()
                 },
                 onToggleFullscreen = {
                     // A phone's turns the player: sideways from upright,
                     // upright from sideways.
                     if (phone) stand.fullscreenPressed(standsSideways = landscape, phone = true) else fullscreen = !fullscreen
-                    noteInteraction()
+                    personActed()
                 },
-                onPrevEpisode = state.prevEpisodeId?.let { id -> { onSwitchItem(id) } },
-                onNextEpisode = state.nextEpisodeId?.let { id -> { onSwitchItem(id) } },
+                onPrevEpisode = state.prevEpisodeId?.let { id ->
+                    {
+                        fromDevice.value = null
+                        onSwitchItem(id)
+                    }
+                },
+                onNextEpisode = state.nextEpisodeId?.let { id ->
+                    {
+                        fromDevice.value = null
+                        onSwitchItem(id)
+                    }
+                },
                 from = fromDevice.value,
                 onBack = onBack,
                 onHome = onHome,
@@ -2756,10 +2780,12 @@ private fun PlaybackSurface(
                 NextEpisodeCard(
                     secondsLeft = sec.takeIf { settings.autoPlayNext },
                     onDismiss = {
+                        personActed()
                         autoNextDismissed = true
                         autoNextSec = null
                     },
                     onPlayNext = {
+                        personActed()
                         if (!advancing) {
                             advancing = true
                             onSwitchItem(nextId)
@@ -2771,10 +2797,12 @@ private fun PlaybackSurface(
                 AutoNextOverlay(
                     secondsLeft = sec,
                     onDismiss = {
+                        personActed()
                         autoNextDismissed = true
                         autoNextSec = null
                     },
                     onPlayNow = {
+                        personActed()
                         if (!advancing) {
                             advancing = true
                             onSwitchItem(nextId)
@@ -2796,7 +2824,10 @@ private fun PlaybackSurface(
         if (skipSeg != null && !(skipSeg.kind.equals("credits", ignoreCase = true) && countdownShowing)) {
             SkipSegmentButton(
                 label = skipSegmentLabel(skipSeg.kind),
-                onClick = { skipPart(skipSeg) },
+                onClick = {
+                    fromDevice.value = null
+                    skipPart(skipSeg)
+                },
             )
         }
         // The TV couldn't play the title: the warning, over this player,
@@ -2810,7 +2841,14 @@ private fun PlaybackSurface(
                     .padding(start = 16.dp, top = 72.dp, end = 16.dp),
                 contentAlignment = Alignment.TopCenter,
             ) {
-                CastFailureStrip(failure = failure, onDismiss = ChinoCast::dismissFailure, modifier = Modifier.widthIn(max = 560.dp))
+                CastFailureStrip(
+                    failure = failure,
+                    onDismiss = {
+                        fromDevice.value = null
+                        ChinoCast.dismissFailure()
+                    },
+                    modifier = Modifier.widthIn(max = 560.dp),
+                )
             }
         }
     }

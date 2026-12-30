@@ -256,7 +256,10 @@ actual class PlayerScreen actual constructor(
             loadError != null -> PlaybackFailurePanel(
                 title = "Playback failed",
                 label = "The server didn't answer the player. Try again in a moment.",
-                onRetry = { loadAttempt += 1 },
+                onRetry = {
+                    fromDevice.value = null
+                    loadAttempt += 1
+                },
                 onBack = close,
                 onReport = { reportDraft = loadError },
             )
@@ -618,13 +621,16 @@ private fun IosPlaybackSurface(
             }
         },
     )
+    // The next card's two buttons; the countdown advances on its own (above).
     val advance: () -> Unit = {
+        fromDevice.value = null
         if (!advancing && nextId != null) {
             advancing = true
             onSwitchItem(nextId)
         }
     }
     val dismissNext: () -> Unit = {
+        fromDevice.value = null
         autoNextDismissed = true
         autoNextSec = null
     }
@@ -765,10 +771,27 @@ private fun IosPlaybackSurface(
                 // the skip forward there.
                 pill = skipSegment
                     ?.takeUnless { it.kind.equals("credits", ignoreCase = true) && countdownShowing }
-                    ?.let { seg -> { SkipSegmentButton(label = skipSegmentLabel(seg.kind), onClick = { c.skip(seg) }) } },
+                    ?.let { seg ->
+                        {
+                            SkipSegmentButton(
+                                label = skipSegmentLabel(seg.kind),
+                                onClick = {
+                                    fromDevice.value = null
+                                    c.skip(seg)
+                                },
+                            )
+                        }
+                    },
             )
         }
 
+        // What the person here does with a control takes the line of who asked
+        // away: a press says so as it lands (onAnyPress), VoiceOver's double
+        // tap and a key send no press.
+        val personActed: () -> Unit = {
+            fromDevice.value = null
+            noteInteraction()
+        }
         AnimatedVisibility(visible = chromeVisible && failure == null, enter = fadeIn(), exit = fadeOut()) {
             PlayerChrome(
                 m = ChromeModel(
@@ -805,9 +828,10 @@ private fun IosPlaybackSurface(
                     onHome = onHome,
                     onPlayPause = {
                         c.togglePlayPause()
-                        noteInteraction()
+                        personActed()
                     },
                     onScrubStart = { ms ->
+                        fromDevice.value = null
                         scrubbing = true
                         scrubPreviewMs = ms
                     },
@@ -815,58 +839,67 @@ private fun IosPlaybackSurface(
                     onScrubCommit = { ms ->
                         c.seek(ms)
                         scrubbing = false
-                        noteInteraction()
+                        personActed()
                     },
                     onScrubCancel = {
                         scrubbing = false
-                        noteInteraction()
+                        personActed()
                     },
                     onToggleMute = {
                         c.toggleMute()
-                        noteInteraction()
+                        personActed()
                     },
-                    onVolumeChange = { v -> c.setVolume(v) },
+                    onVolumeChange = { v ->
+                        fromDevice.value = null
+                        c.setVolume(v)
+                    },
                     onVolumeDragStart = { volumeDragging = true },
                     onVolumeDragEnd = {
                         volumeDragging = false
-                        noteInteraction()
+                        personActed()
                     },
                     onTogglePopover = { p ->
                         openPopover = if (openPopover == p) OpenPopover.NONE else p
-                        noteInteraction()
+                        personActed()
                     },
                     onSelectSpeed = { s ->
                         c.setSpeed(s)
                         openPopover = OpenPopover.NONE
-                        noteInteraction()
+                        personActed()
                     },
                     onSelectAudio = { choice ->
                         c.selectAudio(choice)
                         openPopover = OpenPopover.NONE
-                        noteInteraction()
+                        personActed()
                     },
                     onSelectSubtitle = { choice ->
                         if (choice == null || choice.available) {
                             c.selectSubtitle(choice)
                             openPopover = OpenPopover.NONE
                         }
-                        noteInteraction()
+                        personActed()
                     },
                     onSelectQuality = { q ->
                         c.switchQuality(q)
                         openPopover = OpenPopover.NONE
-                        noteInteraction()
+                        personActed()
                     },
                     onToggleFullscreen = {
                         c.toggleFullscreen()
-                        noteInteraction()
+                        personActed()
                     },
                     onTogglePip = {
                         c.togglePip()
-                        noteInteraction()
+                        personActed()
                     },
-                    onPrevEpisode = { state.prevEpisodeId?.let(onSwitchItem) },
-                    onNextEpisode = { nextId?.let(onSwitchItem) },
+                    onPrevEpisode = {
+                        fromDevice.value = null
+                        state.prevEpisodeId?.let(onSwitchItem)
+                    },
+                    onNextEpisode = {
+                        fromDevice.value = null
+                        nextId?.let(onSwitchItem)
+                    },
                     onControlsTop = { controlsTopPx = it },
                 ),
             )
@@ -878,7 +911,14 @@ private fun IosPlaybackSurface(
             PlaybackFailurePanel(
                 title = failure.title,
                 label = failure.message,
-                onRetry = if (failure.notFound) null else c::retry,
+                onRetry = if (failure.notFound) {
+                    null
+                } else {
+                    {
+                        fromDevice.value = null
+                        c.retry()
+                    }
+                },
                 onBack = onBack,
                 onReport = { reportDraft = failure.tech },
             )
