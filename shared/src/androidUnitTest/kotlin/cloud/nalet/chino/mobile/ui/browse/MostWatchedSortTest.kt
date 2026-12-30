@@ -22,6 +22,7 @@ import cloud.nalet.chino.mobile.data.auth.Account
 import cloud.nalet.chino.mobile.data.auth.PlatformAccountStoreFactory
 import cloud.nalet.chino.mobile.data.auth.PlatformTokenStoreFactory
 import cloud.nalet.chino.mobile.drawnComposeRule
+import cloud.nalet.chino.mobile.whileTheScreensGoOn
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -192,7 +193,7 @@ class MostWatchedSortTest {
         movies(c)
         waitFor { shown("most watched here") }
         offers = false
-        runBlocking { c.serverReach.check() }
+        compose.whileTheScreensGoOn { c.serverReach.check() }
         waitFor { !shown("most watched here") }
         compose.onNodeWithText("most watched by me").assertDoesNotExist()
     }

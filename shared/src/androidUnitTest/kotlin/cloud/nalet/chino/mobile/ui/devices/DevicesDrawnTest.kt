@@ -31,6 +31,7 @@ import cloud.nalet.chino.mobile.data.devices.playingData
 import cloud.nalet.chino.mobile.drawnActivityRule
 import cloud.nalet.chino.mobile.sinceBootMillis
 import cloud.nalet.chino.mobile.waitUntilIdle
+import cloud.nalet.chino.mobile.whileTheScreensGoOn
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Rule
@@ -412,7 +413,7 @@ class DevicesDrawnTest {
     fun beforeWhosWatchingNothingIsSaidOfDevices() {
         val c = served.open(compose, ben)
         compose.waitUntil(20_000) { there("Anna") }
-        runBlocking { c.serverReach.check() }
+        compose.whileTheScreensGoOn { c.serverReach.check() }
         assertTrue(c.serverReach.features.value?.devices == true)
         c.casts("Bedroom")
         compose.waitUntil(10_000) { c.deviceBar.state.value.bar != null }
@@ -448,7 +449,7 @@ class DevicesDrawnTest {
         val c = open()
         await(barLine)
         served.configCode = 503
-        runBlocking { c.serverReach.check() }
+        compose.whileTheScreensGoOn { c.serverReach.check() }
         compose.waitUntil(20_000) { served.connects.size == 2 }
     }
 
