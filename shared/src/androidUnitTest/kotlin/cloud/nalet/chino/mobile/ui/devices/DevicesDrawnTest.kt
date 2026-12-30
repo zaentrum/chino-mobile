@@ -375,9 +375,13 @@ class DevicesDrawnTest {
         // Out until the test lets it be answered, however long the looks take.
         val answer = CountDownLatch(1)
         served.askHeld = answer
-        open()
+        val c = open()
         await(barLine)
         button("pause").assertIsEnabled().performClick()
+        // The bar's state is put together off the main thread: the screen has
+        // the press once that is done, which a look right after the tap can
+        // be ahead of.
+        compose.waitUntil(10_000) { c.deviceBar.state.value.pressing }
         button("pause").assertIsNotEnabled()
         compose.waitUntilIdle(10_000) { served.asks.isNotEmpty() }
         button("pause").assertIsNotEnabled()
