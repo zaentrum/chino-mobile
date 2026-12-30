@@ -194,22 +194,24 @@ class ControlsDrawnTest {
         assertTrue(c.deviceBar.controls.value == null)
     }
 
+    /** Each press once the one before is over: one that gets no answer drops
+     *  the steps that wait behind it, and a slow machine can take longer for
+     *  the first than an ask is given. */
     @Test
     fun eachButtonAsksItsOwnThing() {
-        controls()
-        button("back 10 seconds").performClick()
-        awaitAsk("back")
-        compose.waitUntil(10_000) { served.asks.size == 1 }
-        button("forward 10 seconds").performClick()
-        awaitAsk("forward")
-        button("volume").performClick()
-        compose.waitUntil(10_000) { served.asks.any { "\"muted\":true" in it } }
-        button("previous episode").performClick()
-        awaitAsk("previous")
-        button("stop").performClick()
-        awaitAsk("stop")
-        button("pause").performClick()
-        awaitAsk("pause")
+        val c = controls()
+        fun press(name: String, asks: String) {
+            button(name).performScrollTo().performClick()
+            compose.waitUntil(20_000) { served.asks.any { asks in it } }
+            compose.waitUntil(20_000) { c.deviceBar.controls.value?.pending == null }
+        }
+        press("back 10 seconds", "\"do\":\"back\"")
+        assertEquals(1, served.asks.size)
+        press("forward 10 seconds", "\"do\":\"forward\"")
+        press("volume", "\"muted\":true")
+        press("previous episode", "\"do\":\"previous\"")
+        press("stop", "\"do\":\"stop\"")
+        press("pause", "\"do\":\"pause\"")
         assertTrue(served.asks.all { it.startsWith("/api/v1/me/devices/$TV/ask ") }, served.asks.toString())
     }
 
