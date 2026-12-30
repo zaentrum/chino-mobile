@@ -66,6 +66,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.TimeUnit
@@ -108,8 +109,9 @@ class AddonPagesDrawnTest {
     @Volatile private var keptBody = KEPT
     @Volatile private var titleBody = TITLE_SINTEL
 
-    /** Every request, with its bearer. */
-    private val seen: MutableList<Pair<String, String?>> = Collections.synchronizedList(mutableListOf())
+    /** Every request, with its bearer. The server's threads add to it while
+     *  the test walks it, so each walk is of a copy. */
+    private val seen: MutableList<Pair<String, String?>> = CopyOnWriteArrayList()
 
     /** A title's section of cards, as the sample addon answers it for Sintel. */
     private val more = """{"addon":"sample","key":"more","template":"cards","title":"more open titles","items":[
@@ -416,7 +418,7 @@ class AddonPagesDrawnTest {
         compose.waitForIdle()
         assertEquals(1, backs)
         // Nothing of Anna's page was asked with Ben's bearer.
-        assertTrue(synchronized(seen) { seen.none { it.first.startsWith("/api/portal/contributions/chino/sample/") && it.second == "Bearer tok-ben" } })
+        assertTrue(seen.none { it.first.startsWith("/api/portal/contributions/chino/sample/") && it.second == "Bearer tok-ben" })
     }
 
     @Test
