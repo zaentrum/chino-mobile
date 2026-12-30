@@ -1,6 +1,7 @@
 package cloud.nalet.chino.mobile.data.play
 
 import cloud.nalet.chino.mobile.currentTimeMillis
+import cloud.nalet.chino.mobile.sinceBootMillis
 import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.auth.streamTokenOf
 import cloud.nalet.chino.mobile.data.auth.withStreamToken
@@ -181,6 +182,9 @@ class PlaySession internal constructor(
     /** The server has devices: beats say what the others are shown, and one
      *  goes at every change of it. An older server takes none of it. */
     private val tellsMore: () -> Boolean = { false },
+    /** A clock nobody sets: every gap is measured by it. [now] is for what is
+     *  compared with the server's time. */
+    private val elapsed: () -> Long = { sinceBootMillis() },
 ) {
     private val _state = MutableStateFlow<SessionState>(was ?: SessionState.Opening)
     val state: StateFlow<SessionState> = _state.asStateFlow()
@@ -199,9 +203,19 @@ class PlaySession internal constructor(
     @Volatile
     private var reportedAtMs = 0L
 
-    /** Since when the player says it loads. */
+    /** One loading of the player's, said once it has [lasted]. */
+    private class Loading {
+        @Volatile
+        var lasted = false
+    }
+
+    /** The loading the player is in, as it says. */
     @Volatile
-    private var loadingSinceMs: Long? = null
+    private var loading: Loading? = null
+
+    /** When the open session was opened, by [elapsed]; null for one taken up. */
+    @Volatile
+    private var openedElapsedMs: Long? = null
 
     /** The player moved since the last beat. */
     @Volatile
@@ -285,7 +299,7 @@ class PlaySession internal constructor(
     private val telling: Job = scope.launch {
         for (signal in changed) {
             lastBeatAtMs?.let { at ->
-                val wait = at + CHANGE_BEAT_GAP_MS - now()
+                val wait = at + CHANGE_BEAT_GAP_MS - elapsed()
                 if (wait > 0) delay(wait)
             }
             if (unsaid()) beat()
@@ -305,11 +319,11 @@ class PlaySession internal constructor(
      *  one with devices what the others are shown. */
     private fun beatOf(playing: Title, report: PlayReport): PlayBeat {
         val more = report.shows?.takeIf { tellsMore() }
-        val loading = more?.loading == true && loadingSinceMs?.let { now() - it >= LOADING_SAID_MS } == true
+        val saidLoading = more?.loading == true && loading?.lasted == true
         return PlayBeat(
             state = when {
                 report.paused -> "paused"
-                loading -> "loading"
+                saidLoading -> "loading"
                 else -> "playing"
             },
             itemId = playing.itemId,
@@ -395,11 +409,19 @@ class PlaySession internal constructor(
      *  shown goes at once, else the next beat says it. */
     fun report(report: PlayReport) {
         val rested = !plays
-        val atMs = now()
+        val atMs = elapsed()
         if (report.shows?.loading == true) {
-            if (loadingSinceMs == null) loadingSinceMs = atMs
+            // Said once it has lasted, whether or not another report comes.
+            if (loading == null) {
+                val began = Loading().also { loading = it }
+                scope.launch {
+                    delay(LOADING_SAID_MS)
+                    began.lasted = true
+                    changed.trySend(Unit)
+                }
+            }
         } else {
-            loadingSinceMs = null
+            loading = null
         }
         if (movedBetween(reported, report, atMs - reportedAtMs)) moved = true
         reported = report
@@ -428,7 +450,7 @@ class PlaySession internal constructor(
         if (title.value == next) return
         title.value = next
         reported = PlayReport(paused = reported.paused)
-        loadingSinceMs = null
+        loading = null
         moved = false
         scope.launch { beat() }
     }
@@ -581,6 +603,7 @@ class PlaySession internal constructor(
             failedBeats = 0
             seeking = false
             overtaken = false
+            openedElapsedMs = elapsed()
             // Left meanwhile: close() ends it, under the same lock.
             _state.value = SessionState.Open(opened.id, opened.stream, now())
             // What the player said while it opened.
@@ -655,7 +678,7 @@ class PlaySession internal constructor(
             val body = beatOf(playing, report)
             moved = false
             told = body.changes()
-            lastBeatAtMs = now()
+            lastBeatAtMs = elapsed()
             val refusal = runCatching { inTime { port.beat(open.id, body) } }.exceptionOrNull()
             // Left while the beat was out: its answer is of a session that is
             // no longer anyone's, and opens nothing.
@@ -705,7 +728,8 @@ class PlaySession internal constructor(
             else -> if (resting) {
                 parked = true
             } else {
-                shortLived = if (now() - open.openedAtMs < PLAY_SHORT_LIVED_MS) shortLived + 1 else 0
+                val lived = openedElapsedMs?.let { elapsed() - it }
+                shortLived = if (lived != null && lived < PLAY_SHORT_LIVED_MS) shortLived + 1 else 0
                 waitMs = beatMs
                 if (shortLived >= 2) lose() else openNow(again = true)
             }

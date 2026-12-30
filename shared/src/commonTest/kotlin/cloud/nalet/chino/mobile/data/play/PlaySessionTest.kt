@@ -56,6 +56,9 @@ class PlaySessionTest {
     /** The server has devices. */
     private var devices = false
 
+    /** How far the phone's clock was set since the test began. */
+    private var clockSetByMs = 0L
+
     private fun TestScope.session(): PlaySession = PlaySession(
         port = port,
         kind = "play",
@@ -63,10 +66,11 @@ class PlaySessionTest {
         client = "chino-mobile-android",
         scope = backgroundScope,
         openings = openings,
-        now = { testScheduler.currentTime },
+        now = { testScheduler.currentTime + clockSetByMs },
         itemId = "film",
         server = server,
         tellsMore = { devices },
+        elapsed = { testScheduler.currentTime },
     ).also { runCurrent() }
 
     /** What a player shows the other devices, playing [positionSec] in. */
@@ -163,6 +167,63 @@ class PlaySessionTest {
         assertEquals(listOf("playing"), port.beats.map { it.second.state })
         said(s, shows(loading = true))
         assertEquals(listOf("playing", "loading"), port.beats.map { it.second.state })
+    }
+
+    @Test
+    fun aCastThatStaysLoadingIsSaidLoading() = runTest {
+        devices = true
+        val s = session()
+        said(s, shows(), then = 1_000)
+        // A TV says once that it buffers, and ticks no more.
+        said(s, shows(loading = true), then = 499)
+        assertEquals(listOf("playing"), port.beats.map { it.second.state })
+        after(10_000)
+        assertEquals(listOf("playing", "loading"), port.beats.map { it.second.state })
+    }
+
+    @Test
+    fun oneLoadingIsOneBeatAlsoWhereThePlayerStutters() = runTest {
+        devices = true
+        val s = session()
+        said(s, shows(), then = 1_000)
+        repeat(5) {
+            said(s, shows(loading = true), then = 300)
+            said(s, shows(), then = 100)
+        }
+        assertEquals(listOf("playing"), port.beats.map { it.second.state })
+        // The last one stays, with reports all along.
+        repeat(20) { said(s, shows(loading = true), then = 250) }
+        assertEquals(listOf("playing", "loading"), port.beats.map { it.second.state })
+    }
+
+    @Test
+    fun aClockSetBackHoldsNoChangeBack() = runTest {
+        devices = true
+        val s = session()
+        said(s, shows(), then = 1_000)
+        clockSetByMs = -3_600_000
+        said(s, shows(volume = 50), then = 1_000)
+        said(s, shows(volume = 50, paused = true), then = 1_000)
+
+        assertEquals(listOf("playing" to 100, "playing" to 50, "paused" to 50), port.beats.map { it.second.state to it.second.volume })
+    }
+
+    @Test
+    fun aClockSetAheadSaysNoMoveAndSendsNoMoreThanTwoASecond() = runTest {
+        devices = true
+        val s = session()
+        said(s, shows(positionSec = 10), then = 1_000)
+        clockSetByMs = 3_600_000
+        said(s, shows(positionSec = 11), then = 1_000)
+        assertEquals(1, port.beats.size)
+
+        said(s, shows(positionSec = 11, volume = 40))
+        clockSetByMs = 7_200_000
+        said(s, shows(positionSec = 11, volume = 60), then = 100)
+        assertEquals(2, port.beats.size)
+        after(400)
+        runCurrent()
+        assertEquals(listOf(100, 40, 60), port.beats.map { it.second.volume })
     }
 
     @Test
