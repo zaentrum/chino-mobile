@@ -1,15 +1,16 @@
 package cloud.nalet.chino.mobile.data.devices
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 
 /** How long after a player last said it plays the app still counts as
@@ -39,10 +40,11 @@ data class DevicesWhen(
 
 /** Keeps [want] as [rules] say, for as long as it runs: connected only when
  *  signed in on a server that has devices, while the app is in front, casts,
- *  plays ([playing], asked while it is put away), or was paused there for no
- *  longer than [pausedKeptMs]. [replaced]: another connection of this device
- *  took its place, so none is opened before the app is in front again, which
- *  [front] is told. */
+ *  plays (as the player says, else [playing], asked while it is put away), or
+ *  was paused there for no longer than [pausedKeptMs]. [replaced]: another
+ *  connection of this device took its place, so none is opened before the app
+ *  is in front again, which [front] is told. */
+@OptIn(ExperimentalCoroutinesApi::class)
 suspend fun followDevices(
     rules: DevicesWhen,
     playing: () -> Boolean,
@@ -58,39 +60,35 @@ suspend fun followDevices(
         if (held || wanted == null) {
             want(wanted)
         } else {
-            coroutineScope {
-                // Paused since the app was put away: kept a while.
-                val paused = MutableStateFlow(false)
-                launch {
-                    var played = false
-                    rules.player.distinctUntilChanged().collectLatest { plays ->
-                        paused.value = false
-                        if (plays == true) {
-                            played = true
-                        } else if (plays == false && played && pausedKeptMs > 0) {
-                            paused.value = true
-                            delay(pausedKeptMs)
-                            paused.value = false
-                        } else if (plays == null) {
-                            played = false
-                        }
-                    }
+            // What the player says, and whether one paused since it played is
+            // still kept: in one, so that neither is seen without the other.
+            var played = false
+            val said = rules.player.distinctUntilChanged().transformLatest { plays ->
+                if (plays == true) played = true
+                if (plays == null) played = false
+                val kept = plays == false && played && pausedKeptMs > 0
+                emit(plays to kept)
+                if (kept) {
+                    delay(pausedKeptMs)
+                    emit(plays to false)
                 }
-                // Put away: connected only while a title plays, and again when
-                // one paused since is resumed.
-                val look = flow {
-                    while (true) {
-                        emit(Unit)
-                        delay(PLAYING_LOOK_MS)
-                    }
-                }
-                combine(paused, rules.held, rules.player, look) { kept, held, plays, _ -> (kept || held) to plays }
-                    .collect { (kept, plays) ->
-                        // A player that says it is paused outweighs what was
-                        // last seen playing: it keeps nothing by that.
-                        want(wanted.takeIf { ((plays != false && playing()) || kept) && !replaced() })
-                    }
             }
+            // Put away: connected only while a title plays, and again when one
+            // paused since is resumed.
+            val look = flow {
+                while (true) {
+                    emit(Unit)
+                    delay(PLAYING_LOOK_MS)
+                }
+            }
+            combine(said, rules.held, look) { (plays, kept), held, _ -> plays to (kept || held) }
+                .collect { (plays, kept) ->
+                    // While the player says it plays it is wanted at once, and
+                    // one that says it is paused outweighs what was last seen
+                    // playing. What it does not say is looked at.
+                    val up = plays ?: playing()
+                    want(wanted.takeIf { (up || kept) && !replaced() })
+                }
         }
     }
 }

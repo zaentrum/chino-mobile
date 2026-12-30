@@ -230,6 +230,43 @@ class DevicesFollowTest {
     }
 
     @Test
+    fun playedAgainFromElsewhereTheConnectionStaysUp() = runTest {
+        val front = MutableStateFlow(true)
+        val player = MutableStateFlow<Boolean?>(null)
+        // What the app has seen playing: a title within the last 10 seconds,
+        // noted a moment after the player says it plays.
+        var seenAt = -100_000L
+        val wants = mutableListOf<DevicesWanted?>()
+        backgroundScope.launch {
+            followDevices(
+                DevicesWhen(front, flowOf(false), flowOf("anna"), flowOf(true), flowOf(true), player),
+                playing = { testScheduler.currentTime - seenAt <= PLAYED_LATELY_MS },
+                pausedKeptMs = PAUSED_KEPT_MS,
+                want = { wants += it },
+            )
+        }
+        runCurrent()
+        player.value = true
+        seenAt = testScheduler.currentTime
+        runCurrent()
+        front.value = false
+        runCurrent()
+        player.value = false
+        advanceTimeBy(30_000)
+        wants.clear()
+
+        player.value = true
+        runCurrent()
+        advanceTimeBy(1_000)
+        seenAt = testScheduler.currentTime
+        advanceTimeBy(10_000)
+        runCurrent()
+
+        assertTrue(wants.isNotEmpty())
+        assertTrue(wants.none { it == null }, "$wants")
+    }
+
+    @Test
     fun comingToTheFrontIsTold() = runTest {
         val app = Playing(this)
         assertEquals(1, app.fronts)
