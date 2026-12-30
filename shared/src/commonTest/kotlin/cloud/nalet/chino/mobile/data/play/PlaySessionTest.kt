@@ -163,8 +163,9 @@ class PlaySessionTest {
         assertEquals(listOf("playing"), port.beats.map { it.second.state })
 
         said(s, shows(loading = true), then = 499)
-        said(s, shows(loading = true), then = 1)
         assertEquals(listOf("playing"), port.beats.map { it.second.state })
+        said(s, shows(loading = true), then = 1)
+        assertEquals(listOf("playing", "loading"), port.beats.map { it.second.state })
         said(s, shows(loading = true))
         assertEquals(listOf("playing", "loading"), port.beats.map { it.second.state })
     }

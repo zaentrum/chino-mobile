@@ -229,7 +229,21 @@ class PlayerAsksDrawnTest {
         }
     }
 
-    private fun shows(text: String) = compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    /** As [waitFor], the player's clocks standing: who asked and the controls
+     *  go after a few seconds of them, which a [waitFor] on a slow machine
+     *  runs through. */
+    private fun waitStill(what: String, done: () -> Boolean) {
+        val end = System.currentTimeMillis() + 30_000
+        while (true) {
+            compose.waitForIdle()
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            if (done()) return
+            assertTrue(System.currentTimeMillis() < end, "never $what; asked: ${asked.joinToString("\n")}")
+            Thread.sleep(5)
+        }
+    }
+
+    private fun shows(text: String) =compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
     /** The title in the top bar, there while the controls show. */
     private fun controlsShow() = compose
@@ -259,13 +273,18 @@ class PlayerAsksDrawnTest {
         muted: Boolean? = null,
         trackSaid: Boolean = track != null,
         cast: Boolean = false,
+        still: Boolean = false,
     ): DeviceAnswer? {
         val ask = DeviceAsked(
             id = "a-1", from = "Alex's phone", what = what, positionSec = positionSec, part = part,
             track = track, level = level, muted = muted, cast = cast, trackSaid = trackSaid,
         )
         val answer = CoroutineScope(Dispatchers.Default).async { container.askedPlayers.take(ask, "anna") { true } }
-        waitFor("answered $what") { answer.isCompleted }
+        if (still) {
+            waitStill("answered $what") { answer.isCompleted }
+        } else {
+            waitFor("answered $what") { answer.isCompleted }
+        }
         return runBlocking { answer.await() }
     }
 
@@ -316,8 +335,8 @@ class PlayerAsksDrawnTest {
     @Test
     fun whoAskedIsSaidUntilThePersonPressesInThePlayer() {
         playerUp()
-        ask("pause")
-        waitFor("said who asked") { shows("from Alex's phone") }
+        ask("pause", still = true)
+        waitStill("said who asked") { shows("from Alex's phone") }
 
         compose.onRoot().performTouchInput {
             down(center)
@@ -336,8 +355,8 @@ class PlayerAsksDrawnTest {
     fun whatAScreenReaderOrAKeySetsOffTakesTheLineAwayToo() {
         playerUp()
         fun said() {
-            ask("pause")
-            waitFor("said who asked") { shows("from Alex's phone") }
+            ask("pause", still = true)
+            waitStill("said who asked") { shows("from Alex's phone") }
         }
         fun gone(what: String) {
             compose.waitForIdle()
@@ -346,7 +365,7 @@ class PlayerAsksDrawnTest {
 
         said()
         // Another device's ask takes it away no more than the person does nothing.
-        assertEquals(DeviceAnswer.cannotPlay, ask("audio", track = "a7"))
+        assertEquals(DeviceAnswer.cannotPlay, ask("audio", track = "a7", still = true))
         assertTrue(shows("from Alex's phone"))
         button("play").performSemanticsAction(SemanticsActions.OnClick)
         gone("play")
@@ -423,9 +442,10 @@ class PlayerAsksDrawnTest {
     fun theNextEpisodeIsOpenedAndSaysWhoAskedForIt() {
         playerUp()
         assertEquals(DeviceAnswer.notNow, ask("previous"))
-        assertEquals(DeviceAnswer.done("loading", 0), ask("next"))
-        waitFor("asked for the next episode") { asked.any { it.startsWith("GET /api/v1/items/two/play/master.m3u8") } }
-        waitFor("said who asked") { shows("from Alex's phone") }
+        assertEquals(DeviceAnswer.done("loading", 0), ask("next", still = true))
+        waitStill("opened the next episode, saying who asked") {
+            asked.any { it.startsWith("GET /api/v1/items/two/play/master.m3u8") } && shows("from Alex's phone")
+        }
         // The next player takes asks.
         waitFor("said its length") { beats.any { "\"itemId\":\"two\"" in it && "\"durationSec\":120" in it } }
         assertEquals("paused", ask("pause")?.state)
