@@ -30,6 +30,7 @@ import cloud.nalet.chino.mobile.data.devices.deviceData
 import cloud.nalet.chino.mobile.data.devices.playingData
 import cloud.nalet.chino.mobile.drawnActivityRule
 import cloud.nalet.chino.mobile.sinceBootMillis
+import cloud.nalet.chino.mobile.waitUntilIdle
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Rule
@@ -41,6 +42,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -370,13 +372,16 @@ class DevicesDrawnTest {
 
     @Test
     fun theButtonIsOffWhileItsPressIsOut() {
-        served.askAnswersAfterMs = 2_000
+        // Out until the test lets it be answered, however long the looks take.
+        val answer = CountDownLatch(1)
+        served.askHeld = answer
         open()
         await(barLine)
         button("pause").assertIsEnabled().performClick()
         button("pause").assertIsNotEnabled()
-        compose.waitUntil(10_000) { served.asks.isNotEmpty() }
+        compose.waitUntilIdle(10_000) { served.asks.isNotEmpty() }
         button("pause").assertIsNotEnabled()
+        answer.countDown()
     }
 
     @Test

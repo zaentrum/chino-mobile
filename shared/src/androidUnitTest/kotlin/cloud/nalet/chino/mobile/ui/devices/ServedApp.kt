@@ -37,6 +37,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /** A TV that plays, a tablet that is paused and a laptop that plays
@@ -63,7 +64,8 @@ internal class ServedApp(private val app: Application) {
     @Volatile var features = """{"devices":true}"""
     @Volatile var devices = HOUSEHOLD
     @Volatile var askCode = 200
-    @Volatile var askAnswersAfterMs = 0L
+    /** An ask is answered once this opens; null answers it at once. */
+    @Volatile var askHeld: CountDownLatch? = null
     @Volatile var configCode = 200
 
     /** The bodies of the connections asked for, and the asks. */
@@ -85,8 +87,8 @@ internal class ServedApp(private val app: Application) {
                     }
                     path.endsWith("/ask") -> {
                         asks += "$path ${request.body.readUtf8()}"
+                        askHeld?.await(30, TimeUnit.SECONDS)
                         MockResponse().setResponseCode(askCode).setBody("{}")
-                            .setHeadersDelay(askAnswersAfterMs, TimeUnit.MILLISECONDS)
                     }
                     else -> MockResponse().setResponseCode(404)
                 }
@@ -156,6 +158,7 @@ internal class ServedApp(private val app: Application) {
         drawn = null
         compose.waitForIdle()
         opened?.close()
+        askHeld?.countDown()
         web.shutdown()
         stores.cancel()
         folder.deleteRecursively()
