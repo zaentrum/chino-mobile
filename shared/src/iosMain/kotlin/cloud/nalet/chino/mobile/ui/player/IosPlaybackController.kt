@@ -691,6 +691,8 @@ internal class IosPlaybackController(
  * none; under it its codec and channels, and the 5.1 companion's where one
  * plays it ("AAC · Stereo or E-AC-3 · 5.1"). Which of the two plays is
  * AVPlayer's pick of the group, not the menu's: a 5.1 choice is the track's.
+ * The rendition a row is known by to another device is only said where it is
+ * certain ([certainAudioTracks]); the words of the row take the nearest track.
  */
 internal fun audioChoicesFor(
     renditions: List<AudioRendition>,
@@ -699,6 +701,7 @@ internal fun audioChoicesFor(
     val matched = renditions.mapIndexed { k, r ->
         audioTrackFor(tracks, place = k, count = renditions.size, language = r.language) { it.displayName == r.name }
     }
+    val certain = certainAudioTracks(tracks, renditions.map { it.language }, renditions.map { it.name })
     val details = matched.map { track -> track?.let(::audioDetail) }
     val langs = renditions.mapIndexed { i, r -> r.language ?: matched[i]?.language }
     val labels = audioLabels(
@@ -711,8 +714,8 @@ internal fun audioChoicesFor(
             detail = details[i],
             language = langs[i],
             selected = r.selected,
-            track = matched[i]?.rendition,
-            surround = matched[i]?.surround?.rendition,
+            track = certain[i]?.rendition,
+            surround = certain[i]?.surround?.rendition,
         )
     }
 }

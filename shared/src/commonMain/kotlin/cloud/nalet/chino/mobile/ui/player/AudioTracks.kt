@@ -74,3 +74,24 @@ fun audioTrackFor(
     val lang = normalizeLang(language)
     return if (lang.isEmpty()) null else tracks.firstOrNull { normalizeLang(it.language) == lang }
 }
+
+/**
+ * The /play/info track each of a player's audio renditions plays, of [tracks],
+ * only where that is certain, to name it to another device: the renditions, in
+ * the player's order, by their [languages] and [names]. Certain where there are
+ * as many tracks as renditions of a language — one of each, or several, taken
+ * by their place — and the rendition's name is not that of another track.
+ * Elsewhere null: a track with no name is not asked for, one with a wrong name
+ * plays something else.
+ */
+fun certainAudioTracks(tracks: List<TrackInfo>, languages: List<String?>, names: List<String>): List<TrackInfo?> {
+    val theirs = languages.map(::normalizeLang)
+    val byLanguage = tracks.groupBy { normalizeLang(it.language) }
+    return theirs.mapIndexed { i, lang ->
+        val same = byLanguage[lang].orEmpty()
+        if (same.size != theirs.count { it == lang }) return@mapIndexed null
+        val placed = same[theirs.take(i).count { it == lang }]
+        val named = tracks.filter { it.displayName == names[i] }.singleOrNull()
+        placed.takeIf { named == null || named == placed }
+    }
+}

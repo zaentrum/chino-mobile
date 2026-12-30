@@ -69,6 +69,42 @@ class AudioTracksTest {
         assertNull(audioTrackFor(emptyList(), place = 0, count = 1, language = "en", named = byName("English")))
     }
 
+    private fun track(rendition: String, language: String?, name: String?) =
+        TrackInfo(language = language, name = name, rendition = rendition)
+
+    private fun certain(tracks: List<TrackInfo>, vararg renditions: Pair<String?, String>) =
+        certainAudioTracks(tracks, renditions.map { it.first }, renditions.map { it.second }).map { it?.rendition }
+
+    @Test
+    fun oneTrackOfALanguageOnBothSidesIsCertain() {
+        val tracks = listOf(track("a0", "eng", "Main"), track("a1", "ger", "Deutsch"))
+        // Named otherwise by the player, and listed the other way round.
+        assertEquals(listOf("a1", "a0"), certain(tracks, "de" to "audio_ger", "en" to "audio_eng"))
+        assertEquals(listOf("a0"), certain(listOf(track("a0", null, "Main")), null to "audio"))
+    }
+
+    @Test
+    fun asManyOfALanguageOnBothSidesByTheirPlace() {
+        val tracks = listOf(track("a0", "eng", "Main"), track("a1", "ger", "Deutsch"), track("a2", "eng", "Second"))
+        assertEquals(listOf("a1", "a0", "a2"), certain(tracks, "de" to "x", "en" to "y", "en" to "z"))
+    }
+
+    @Test
+    fun countsThatDifferInALanguageNameNoneOfIt() {
+        val tracks = listOf(track("a0", "eng", "Main"), track("a1", "eng", "Second"), track("a2", "ger", "Deutsch"))
+        // One English rendition for two tracks: neither is certain, German is.
+        assertEquals(listOf(null, "a2"), certain(tracks, "en" to "x", "de" to "y"))
+        assertEquals(listOf(null, null), certain(tracks, "fr" to "x", "de" to "y", "de" to "z").take(2))
+    }
+
+    @Test
+    fun aNameThatIsAnotherTracksUnsettlesThePlace() {
+        val tracks = listOf(track("a0", "eng", "English"), track("a1", "eng", "Commentary"))
+        assertEquals(listOf("a0", "a1"), certain(tracks, "en" to "English", "en" to "Commentary"))
+        // The player lists them the other way round: no name rather than the wrong one.
+        assertEquals(listOf(null, null), certain(tracks, "en" to "Commentary", "en" to "English"))
+    }
+
     @Test
     fun aTracksNameIsItsNameElseItsTitle() {
         assertEquals("English 5.1", union[0].displayName)
