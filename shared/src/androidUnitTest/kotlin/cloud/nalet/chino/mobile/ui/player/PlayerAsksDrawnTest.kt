@@ -7,11 +7,19 @@ import androidx.activity.ComponentActivity
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -171,6 +179,10 @@ class PlayerAsksDrawnTest {
     private lateinit var nav: Navigator
     private lateinit var container: AppContainer
 
+    /** A keyboard in use: in touch mode a button takes no key's focus. */
+    private var keyboard by mutableStateOf(false)
+
+    @OptIn(ExperimentalComposeUiApi::class)
     private fun openPlayer(itemId: String = "one") {
         runBlocking {
             PlatformServerConfigStoreFactory(app).create().save(
@@ -202,6 +214,8 @@ class PlayerAsksDrawnTest {
                 LocalAutoCloseGuard provides remember { AutoCloseGuard() },
             ) {
                 ChinoTheme {
+                    val input = LocalInputModeManager.current
+                    LaunchedEffect(keyboard) { if (keyboard) input.requestInputMode(InputMode.Keyboard) }
                     Navigator(Under()) {
                         nav = it
                         CurrentScreen()
@@ -241,6 +255,14 @@ class PlayerAsksDrawnTest {
             assertTrue(System.currentTimeMillis() < end, "never $what; asked: ${asked.joinToString("\n")}")
             Thread.sleep(5)
         }
+    }
+
+    /** Half a second of the player's clocks, the same on any machine: what has
+     *  just opened is drawn whole, and nothing has gone yet. */
+    private fun aMoment() {
+        compose.mainClock.advanceTimeBy(500)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        compose.waitForIdle()
     }
 
     private fun shows(text: String) = compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
@@ -354,9 +376,13 @@ class PlayerAsksDrawnTest {
     @OptIn(ExperimentalTestApi::class)
     fun whatAScreenReaderOrAKeySetsOffTakesTheLineAwayToo() {
         playerUp()
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        keyboard = true
+        compose.waitForIdle()
         fun said() {
             ask("pause", still = true)
             waitStill("said who asked") { shows("from Alex's phone") }
+            aMoment()
         }
         fun gone(what: String) {
             compose.waitForIdle()
@@ -367,8 +393,11 @@ class PlayerAsksDrawnTest {
         // Another device's ask takes it away no more than the person does nothing.
         assertEquals(DeviceAnswer.cannotPlay, ask("audio", track = "a7", still = true))
         assertTrue(shows("from Alex's phone"))
-        button("play").performSemanticsAction(SemanticsActions.OnClick)
-        gone("play")
+        // The one button for both: a player still loading names it by what it
+        // was opened to do, not by the pause just asked.
+        compose.onNode((hasContentDescription("play") or hasContentDescription("pause")) and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        gone("play or pause")
 
         said()
         button("speed").performSemanticsAction(SemanticsActions.OnClick)
@@ -384,8 +413,8 @@ class PlayerAsksDrawnTest {
         gone("the seek bar")
 
         said()
-        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         button("playback info").performSemanticsAction(SemanticsActions.RequestFocus)
+        button("playback info").assertIsFocused()
         button("playback info").performKeyInput { pressKey(Key.Enter) }
         gone("a key")
     }
