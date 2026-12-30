@@ -26,6 +26,7 @@ import cloud.nalet.chino.mobile.data.devices.TV
 import cloud.nalet.chino.mobile.data.devices.deviceData
 import cloud.nalet.chino.mobile.data.devices.playingData
 import cloud.nalet.chino.mobile.drawnActivityRule
+import cloud.nalet.chino.mobile.waitUntilIdle
 import okhttp3.mockwebserver.MockResponse
 import org.junit.After
 import org.junit.Rule
@@ -194,16 +195,15 @@ class ControlsDrawnTest {
         assertTrue(c.deviceBar.controls.value == null)
     }
 
-    /** Each press once the one before is over: one that gets no answer drops
-     *  the steps that wait behind it, and a slow machine can take longer for
-     *  the first than an ask is given. */
+    /** Each press once the one before is over. Its answer reaches the app on
+     *  the main thread, which the wait gives its turn: without it what is
+     *  pressed next stays behind an ask that never ends. */
     @Test
     fun eachButtonAsksItsOwnThing() {
         val c = controls()
         fun press(name: String, asks: String) {
             button(name).performScrollTo().performClick()
-            compose.waitUntil(20_000) { served.asks.any { asks in it } }
-            compose.waitUntil(20_000) { c.deviceBar.controls.value?.pending == null }
+            compose.waitUntilIdle(20_000) { served.asks.any { asks in it } && c.deviceBar.controls.value?.pending == null }
         }
         press("back 10 seconds", "\"do\":\"back\"")
         assertEquals(1, served.asks.size)
