@@ -344,6 +344,20 @@ class PlayerAsksDrawnTest {
         beaten("\"volume\":40,\"muted\":false")
     }
 
+    /** The media never comes: the title has not begun to play, and says nothing
+     *  of playing or not. */
+    @Test
+    fun aPauseAskedWhileATitleLoadsIsWhatTheButtonReads() {
+        playerUp()
+        fun reads(name: String) = waitStill("read $name") {
+            compose.onAllNodes(hasContentDescription(name) and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
+        }
+        ask("pause", still = true)
+        reads("play")
+        ask("play", still = true)
+        reads("pause")
+    }
+
     @Test
     fun theIntroOnScreenIsSkippedByItsName() {
         playerUp()
@@ -393,11 +407,10 @@ class PlayerAsksDrawnTest {
         // Another device's ask takes it away no more than the person does nothing.
         assertEquals(DeviceAnswer.cannotPlay, ask("audio", track = "a7", still = true))
         assertTrue(shows("from Alex's phone"))
-        // The one button for both: a player still loading names it by what it
-        // was opened to do, not by the pause just asked.
-        compose.onNode((hasContentDescription("play") or hasContentDescription("pause")) and hasClickAction())
-            .performSemanticsAction(SemanticsActions.OnClick)
-        gone("play or pause")
+        // The one button for both reads what was just asked, though the title
+        // still loads.
+        button("play").performSemanticsAction(SemanticsActions.OnClick)
+        gone("play")
 
         said()
         button("speed").performSemanticsAction(SemanticsActions.OnClick)

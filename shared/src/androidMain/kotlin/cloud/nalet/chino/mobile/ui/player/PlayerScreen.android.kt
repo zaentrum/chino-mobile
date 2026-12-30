@@ -1710,6 +1710,9 @@ private fun PlaybackSurface(
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 // Paused: nothing settles into playing.
                 if (!playWhenReady) skipSettling = false
+                // A title that loads says nothing of playing: the button reads
+                // what it is meant to do.
+                if (player.playbackState == Player.STATE_BUFFERING) isPlaying = playWhenReady
             }
             override fun onTracksChanged(t: Tracks) {
                 audioTracks = collectAudioTracks(t, state.info?.audioTracks.orEmpty())
