@@ -157,19 +157,14 @@ class DeviceAsksTest {
         val doing = CompletableDeferred<Unit>()
         asks(slow = doing) { asks ->
             asks.greet()
-            // Taken by the player before the account changes, answered after.
-            val answered = CompletableDeferred<Unit>()
-            asks.server.answered = {
-                answered.await()
-                respond("", HttpStatusCode.NoContent)
-            }
-            doing.complete(Unit)
+            // Taken before the account changes, done and answered after.
             asks.phone.last.ask(askData())
             asks.server.signedIn = "ben"
             asks.phone.devices.want(DevicesWanted("ben", true))
             runCurrent()
+            doing.complete(Unit)
+            runCurrent()
             assertEquals("Bearer token-of-anna", asks.server.answers.single().authorization)
-            answered.complete(Unit)
         }
     }
 

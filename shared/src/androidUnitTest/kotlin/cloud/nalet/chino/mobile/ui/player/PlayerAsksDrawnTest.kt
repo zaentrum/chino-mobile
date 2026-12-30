@@ -214,6 +214,11 @@ class PlayerAsksDrawnTest {
 
     private fun shows(text: String) = compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
+    /** The title in the top bar, there while the controls show. */
+    private fun controlsShow() = compose
+        .onAllNodes(hasText("Low Tide", substring = true), useUnmergedTree = true)
+        .fetchSemanticsNodes().isNotEmpty()
+
     private fun press(text: String) {
         compose.onNode(hasText(text) and hasClickAction()).performClick()
     }
@@ -299,7 +304,10 @@ class PlayerAsksDrawnTest {
             down(center)
             up()
         }
-        waitFor("took the line away") { !shows("from Alex's phone") }
+        // At once: the controls still show, as they would for a while yet.
+        compose.waitForIdle()
+        assertTrue(controlsShow())
+        assertTrue(!shows("from Alex's phone"))
     }
 
     @Test
