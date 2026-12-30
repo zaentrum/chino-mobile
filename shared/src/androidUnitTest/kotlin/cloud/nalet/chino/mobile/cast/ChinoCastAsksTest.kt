@@ -13,6 +13,7 @@ import cloud.nalet.chino.mobile.data.devices.DeviceAnswer
 import cloud.nalet.chino.mobile.data.devices.DeviceAsked
 import cloud.nalet.chino.mobile.data.model.Item
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -172,17 +173,28 @@ class ChinoCastAsksTest {
         assertEquals(listOf("pause"), told)
     }
 
+    /** Waits for [done] with the clock standing: what a title's details are
+     *  given to come in cannot run out meanwhile and pass for its end. */
+    private fun awaitStill(what: String, done: () -> Boolean) {
+        val end = System.currentTimeMillis() + 30_000
+        while (!done()) {
+            assertTrue(System.currentTimeMillis() < end, "never $what; asked: ${asked.joinToString("\n")}")
+            ShadowLooper.idleMainLooper()
+            Thread.sleep(5)
+        }
+    }
+
     /** Another device asks for the next title, whose details are slow to come. */
     private fun askedForNext() {
         ChinoCast.controls.load("next")
-        await("read its details") { "GET /api/v1/items/next" in asked }
+        awaitStill("read its details") { "GET /api/v1/items/next" in asked }
         assertTrue(ChinoCast.controls.coming("next"))
     }
 
     private fun masters() = asked.filter { it.endsWith("/play/master.m3u8") }
 
     private fun itStaysAway() {
-        await("dropped it") { !ChinoCast.controls.coming("next") }
+        awaitStill("dropped it") { !ChinoCast.controls.coming("next") }
         details.countDown()
         await("came to rest") { !ChinoCast.keepAliveNow() }
         ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
@@ -193,7 +205,7 @@ class ChinoCastAsksTest {
     fun theTitleThePersonPickedIsTheLastLoaded() {
         askedForNext()
         val base = container.config.apiBaseUrl.trimEnd('/')
-        val picked = CoroutineScope(Dispatchers.Main).async {
+        val picked = CoroutineScope(Dispatchers.Main).async(start = CoroutineStart.UNDISPATCHED) {
             ChinoCast.load(
                 CastMediaInput(
                     apiBase = base,
@@ -213,6 +225,8 @@ class ChinoCastAsksTest {
                 ),
             )
         }
+        // Ended by the picking itself, not by what comes of the pick.
+        assertFalse(ChinoCast.controls.coming("next"))
         await("loaded what was picked") { picked.isCompleted }
         itStaysAway()
         assertTrue(masters().last().contains("/picked/"), "the loads, in order: ${masters()}")
