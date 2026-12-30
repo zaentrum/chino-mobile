@@ -234,6 +234,8 @@ internal data class MasterAudio(
     val language: String?,
     val channels: Int?,
     val default: Boolean,
+    /** Its playlist, as the master addresses it. */
+    val uri: String? = null,
 )
 
 /** One EXT-X-MEDIA TYPE=SUBTITLES line of a master: a subtitle the packager
@@ -248,6 +250,8 @@ internal data class MasterSubtitle(
     /** Its CHARACTERISTICS ("public.accessibility.describes-music-and-sound"
      *  for one for the deaf and hard of hearing); null for none. */
     val characteristics: String? = null,
+    /** Its playlist, as the master addresses it. */
+    val uri: String? = null,
 )
 
 /** A master's variants, audio and subtitle renditions, in its order. */
@@ -300,6 +304,7 @@ internal fun parseHlsMaster(body: String): HlsMaster {
                         language = a["LANGUAGE"],
                         channels = a["CHANNELS"]?.substringBefore('/')?.toIntOrNull(),
                         default = a["DEFAULT"] == "YES",
+                        uri = a["URI"],
                     )
                     "SUBTITLES" -> subtitles += MasterSubtitle(
                         name = a["NAME"],
@@ -308,6 +313,7 @@ internal fun parseHlsMaster(body: String): HlsMaster {
                         default = a["DEFAULT"] == "YES",
                         autoselect = a["AUTOSELECT"] == "YES",
                         characteristics = a["CHARACTERISTICS"],
+                        uri = a["URI"],
                     )
                 }
             }

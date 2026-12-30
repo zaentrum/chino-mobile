@@ -4,6 +4,7 @@ import cloud.nalet.chino.mobile.data.auth.StreamTokenManager
 import cloud.nalet.chino.mobile.data.auth.streamTokenOf
 import cloud.nalet.chino.mobile.data.play.PlayReport
 import cloud.nalet.chino.mobile.data.play.PlaySession
+import cloud.nalet.chino.mobile.data.play.PlayerShows
 import cloud.nalet.chino.mobile.data.play.SessionState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -192,17 +193,23 @@ internal class CastPlay(
 
     private var paused = false
 
-    /** What the TV plays, as its status says it: the next beat says it. */
-    fun seen(itemId: String, extraId: String?, paused: Boolean, positionSec: Int) {
+    /** What the person's other devices were last shown of the TV. */
+    private var shows: PlayerShows? = null
+
+    /** What the TV plays, as its status says it: the next beat says it.
+     *  [shows]: what the other devices are shown besides. */
+    fun seen(itemId: String, extraId: String?, paused: Boolean, positionSec: Int, shows: PlayerShows? = null) {
         this.paused = paused
+        this.shows = shows
         val held = _session.value ?: return
         held.show(itemId, extraId)
-        held.report(PlayReport(paused = paused, positionSec = positionSec))
+        held.report(PlayReport(paused = paused, positionSec = positionSec, shows = shows))
     }
 
     /** Where the TV is, as it ticks while it plays. */
-    fun at(positionSec: Int) {
-        _session.value?.report(PlayReport(paused = paused, positionSec = positionSec))
+    fun at(positionSec: Int, shows: PlayerShows? = null) {
+        if (shows != null) this.shows = shows
+        _session.value?.report(PlayReport(paused = paused, positionSec = positionSec, shows = this.shows))
     }
 
     /** Nothing of this phone's is cast any more. The job is done once the

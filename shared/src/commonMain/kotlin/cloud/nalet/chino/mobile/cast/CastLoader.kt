@@ -181,6 +181,11 @@ internal class CastLoader(
         throw NoToken((e as? ApiStatusException)?.let { CastProbe.Answered(it.status) } ?: CastProbe.NoAnswer)
     }
 
+    /** Casting stops: a load still on its way gives up. */
+    fun giveUp() {
+        latest++
+    }
+
     /**
      * Plays [input] on [tv]. A title the TV plays for this phone already
      * plays on, unless the phone says where to start ([CastMediaInput.restart]).

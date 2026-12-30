@@ -404,6 +404,17 @@ class CastLoaderTest {
     }
 
     @Test
+    fun aLoadGivenUpWhileItsMasterIsReadIsNotSentToTheTv() = runTest {
+        val answers = server
+        server = { url ->
+            loader.giveUp()
+            answers(url)
+        }
+        assertEquals(CastLoadResult.Ended, loader.load(tv, input()))
+        assertEquals(emptyList(), tv.loads.map { it.load })
+    }
+
+    @Test
     fun aTitleThatFailedAsItPlayedIsLoadedOnceMoreWhereItWas() = runTest {
         tv.content = "https://media.example.com/api/v1/items/m1/play/master.m3u8?stream=t0&caps=avc:1080,aac"
         val at = CastStoppedAt("m1", atMs = 1_234_000, playing = true, activeTrackIds = listOf(1, 2))

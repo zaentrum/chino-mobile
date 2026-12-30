@@ -173,8 +173,9 @@ class OwnDevices(
         if (wanted.value?.account != queued.account) return
         val holds = { queued.ask.holds(sinceBoot(), queued.offsetMs) }
         if (!holds()) return
+        val ends = queued.ask.until?.let { until -> queued.offsetMs?.let { until - it } }
         val answer = try {
-            take(queued.ask, queued.account, holds)
+            take(queued.ask.copy(endsAtMs = ends), queued.account, holds)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

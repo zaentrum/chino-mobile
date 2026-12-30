@@ -1,0 +1,156 @@
+package cloud.nalet.chino.mobile.cast
+
+import cloud.nalet.chino.mobile.data.api.Segment
+import cloud.nalet.chino.mobile.data.devices.AskedBy
+import cloud.nalet.chino.mobile.data.devices.AskedCast
+import cloud.nalet.chino.mobile.data.devices.DeviceAnswer
+import cloud.nalet.chino.mobile.data.devices.DeviceAsked
+import cloud.nalet.chino.mobile.data.devices.LEFT_MS
+import cloud.nalet.chino.mobile.ui.player.skippableSegmentAt
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.roundToInt
+
+/** How long the TV is given to do what another device asks: this at most, and
+ *  never so long that the answer comes after the ask's end. */
+internal const val TV_ANSWER_MS = 2_500L
+private const val ANSWER_MARGIN_MS = 300L
+
+/** back and forward are this far. */
+private const val STEP_MS = 10_000L
+
+/** What the TV plays of this phone's, as an ask finds it. */
+internal data class CastNow(
+    val itemId: String,
+    val extraId: String?,
+    /** "playing", "paused" or "loading". */
+    val state: String,
+    val ended: Boolean,
+    val positionMs: Long,
+    /** Null while it isn't known. */
+    val durationMs: Long?,
+)
+
+/** What is found of a title once the TV plays it: what next, previous and
+ *  skip need. */
+internal data class CastTitle(val previousId: String?, val nextId: String?, val segments: List<Segment>)
+
+/** The cast as another device's asks work it: each command what the phone's
+ *  own controls send the TV, saying whether the TV did it. */
+internal interface CastControls {
+    /** Whether this phone casts something, or a load of it is on its way. */
+    fun casting(): Boolean
+
+    /** What the TV plays of it; null while it plays nothing, or doesn't
+     *  answer. */
+    fun now(): CastNow?
+
+    /** What was found of [itemId]; null until it is. */
+    fun title(itemId: String): CastTitle?
+
+    suspend fun play(): Boolean
+
+    suspend fun pause(): Boolean
+
+    suspend fun seek(ms: Long): Boolean
+
+    /** The tracks to have on for the audio [track]; null where the TV's media
+     *  has none of that name. */
+    fun audio(track: String): List<Long>?
+
+    /** The tracks to have on for the subtitle [track], null: none. */
+    fun subtitles(track: String?): List<Long>?
+
+    suspend fun tracks(ids: List<Long>): Boolean
+
+    /** The TV's level, from 0 to 100, or whether it is mute. */
+    suspend fun volume(level: Int?, muted: Boolean?): Boolean
+
+    /** Casting stops, a load on its way too. */
+    fun stop()
+
+    /** Puts [itemId] on the TV from its head; the load goes on by itself. */
+    fun load(itemId: String)
+}
+
+/** What another device asks of what this phone casts (14.C15): passed to the
+ *  TV, and answered when the TV did it, or said no, within the ask's time.
+ *  [now]: the clock [DeviceAsked.endsAtMs] is said by, in milliseconds. */
+internal class CastAsked(private val cast: CastControls, private val now: () -> Long) : AskedCast {
+    /** The title asked for that the TV doesn't play yet, and when. */
+    private var opening: Pair<String, Long>? = null
+
+    override suspend fun take(ask: DeviceAsked, from: AskedBy, holds: () -> Boolean): DeviceAnswer? {
+        if (!holds()) return null
+        // Without a known end the TV gets all the time it may have.
+        return take(ask) { ask.endsAtMs?.let { it - now() } ?: (TV_ANSWER_MS + ANSWER_MARGIN_MS) }
+    }
+
+    /** [ask], with [leftMs] of its time left; null where it gets no answer. */
+    suspend fun take(ask: DeviceAsked, leftMs: () -> Long): DeviceAnswer? {
+        if (ask.what == "stop") {
+            if (!cast.casting()) return DeviceAnswer.notNow
+            val at = cast.now()?.positionMs
+            opening = null
+            cast.stop()
+            return DeviceAnswer.done(positionSec = at?.let { (it / 1000).toInt() })
+        }
+        val playing = cast.now() ?: return DeviceAnswer.notNow
+        opening?.let { (itemId, atMs) ->
+            // What was asked of the title before is not for the one it asked for.
+            if (playing.itemId != itemId && now() - atMs < LEFT_MS) return DeviceAnswer.notNow
+            opening = null
+        }
+
+        suspend fun tv(atMs: Long? = null, command: suspend () -> Boolean): DeviceAnswer? {
+            val within = minOf(leftMs() - ANSWER_MARGIN_MS, TV_ANSWER_MS)
+            if (within <= 0) return null
+            if (withTimeoutOrNull(within) { command() } != true) return DeviceAnswer.notNow
+            val after = cast.now() ?: playing
+            return DeviceAnswer.done(after.state, ((atMs ?: after.positionMs) / 1000).toInt())
+        }
+
+        suspend fun seek(toMs: Long): DeviceAnswer? {
+            val length = playing.durationMs ?: return DeviceAnswer.notNow
+            val target = toMs.coerceIn(0, length)
+            return tv(atMs = target) { cast.seek(target) }
+        }
+
+        // A track the TV's media has not, unless it is still loading it.
+        suspend fun tracks(ids: List<Long>?): DeviceAnswer? = when {
+            ids != null -> tv { cast.tracks(ids) }
+            playing.state == "loading" -> DeviceAnswer.notNow
+            else -> DeviceAnswer.cannotPlay
+        }
+
+        return when (ask.what) {
+            "play" -> if (playing.ended) DeviceAnswer.notNow else tv { cast.play() }
+            "pause" -> tv { cast.pause() }
+            "back" -> seek(playing.positionMs - STEP_MS)
+            "forward" -> seek(playing.positionMs + STEP_MS)
+            "seek" -> ask.positionSec?.let { seek((it * 1000).toLong()) } ?: DeviceAnswer.notNow
+            "skip" -> {
+                val part = cast.title(playing.itemId)?.let { skippableSegmentAt(it.segments, playing.positionMs) }
+                if (part == null || part.kind.lowercase() != ask.part) DeviceAnswer.notNow else seek(part.endMs)
+            }
+            "next", "previous" -> {
+                val title = cast.title(playing.itemId).takeIf { playing.extraId == null }
+                val other = if (ask.what == "next") title?.nextId else title?.previousId
+                if (other == null) {
+                    DeviceAnswer.notNow
+                } else {
+                    opening = other to now()
+                    cast.load(other)
+                    DeviceAnswer.done("loading", 0)
+                }
+            }
+            "audio" -> ask.track?.let { tracks(cast.audio(it)) } ?: DeviceAnswer.cannotPlay
+            "subtitles" -> if (ask.trackSaid) tracks(cast.subtitles(ask.track)) else DeviceAnswer.cannotPlay
+            "volume" -> if (ask.level == null && ask.muted == null) {
+                DeviceAnswer.cannotPlay
+            } else {
+                tv { cast.volume(ask.level?.roundToInt()?.coerceIn(0, 100), ask.muted) }
+            }
+            else -> DeviceAnswer.cannotPlay
+        }
+    }
+}

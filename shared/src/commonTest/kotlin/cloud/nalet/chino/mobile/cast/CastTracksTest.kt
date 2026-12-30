@@ -145,8 +145,8 @@ class CastTracksTest {
         )
         assertEquals(
             listOf(
-                MasterSubtitle(name = "English", language = "en", forced = false, default = false, autoselect = false),
-                MasterSubtitle(name = "English (forced)", language = "en", forced = true, default = false, autoselect = true),
+                MasterSubtitle(name = "English", language = "en", forced = false, default = false, autoselect = false, uri = "s0/index.m3u8"),
+                MasterSubtitle(name = "English (forced)", language = "en", forced = true, default = false, autoselect = true, uri = "s1/index.m3u8"),
             ),
             master.subtitles,
         )

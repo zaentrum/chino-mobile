@@ -12,6 +12,8 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.AppContainer
+import cloud.nalet.chino.mobile.data.api.PlayInfo
+import cloud.nalet.chino.mobile.data.api.SidecarSubtitle
 import cloud.nalet.chino.mobile.data.api.callAccountOr
 import cloud.nalet.chino.mobile.data.api.callsOf
 import cloud.nalet.chino.mobile.data.api.readableRetryAfter
@@ -26,14 +28,25 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import cloud.nalet.chino.mobile.data.auth.StreamTokenManager
 import cloud.nalet.chino.mobile.data.play.PlaySession
+import cloud.nalet.chino.mobile.data.play.PlayerShows
 import cloud.nalet.chino.mobile.data.play.SessionState
+import cloud.nalet.chino.mobile.data.play.Shown
 import cloud.nalet.chino.mobile.feedback.backgroundFailures
 import cloud.nalet.chino.mobile.ui.components.Toast
 import cloud.nalet.chino.mobile.ui.components.ToastKind
+import cloud.nalet.chino.mobile.ui.player.AUTO_QUALITY
+import cloud.nalet.chino.mobile.ui.player.HlsMaster
+import cloud.nalet.chino.mobile.ui.player.PlayChoice
+import cloud.nalet.chino.mobile.ui.player.buildMasterUrl
+import cloud.nalet.chino.mobile.ui.player.embeddedSidecars
+import cloud.nalet.chino.mobile.ui.player.parseHlsMaster
+import cloud.nalet.chino.mobile.ui.player.skippableSegmentAt
 import cloud.nalet.chino.mobile.ui.player.stoppedSentence
+import com.google.android.gms.cast.Cast
 import com.google.android.gms.cast.CastStatusCodes
 import com.google.android.gms.cast.MediaError
 import com.google.android.gms.cast.MediaInfo
+import com.google.android.gms.cast.MediaSeekOptions
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.CastState
@@ -50,6 +63,7 @@ import java.security.SecureRandom
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -219,7 +233,7 @@ internal object ChinoCast {
         reporter,
         statusSeen = ::statusSeen,
         errorSeen = { lastError = it },
-        positionSeen = { play.at((it / 1000L).toInt()) },
+        positionSeen = { positionSeen((it / 1000L).toInt()) },
     )
     private val loader = CastLoader(
         writer = ::awaitWriter,
@@ -271,6 +285,8 @@ internal object ChinoCast {
         // The devices' bar and list (14.C19): this phone's cast is one of them.
         container.pressCast = ::playOrPause
         container.openCastControls = ::openControls
+        // Another device's asks of the cast (14.C15).
+        container.askedPlayers.cast = castAsked
         if (this.container !== container) {
             this.container = container
             ownerWatch?.cancel()
@@ -484,6 +500,8 @@ internal object ChinoCast {
         // What the TV plays is no longer this account's to write; whatever
         // it plays of the one signed in now is.
         reporter.writerChanged()
+        found = null
+        opening?.cancel()
         lastSeen = null
         bridge.onStatus()
         keepAliveChanged()
@@ -529,6 +547,7 @@ internal object ChinoCast {
         } else {
             bridge.detach()
         }
+        runCatching { s.addCastListener(volumeListener) }
         // With the app in front, the service may start now; it ends by
         // itself, a little later, when the TV plays nothing of this phone's.
         if (inFront()) ensureService()
@@ -540,7 +559,9 @@ internal object ChinoCast {
         // failed): what the TV last confirmed is kept all the same.
         bridge.sessionEnding()
         bridge.detach()
+        runCatching { session?.removeCastListener(volumeListener) }
         session = null
+        found = null
         lastOurs = null
         lastSeen = null
         intent = null
@@ -617,6 +638,13 @@ internal object ChinoCast {
         if (recovering) recoveryLoad = load
     }
 
+    /** The TV ticked: where it is, with the part it came to. */
+    private fun positionSeen(positionSec: Int) {
+        val status = bridge.playback?.status()
+        val tag = status?.tag?.takeIf { it.owner == writer.value?.owner }
+        play.at(positionSec, if (status != null && tag != null && devices()) showsOf(status, tag) else null)
+    }
+
     private fun statusSeen(status: RemoteMediaStatus) {
         val client = client()
         _state.update { it.copy(hasMedia = client?.hasMediaSession() == true) }
@@ -665,7 +693,9 @@ internal object ChinoCast {
             val seen = lastSeen
             val playsAgain = seen != null && seen.first == tag.load && seen.second == false && meant == true
             if (load == null && (seen == null || seen.first != tag.load || playsAgain)) renew()
-            play.seen(tag.itemId, tag.extraId, paused = meant == false, positionSec = (status.positionMs / 1000L).toInt())
+            tellSession(status)
+            // For the person's other devices.
+            lookUp(tag)
             // Its audio or subtitle changed on the TV: the parts follow.
             if (load == null) scope.launch(callsOf(activeAccountId)) { runCatching { loader.followParts(Tv) } }
         }
@@ -931,6 +961,257 @@ internal object ChinoCast {
 
     private val random by lazy { SecureRandom() }
 
+    // What another device asks of the cast, and what its beats tell them
+    // (14.C15).
+
+    /** What was found of the title the TV plays, for another device: the
+     *  master it was given, its sidecars, its parts and its neighbours. */
+    private var found: Found? = null
+
+    /** A title another device asked for, on its way to the TV. */
+    private var opening: Job? = null
+
+    private class Found(val itemId: String, val extraId: String?) {
+        var master: HlsMaster? = null
+        var masterUrl: String? = null
+        var sidecars: List<SidecarSubtitle> = emptyList()
+
+        /** Null until it is all read. */
+        var title: CastTitle? = null
+
+        fun isOf(tag: CastTag) = itemId == tag.itemId && extraId == tag.extraId
+    }
+
+    /** Whether the server tells the person's devices of each other. */
+    private fun devices(): Boolean = container?.serverReach?.features?.value?.devices == true
+
+    /** Reads what next, previous, skip and the tracks' names need, once, as
+     *  the title is first seen on the TV. */
+    private fun lookUp(tag: CastTag) {
+        if (!devices() || found?.isOf(tag) == true) return
+        val c = container ?: return
+        val of = Found(tag.itemId, tag.extraId)
+        found = of
+        scope.launch(callsOf(activeAccountId)) {
+            of.masterUrl = Tv.contentUrl()
+            of.master = of.masterUrl?.let { fetchMaster(it) as? MasterFetch.Answered }
+                ?.takeIf { it.status in 200..299 }?.body?.let(::parseHlsMaster)
+            // An extra has its master alone.
+            if (tag.extraId != null) {
+                of.title = CastTitle(null, null, emptyList())
+            } else {
+                val info = orNothing { c.chinoApi.playInfo(tag.itemId, caps = RECEIVER_CAPS) }
+                of.sidecars = orNothing { sidecarsOf(c, tag.itemId, info) }.orEmpty()
+                val segments = orNothing { c.chinoApi.itemSegments(tag.itemId).segments }.orEmpty()
+                val series = orNothing { c.chinoApi.getItem(tag.itemId) }?.parentId
+                val episodes = series?.let { orNothing { c.chinoApi.seriesEpisodes(it).seasons.flatMap { s -> s.episodes } } }.orEmpty()
+                val at = episodes.indexOfFirst { it.id == tag.itemId }
+                of.title = CastTitle(
+                    previousId = if (at > 0) episodes[at - 1].id else null,
+                    nextId = if (at >= 0) episodes.getOrNull(at + 1)?.id else null,
+                    segments = segments,
+                )
+            }
+            tellSession()
+        }
+    }
+
+    private suspend fun <T> orNothing(call: suspend () -> T): T? = try {
+        call()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    /** The title's subtitles as the TV gets them: the server's, and a file's
+     *  own of a title that isn't packaged. The links are signed as it loads. */
+    private suspend fun sidecarsOf(c: AppContainer, itemId: String, info: PlayInfo?): List<SidecarSubtitle> {
+        val base = c.config.apiBaseUrl.trimEnd('/')
+        val listed = sidecarsOnTheServer(base, c.chinoApi.itemSubtitles(itemId).subtitles)
+        if (info == null || info.mode.equals("packaged", ignoreCase = true)) return listed
+        return listed + embeddedSidecars(itemId, info.subtitleTracks, base, "")
+    }
+
+    /** [itemId] as the phone casts a title from its head ([load]). */
+    private suspend fun inputOf(c: AppContainer, itemId: String): CastMediaInput {
+        val base = c.config.apiBaseUrl.trimEnd('/')
+        val item = c.chinoApi.getItem(itemId)
+        val info = orNothing { c.chinoApi.playInfo(itemId, caps = RECEIVER_CAPS) }
+        val settings = c.playSettings(PlayChoice())
+        val start = castAtOpening(0L, settings, PlayChoice().firstAudio(info?.audioTracks.orEmpty()), fromStart = true)
+        return CastMediaInput(
+            apiBase = base,
+            itemId = itemId,
+            phoneMasterUrl = buildMasterUrl(base, itemId, "", AUTO_QUALITY, RECEIVER_CAPS),
+            item = item,
+            seriesTitle = item.parentId?.let { orNothing { c.chinoApi.getItem(it).title } },
+            durationMs = info?.durationMs ?: item.durationMs,
+            startMs = start.startMs,
+            autoplay = start.playing,
+            sidecars = orNothing { sidecarsOf(c, itemId, info) }.orEmpty(),
+            audioLang = start.audioLang,
+            audioPref = settings.preferredAudioLang,
+            subtitleStart = start.subtitle,
+            writesProgress = true,
+            restart = start.restart,
+        )
+    }
+
+    private fun seenTracks(tag: CastTag): CastTracksSeen {
+        val of = found?.takeIf { it.isOf(tag) }
+        return CastTracksSeen(tvTracks(), Tv.activeTrackIds(), of?.master, of?.masterUrl, of?.sidecars.orEmpty())
+    }
+
+    /** What the TV is meant to do with what it plays: play or wait. */
+    private fun meantOf(status: RemoteMediaStatus): Boolean? = intent?.takeIf { it.first == status.tag?.load }?.second
+
+    private fun showsOf(status: RemoteMediaStatus, tag: CastTag): PlayerShows {
+        val tv = connectedSession()
+        val title = found?.takeIf { it.isOf(tag) }?.title
+        return castShows(
+            seenTracks(tag),
+            loading = status.state == RemotePlayerState.Loading ||
+                (status.state == RemotePlayerState.Buffering && meantOf(status) != false),
+            durationMs = status.durationMs,
+            rate = client()?.mediaStatus?.playbackRate,
+            volume = tv?.let { runCatching { it.volume }.getOrNull() },
+            muted = tv?.let { runCatching { it.isMute }.getOrNull() },
+            part = title?.let { Shown(skippableSegmentAt(it.segments, status.positionMs)?.kind?.lowercase()) },
+        )
+    }
+
+    /** What the TV plays, told to the cast's session: its next beat says it,
+     *  at once where something changed. */
+    private fun tellSession(status: RemoteMediaStatus? = bridge.playback?.status()) {
+        if (status == null) return
+        val tag = status.tag?.takeIf { it.owner == writer.value?.owner } ?: return
+        val on = status.state == RemotePlayerState.Playing || status.state == RemotePlayerState.Paused ||
+            status.state == RemotePlayerState.Buffering
+        if (!on) return
+        play.seen(
+            tag.itemId,
+            tag.extraId,
+            paused = meantOf(status) == false,
+            positionSec = (status.positionMs / 1000L).toInt(),
+            shows = if (devices()) showsOf(status, tag) else null,
+        )
+    }
+
+    /** The TV's level was turned, on the TV or by the phone's keys. */
+    private val volumeListener = object : Cast.Listener() {
+        override fun onVolumeChanged() = tellSession()
+    }
+
+    /** Waits for the TV to answer a command; false where it says no. */
+    private suspend fun answeredBy(send: (RemoteMediaClient) -> PendingResult<RemoteMediaClient.MediaChannelResult>): Boolean {
+        val c = client() ?: return false
+        return suspendCancellableCoroutine { cont ->
+            try {
+                send(c).setResultCallback { if (cont.isActive) cont.resume(it.status.isSuccess) }
+            } catch (e: RuntimeException) {
+                cont.resume(false)
+            }
+        }
+    }
+
+    /** Turns the TV's level and waits until it says so; true at once where it
+     *  stands there already. */
+    private suspend fun turned(tv: CastSession, there: () -> Boolean, turn: () -> Unit): Boolean {
+        if (runCatching(there).getOrDefault(false)) return true
+        var listener: Cast.Listener? = null
+        return try {
+            suspendCancellableCoroutine { cont ->
+                val heard = object : Cast.Listener() {
+                    override fun onVolumeChanged() {
+                        if (cont.isActive) cont.resume(true)
+                    }
+                }
+                listener = heard
+                try {
+                    tv.addCastListener(heard)
+                    turn()
+                } catch (e: Exception) {
+                    if (cont.isActive) cont.resume(false)
+                }
+            }
+        } finally {
+            listener?.let { runCatching { tv.removeCastListener(it) } }
+        }
+    }
+
+    /** Where the asks for the cast go. */
+    private val castAsked by lazy { CastAsked(controls, ::sinceBootMillis) }
+
+    /** The cast as another device's asks work it: the commands the phone's own
+     *  controls send the TV. */
+    private val controls = object : CastControls {
+        // A TV that doesn't answer can't be asked to stop either.
+        override fun casting(): Boolean =
+            !cut && connectedSession() != null && (oursOnTv || pending != null || opening?.isActive == true)
+
+        override fun now(): CastNow? {
+            if (cut || connectedSession() == null) return null
+            val status = bridge.playback?.status() ?: return null
+            val tag = status.tag?.takeIf { it.owner == writer.value?.owner } ?: return null
+            val ended = status.state == RemotePlayerState.Idle && status.idleReason == RemoteIdleReason.Finished
+            val state = when (status.state) {
+                RemotePlayerState.Playing -> "playing"
+                RemotePlayerState.Paused -> "paused"
+                RemotePlayerState.Loading -> "loading"
+                RemotePlayerState.Buffering -> if (meantOf(status) == false) "paused" else "loading"
+                else -> if (ended) "paused" else return null
+            }
+            return CastNow(tag.itemId, tag.extraId, state, ended, status.positionMs, status.durationMs.takeIf { it > 0 })
+        }
+
+        override fun title(itemId: String): CastTitle? = found?.takeIf { it.itemId == itemId }?.title
+
+        override suspend fun play() = answeredBy { it.play() }
+
+        override suspend fun pause() = answeredBy { it.pause() }
+
+        override suspend fun seek(ms: Long) = answeredBy { it.seek(MediaSeekOptions.Builder().setPosition(ms).build()) }
+
+        override fun audio(track: String): List<Long>? {
+            val tag = bridge.playback?.status()?.tag ?: return null
+            return castAudioIds(seenTracks(tag), track)
+        }
+
+        override fun subtitles(track: String?): List<Long>? {
+            val tag = bridge.playback?.status()?.tag ?: return null
+            return castSubtitleIds(seenTracks(tag), track)
+        }
+
+        override suspend fun tracks(ids: List<Long>): Boolean = Tv.setActiveTracks(ids)
+
+        override suspend fun volume(level: Int?, muted: Boolean?): Boolean {
+            val tv = connectedSession() ?: return false
+            if (level != null) {
+                val to = level / 100.0
+                if (!turned(tv, { abs(tv.volume - to) < VOLUME_STEP }) { tv.volume = to }) return false
+            }
+            if (muted != null && !turned(tv, { tv.isMute == muted }) { tv.isMute = muted }) return false
+            return true
+        }
+
+        override fun stop() {
+            opening?.cancel()
+            loader.giveUp()
+            pending?.result?.complete(CastAnswer.Ended)
+            stopCasting()
+        }
+
+        override fun load(itemId: String) {
+            val c = container ?: return
+            opening?.cancel()
+            opening = scope.launch(callsOf(activeAccountId)) {
+                val input = orNothing { inputOf(c, itemId) } ?: return@launch
+                this@ChinoCast.load(input)
+            }
+        }
+    }
+
     /** The TV, as the loader drives it: the session's RemoteMediaClient. */
     private object Tv : CastTv {
         override val device: String? get() = _state.value.device
@@ -1053,6 +1334,9 @@ internal object ChinoCast {
 
     /** How long the TV may take to switch its tracks. */
     private const val TRACKS_TIMEOUT_MS = 10_000L
+
+    /** Two levels of the TV this close are one. */
+    private const val VOLUME_STEP = 0.005
 
     /** The phone's fetch of the TV's master: to reach the server, and in all. */
     private const val MASTER_CONNECT_TIMEOUT_MS = 10_000L

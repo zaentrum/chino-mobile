@@ -9,6 +9,7 @@ import cloud.nalet.chino.mobile.data.play.PlayDevice
 import cloud.nalet.chino.mobile.data.play.PlayOpenings
 import cloud.nalet.chino.mobile.data.play.PlaySession
 import cloud.nalet.chino.mobile.data.play.PlaySessionPort
+import cloud.nalet.chino.mobile.data.play.PlayerShows
 import cloud.nalet.chino.mobile.data.play.SessionsKeptInMemory
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -42,6 +43,7 @@ class CastPlayTest {
         }
 
         override suspend fun beat(id: String, body: PlayBeat) {
+            beats += body
             calls += "beat $id ${body.itemId} ${body.state} ${body.positionSec}"
             beatRefused?.let { throw it }
         }
@@ -52,6 +54,10 @@ class CastPlayTest {
     }
 
     private val openings = PlayOpenings()
+    private val beats = mutableListOf<PlayBeat>()
+
+    /** Whether the server has devices. */
+    private var devices = false
 
     private val server = SessionsKeptInMemory()
 
@@ -63,7 +69,7 @@ class CastPlayTest {
         fun session(itemId: String, extraId: String?, screen: String, takesOver: Boolean, was: SessionState.Open? = null) =
             PlaySession(
                 port, "play", { PlayDevice("d/cast", screen, "tv") }, "c", backgroundScope, openings,
-                { testScheduler.currentTime }, itemId, extraId, server, takesOver, was = was,
+                { testScheduler.currentTime }, itemId, extraId, server, takesOver, was = was, tellsMore = { devices },
             )
         val cast = CastPlay(
             open = { itemId, extraId, screen, takesOver -> session(itemId, extraId, screen, takesOver) },
@@ -367,6 +373,25 @@ class CastPlayTest {
 
         assertEquals("end s1", calls.last())
         assertNull(cast.session.value)
+    }
+
+    @Test
+    fun withDevicesTheBeatSaysWhatTheTvShowsAlsoBetweenItsStatuses() = runTest {
+        devices = true
+        val cast = cast()
+        cast.pass(viewer(), "TV")
+        cast.seen("m1", null, paused = false, positionSec = 90, shows = PlayerShows(durationSec = 2483, audio = "a1", volume = 40, muted = false))
+        runCurrent()
+        assertEquals(listOf("a1" to 40), beats.map { it.audio to it.volume })
+
+        // A tick says where the TV is, and the rest as before.
+        cast.at(200)
+        runCurrent()
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(200, beats.last().positionSec)
+        assertEquals("a1" to 40, beats.last().audio to beats.last().volume)
+        assertEquals(2483, beats.last().durationSec)
     }
 
     @Test

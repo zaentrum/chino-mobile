@@ -91,6 +91,9 @@ data class DeviceAsked(
     val muted: Boolean? = null,
     /** Whether the ask names a track at all: it may name none, by null. */
     @Transient val trackSaid: Boolean = false,
+    /** [until] by this device's clock, set as the ask's turn comes: what is
+     *  cast may be waited for no longer. */
+    @Transient val endsAtMs: Long? = null,
 ) {
     /** Whether the ask still holds at [nowMs] of this device's clock, the
      *  server's being [offsetMs] ahead of it. Where it doesn't say until

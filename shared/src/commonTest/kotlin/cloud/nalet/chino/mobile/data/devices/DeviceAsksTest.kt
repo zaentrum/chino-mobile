@@ -54,6 +54,21 @@ class DeviceAsksTest {
     }
 
     @Test
+    fun anAskIsGivenItsEndOnThisDevicesClock() = runTest {
+        val server = StandInServer(this)
+        val ends = mutableListOf<Long?>()
+        val phone = Phone(this, server) { ask, _, _ ->
+            ends += ask.endsAtMs
+            null
+        }
+        phone.open()
+        phone.last.hello(arrived = ARRIVED)
+        val at = testScheduler.currentTime
+        phone.last.ask(askData(until = ARRIVED + 4_000))
+        assertEquals(listOf<Long?>(BOOT + at + 4_000), ends)
+    }
+
+    @Test
     fun aRefusalSaysItsReason() = asks { asks ->
         asks.greet()
         asks.phone.last.ask(askData("start"))
