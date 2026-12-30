@@ -40,9 +40,44 @@ internal fun stateWord(row: DeviceRow): String? {
 /** The bar's line under the title: "playing on Living Room TV". */
 internal fun barLine(row: DeviceRow): String {
     val state = stateWord(row) ?: return deviceName(row.name)
-    val joint = if (row.connected) "on" else "to"
-    return "$state $joint ${deviceName(row.name)}"
+    return line(state, row.connected, row.name)
 }
+
+/** What a device does and where, as the full controls say it under the title,
+ *  in the bar's words. [state]: the device's `playing`, `paused` or
+ *  `loading`. */
+internal fun whereLine(state: String?, connected: Boolean, name: String): String {
+    val word = when {
+        !connected -> NO_CONNECTION
+        state == "playing" -> PLAYING
+        state == "paused" -> PAUSED
+        else -> LOADING
+    }
+    return line(word, connected, name)
+}
+
+private fun line(state: String, connected: Boolean, name: String): String {
+    val joint = if (connected) "on" else "to"
+    return "$state $joint ${deviceName(name)}"
+}
+
+/* The full controls' buttons, for a screen reader, beside [PLAY], [PAUSE],
+ * [DEVICES] and the sheet's [cloud.nalet.chino.mobile.ui.auth.CLOSE]. */
+internal const val PREVIOUS_EPISODE = "previous episode"
+internal const val BACK_10 = "back 10 seconds"
+internal const val FORWARD_10 = "forward 10 seconds"
+internal const val NEXT_EPISODE = "next episode"
+internal const val SKIP_INTRO = "skip intro"
+internal const val SKIP_RECAP = "skip recap"
+internal const val AUDIO_AND_SUBTITLES = "audio and subtitles"
+internal const val VOLUME = "volume"
+internal const val STOP = "stop"
+
+/* The panel of tracks, in the player's words. */
+internal const val AUDIO_HEADING = "audio"
+internal const val SUBTITLES_HEADING = "subtitles"
+internal const val SUBTITLES_NONE = "off"
+internal const val MORE_LANGUAGES = "more languages"
 
 /** What the bar says of a press that did not do what it asked. */
 internal fun noticeSentence(notice: DeviceNotice): String {
