@@ -108,9 +108,8 @@ class DevicesDrawnTest {
         val ask = served.asks.single()
         assertTrue(ask.startsWith("/api/v1/me/devices/$TV/ask "), ask)
         assertTrue("\"do\":\"pause\"" in ask, ask)
-        // A tap on the bar beside its buttons opens nothing for another device
-        // (the full controls are 14.C21).
-        assertEquals(0, count(hasText(barLine) and hasClickAction()))
+        // And the bar's device is one to open the full controls of.
+        assertEquals(1, count(hasText(barLine) and hasClickAction()))
         // And says what may be asked of this one.
         val can = "\"can\":[\"play\",\"pause\",\"seek\",\"back\",\"forward\",\"skip\",\"next\",\"previous\",\"audio\",\"subtitles\",\"volume\",\"stop\"]"
         assertTrue(can in served.connects.single(), served.connects.single())

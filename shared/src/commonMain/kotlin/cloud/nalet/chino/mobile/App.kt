@@ -23,10 +23,13 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import cloud.nalet.chino.mobile.ui.devices.CloseControlsWhere
 import cloud.nalet.chino.mobile.ui.devices.DevicesConnection
 import cloud.nalet.chino.mobile.ui.devices.DevicesList
 import cloud.nalet.chino.mobile.ui.devices.FootBar
+import cloud.nalet.chino.mobile.ui.devices.RemoteControlsOverlay
 import cloud.nalet.chino.mobile.ui.devices.closeDeviceList
+import cloud.nalet.chino.mobile.ui.devices.deviceControlsOpen
 import cloud.nalet.chino.mobile.ui.devices.deviceListOpen
 import cloud.nalet.chino.mobile.ui.devices.devicesBarThere
 import cloud.nalet.chino.mobile.data.AppContainer
@@ -234,7 +237,10 @@ fun App(
                                 // over it keeps no room of its own for the
                                 // system's navigation bar.
                                 val barThere = !ownBar && devicesBarThere()
-                                val covered = !ownBar && deviceListOpen()
+                                // Under the full controls, or under the list,
+                                // a screen reader reads nothing.
+                                val covered = !ownBar && deviceListOpen() || deviceControlsOpen()
+                                CloseControlsWhere(playsHere = top is PlayerScreen)
                                 Box(modifier = Modifier.fillMaxSize()) {
                                     Column(modifier = Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
                                         val room = if (barThere) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier
@@ -242,6 +248,9 @@ fun App(
                                         if (!ownBar) FootBar(padNavigationBar = true)
                                     }
                                     if (!ownBar) DevicesList(padNavigationBar = true)
+                                    // The full controls, over whichever page
+                                    // has the bar (14.C21).
+                                    if (top !is PlayerScreen) RemoteControlsOverlay()
                                 }
                             }
                         }

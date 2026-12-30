@@ -1,10 +1,17 @@
 package cloud.nalet.chino.mobile.ui.devices
 
 import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import cloud.nalet.chino.mobile.App
 import cloud.nalet.chino.mobile.AppConfig
@@ -67,6 +74,12 @@ internal class ServedApp(private val app: Application) {
     /** An ask is answered once this opens; null answers it at once. */
     @Volatile var askHeld: CountDownLatch? = null
     @Volatile var configCode = 200
+    /** What the server answers to any other path; null: not found. */
+    @Volatile var more: (path: String) -> MockResponse? = { null }
+    /** The window as it is on a phone turned on its side. */
+    var turned by mutableStateOf(false)
+    /** The app laid out from right to left. */
+    var rightToLeft = false
 
     /** The bodies of the connections asked for, and the asks. */
     val connects = CopyOnWriteArrayList<String>()
@@ -90,7 +103,7 @@ internal class ServedApp(private val app: Application) {
                         askHeld?.await(30, TimeUnit.SECONDS)
                         MockResponse().setResponseCode(askCode).setBody("{}")
                     }
-                    else -> MockResponse().setResponseCode(404)
+                    else -> more(path) ?: MockResponse().setResponseCode(404)
                 }
             }
         }
@@ -147,7 +160,12 @@ internal class ServedApp(private val app: Application) {
         }
         opened = c
         drawn = c
-        compose.setContent { drawn?.let { App(it, NoSignIn) } }
+        compose.setContent {
+            val direction = if (rightToLeft) LayoutDirection.Rtl else LocalLayoutDirection.current
+            CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                Box(if (turned) Modifier.requiredSize(780.dp, 360.dp) else Modifier) { drawn?.let { App(it, NoSignIn) } }
+            }
+        }
         return c
     }
 

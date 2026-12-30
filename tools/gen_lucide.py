@@ -34,6 +34,8 @@ ICONS = {
  "FastForward":"fast-forward","Rewind":"rewind",
  # A person's own devices: the bar's button and each row's kind.
  "MonitorSmartphone":"monitor-smartphone","Smartphone":"smartphone","Tablet":"tablet","Laptop":"laptop",
+ # The full controls' stop.
+ "Square":"square",
 }
 BASE="https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/{}.svg"
 

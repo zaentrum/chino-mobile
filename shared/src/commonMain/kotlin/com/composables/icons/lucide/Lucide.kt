@@ -341,3 +341,7 @@ public val Lucide.FastForward: ImageVector
 private var _rewind: ImageVector? = null
 public val Lucide.Rewind: ImageVector
     get() = _rewind ?: lucide("Rewind", listOf("M12 6a2 2 0 0 0-3.414-1.414l-6 6a2 2 0 0 0 0 2.828l6 6A2 2 0 0 0 12 18z", "M22 6a2 2 0 0 0-3.414-1.414l-6 6a2 2 0 0 0 0 2.828l6 6A2 2 0 0 0 22 18z")).also { _rewind = it }
+
+private var _square: ImageVector? = null
+public val Lucide.Square: ImageVector
+    get() = _square ?: lucide("Square", listOf("M5,3 h14 a2,2 0 0 1 2,2 v14 a2,2 0 0 1 -2,2 h-14 a2,2 0 0 1 -2,-2 v-14 a2,2 0 0 1 2,-2 Z")).also { _square = it }

@@ -151,6 +151,15 @@ internal fun closeDeviceList(): () -> Unit {
     return container.deviceBar::closeList
 }
 
+/** The controls close as this app plays something itself - its player or zap
+ *  shows ([playsHere]). */
+@Composable
+internal fun CloseControlsWhere(playsHere: Boolean) {
+    if (!devicesShown()) return
+    val container = LocalAppContainer.current
+    LaunchedEffect(playsHere) { if (playsHere) container.deviceBar.closeControls() }
+}
+
 /**
  * The bar's place at the foot of a page, part of its layout, so that no row
  * lies under it: where the server has devices, what one of them plays - this
@@ -184,9 +193,9 @@ internal fun FootBar(padNavigationBar: Boolean, onZap: Boolean = false) {
                 pressing = state.pressing,
                 onDevices = container.deviceBar::openList,
                 onPress = { container.deviceBar.press(row) },
-                // The full controls: Google's, for this phone's cast (14.C21
-                // has them for the others).
-                onOpen = if (row.key == CAST_ROW) ({ container.openCastControls() }) else null,
+                // The full controls: the device's, and Google's for this
+                // phone's cast.
+                onOpen = { if (row.key == CAST_ROW) container.openCastControls() else container.deviceBar.openControls(row.key) },
                 padNavigationBar = padNavigationBar,
             )
         }
@@ -202,7 +211,7 @@ private fun DevicesBar(
     pressing: Boolean,
     onDevices: () -> Unit,
     onPress: () -> Unit,
-    onOpen: (() -> Unit)?,
+    onOpen: () -> Unit,
     padNavigationBar: Boolean,
 ) {
     val playing = row.playing ?: return
@@ -224,7 +233,7 @@ private fun DevicesBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
+                .clickable(onClick = onOpen)
                 .heightIn(min = BAR_HEIGHT),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -239,9 +248,8 @@ private fun DevicesBar(
                     fitInitials = true,
                 )
             }
-            // Read as one: where the bar opens something, as that button.
-            val read = if (onOpen == null) Modifier.semantics(mergeDescendants = true) {} else Modifier
-            Column(modifier = Modifier.weight(1f).then(read).padding(horizontal = 12.dp, vertical = 6.dp)) {
+            // Read as one, with the bar: the button that opens the controls.
+            Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp)) {
                 playing.title?.let {
                     Text(text = it, color = ChinoFg, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -292,11 +300,12 @@ private fun BarButton(name: String, onClick: () -> Unit, enabled: Boolean = true
  * starting are 14.C25). Nothing while it is closed.
  */
 @Composable
-internal fun DevicesList(padNavigationBar: Boolean) {
+internal fun DevicesList(padNavigationBar: Boolean, overControls: Boolean = false) {
     if (!devicesShown()) return
     val container = LocalAppContainer.current
     val state by container.deviceBar.state.collectAsState()
-    if (!state.listOpen) return
+    // Over the open controls the list is theirs, not the page's.
+    if (!state.listOpen || !overControls && deviceControlsOpen()) return
     val close = container.deviceBar::closeList
     SystemBackHandler(enabled = true, onBack = close)
     val inset = if (padNavigationBar) Modifier.windowInsetsPadding(WindowInsets.navigationBars) else Modifier
@@ -350,7 +359,7 @@ internal fun DevicesList(padNavigationBar: Boolean) {
                     stateWidth = stateWidth,
                 )
                 state.rows.forEach { row ->
-                    val inBar = row.key == state.bar?.key
+                    val inBar = row.key == state.marked
                     // The bar's row moves up as the bar turns: a tap begun on
                     // a row chooses no other.
                     key(row.key) {
