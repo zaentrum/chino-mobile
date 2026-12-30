@@ -25,6 +25,7 @@ import cloud.nalet.chino.mobile.data.auth.SignInResult
 import cloud.nalet.chino.mobile.drawnComposeRule
 import cloud.nalet.chino.mobile.ui.components.TOAST_MS
 import cloud.nalet.chino.mobile.ui.components.ToastHost
+import cloud.nalet.chino.mobile.waitUntilIdle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -122,20 +123,24 @@ class StartOverWhenAccountDeletedTest {
         compose.mainClock.autoAdvance = false
     }
 
-    /** [accountId] answered deleted, off the main thread as the client does. */
+    /** [accountId] answered deleted, off the main thread as the client does.
+     *  Returns once the phone has signed it out, however long a machine takes
+     *  to write that: the screens' clock stands meanwhile. */
     private fun AppContainer.answeredDeleted(accountId: String) {
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { signOutDeleted(accountId, startOver = true) }
+        val signingOut = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { signOutDeleted(accountId, startOver = true) }
+        compose.waitUntilIdle(10_000) { signingOut.isCompleted }
     }
 
     private fun toastShown() = compose.onAllNodesWithText(ACCOUNT_DELETED_TOAST).fetchSemanticsNodes().isNotEmpty()
 
-    /** Moves the clock a frame at a time until [done], in under a second of it. */
+    /** Moves the clock a frame at a time until [done], in under a second of it.
+     *  Nothing but the screens is left to happen, so each frame's turn of the
+     *  main thread is all the time it takes. */
     private fun framesUntil(what: String, done: () -> Boolean) {
         repeat(60) {
             compose.mainClock.advanceTimeByFrame()
             compose.waitForIdle()
             if (done()) return
-            Thread.sleep(20)
         }
         throw AssertionError("not $what: on ${navigator.lastItem}")
     }
