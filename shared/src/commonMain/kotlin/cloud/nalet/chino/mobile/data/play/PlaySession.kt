@@ -5,6 +5,10 @@ import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.auth.streamTokenOf
 import cloud.nalet.chino.mobile.data.auth.withStreamToken
 import kotlin.concurrent.Volatile
+import kotlin.math.abs
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -43,8 +47,48 @@ internal const val PLAY_QUICK_RETRIES = 3
  *  row, and the player plays without one for a while. */
 internal const val PLAY_SHORT_LIVED_MS = 10_000L
 
-/** What the player says of itself in a beat. */
-data class PlayReport(val paused: Boolean = false, val positionSec: Int? = null, val height: Int? = null)
+/** The shortest time between two beats of changes: two a second at most. */
+internal const val CHANGE_BEAT_GAP_MS = 500L
+
+/** A player is said to load once it has for this long: the moment after a
+ *  seek is none. */
+internal const val LOADING_SAID_MS = 500L
+
+/** A position this far from where it would be by now was moved to. */
+private const val MOVED_SEC = 2.0
+
+/** A track's or a part's name as a server takes it: one of another form makes
+ *  it refuse the whole beat. */
+private val BEAT_NAME = Regex("[A-Za-z0-9._:/-]{1,64}")
+
+/** What the player says of itself in a beat. [shows]: what the person's other
+ *  devices are shown besides; null where the player shows them nothing
+ *  (Zap, a cast that says nothing of it). */
+data class PlayReport(
+    val paused: Boolean = false,
+    val positionSec: Int? = null,
+    val height: Int? = null,
+    val shows: PlayerShows? = null,
+)
+
+/** A name as a beat says it: [name], or none. */
+data class Shown(val name: String?)
+
+/** What a server with devices is told of a player besides. Null: not known,
+ *  and not said - a track that is on and has no name too. */
+data class PlayerShows(
+    val loading: Boolean = false,
+    val durationSec: Int? = null,
+    val rate: Double? = null,
+    val audio: String? = null,
+    /** The subtitle on, or none. */
+    val subtitle: Shown? = null,
+    /** 0 to 100, and whether it is mute: the player's own. */
+    val volume: Int? = null,
+    val muted: Boolean? = null,
+    /** The part on screen that can be skipped, or none. */
+    val part: Shown? = null,
+)
 
 /** Where a play session stands. */
 sealed interface SessionState {
@@ -134,6 +178,9 @@ class PlaySession internal constructor(
     /** It was opened before the app was started again, as this: taken up and
      *  beaten, not opened. */
     private val was: SessionState.Open? = null,
+    /** The server has devices: beats say what the others are shown, and one
+     *  goes at every change of it. An older server takes none of it. */
+    private val tellsMore: () -> Boolean = { false },
 ) {
     private val _state = MutableStateFlow<SessionState>(was ?: SessionState.Opening)
     val state: StateFlow<SessionState> = _state.asStateFlow()
@@ -148,6 +195,27 @@ class PlaySession internal constructor(
 
     @Volatile
     private var reported = PlayReport()
+
+    @Volatile
+    private var reportedAtMs = 0L
+
+    /** Since when the player says it loads. */
+    @Volatile
+    private var loadingSinceMs: Long? = null
+
+    /** The player moved since the last beat. */
+    @Volatile
+    private var moved = false
+
+    /** What the last beat sent said, but for where it stood: what a change is
+     *  measured against. */
+    @Volatile
+    private var told: PlayBeat? = null
+
+    @Volatile
+    private var lastBeatAtMs: Long? = null
+
+    private val changed = Channel<Unit>(Channel.CONFLATED)
 
     /** Its player has said what it does, at least once. */
     @Volatile
@@ -206,9 +274,69 @@ class PlaySession internal constructor(
         if (was != null) beat()
         while (true) {
             if (withTimeoutOrNull(waitMs) { rescheduled.receive() } != null) continue
-            // A player in the background that plays nothing is not heard from.
-            if (!away || plays) heard()
+            // A player in the background that plays nothing is not heard from,
+            // but for a change that got no answer, tried again a few times.
+            if (!away || plays || (failedBeats in 1..PLAY_QUICK_RETRIES && tells())) heard()
         }
+    }
+
+    /** The beats of changes: the first at once, then two a second at most,
+     *  and the last of them always. */
+    private val telling: Job = scope.launch {
+        for (signal in changed) {
+            lastBeatAtMs?.let { at ->
+                val wait = at + CHANGE_BEAT_GAP_MS - now()
+                if (wait > 0) delay(wait)
+            }
+            if (unsaid()) beat()
+        }
+    }
+
+    /** Whether beats say what the other devices are shown. */
+    private fun tells(): Boolean = reported.shows != null && tellsMore()
+
+    /** Whether something changed that no beat has said. */
+    private fun unsaid(): Boolean = tells() && !closed && !parked && _state.value is SessionState.Open &&
+        (moved || beatOf(title.value, reported).changes() != told)
+
+    private fun PlayBeat.changes(): PlayBeat = copy(positionSec = null, height = null)
+
+    /** The beat of [report] of [playing]: what an older server takes, and for
+     *  one with devices what the others are shown. */
+    private fun beatOf(playing: Title, report: PlayReport): PlayBeat {
+        val more = report.shows?.takeIf { tellsMore() }
+        val loading = more?.loading == true && loadingSinceMs?.let { now() - it >= LOADING_SAID_MS } == true
+        return PlayBeat(
+            state = when {
+                report.paused -> "paused"
+                loading -> "loading"
+                else -> "playing"
+            },
+            itemId = playing.itemId,
+            extraId = playing.extraId,
+            positionSec = report.positionSec,
+            height = report.height,
+            durationSec = more?.durationSec?.takeIf { it > 0 },
+            rate = more?.rate?.takeIf { it > 0 && it <= 16 },
+            audio = more?.audio?.takeIf { BEAT_NAME.matches(it) },
+            subtitle = more?.subtitle?.let(::said),
+            volume = more?.volume?.coerceIn(0, 100),
+            muted = more?.muted,
+            part = more?.part?.let(::said),
+        )
+    }
+
+    private fun said(shown: Shown): JsonElement? =
+        if (shown.name == null) JsonNull else shown.name.takeIf { BEAT_NAME.matches(it) }?.let(::JsonPrimitive)
+
+    /** Whether the player went elsewhere between [before] and [after], rather
+     *  than playing there in [tookMs]. */
+    private fun movedBetween(before: PlayReport, after: PlayReport, tookMs: Long): Boolean {
+        val from = before.positionSec ?: return false
+        val to = after.positionSec ?: return false
+        val shows = before.shows ?: return false
+        val ran = if (before.paused || shows.loading) 0.0 else tookMs / 1000.0 * (shows.rate ?: 1.0)
+        return abs(to - from - ran) > MOVED_SEC
     }
 
     /** Under [lock]: the session that was there counts as this process's
@@ -263,11 +391,21 @@ class PlaySession internal constructor(
      *  opening, and through the limit until a stream is stopped. */
     suspend fun settled(): SessionState = state.first { it != SessionState.Opening && it !is SessionState.Busy }
 
-    /** What the player plays now; the next beat says it. */
+    /** What the player plays now; a change of what the other devices are
+     *  shown goes at once, else the next beat says it. */
     fun report(report: PlayReport) {
         val rested = !plays
+        val atMs = now()
+        if (report.shows?.loading == true) {
+            if (loadingSinceMs == null) loadingSinceMs = atMs
+        } else {
+            loadingSinceMs = null
+        }
+        if (movedBetween(reported, report, atMs - reportedAtMs)) moved = true
         reported = report
+        reportedAtMs = atMs
         heardOf = true
+        if (unsaid()) changed.trySend(Unit)
         if (report.paused) return
         if (parked) {
             scope.launch { takeBack() }
@@ -290,6 +428,8 @@ class PlaySession internal constructor(
         if (title.value == next) return
         title.value = next
         reported = PlayReport(paused = reported.paused)
+        loadingSinceMs = null
+        moved = false
         scope.launch { beat() }
     }
 
@@ -382,6 +522,7 @@ class PlaySession internal constructor(
         return scope.launch {
             lock.withLock {
                 beating.cancel()
+                telling.cancel()
                 val open = _state.value as? SessionState.Open
                 _state.value = SessionState.Closed
                 open?.let { runCatching { inTime { port.end(it.id) } } }
@@ -394,6 +535,7 @@ class PlaySession internal constructor(
     fun drop() {
         closed = true
         beating.cancel()
+        telling.cancel()
         _state.value = SessionState.Closed
     }
 
@@ -441,6 +583,8 @@ class PlaySession internal constructor(
             overtaken = false
             // Left meanwhile: close() ends it, under the same lock.
             _state.value = SessionState.Open(opened.id, opened.stream, now())
+            // What the player said while it opened.
+            changed.trySend(Unit)
             learnt(true)
         }.onFailure { e ->
             val refusal = e as? ApiStatusException
@@ -508,13 +652,10 @@ class PlaySession internal constructor(
             if (closed || parked) return
             val playing = title.value
             val report = reported
-            val body = PlayBeat(
-                state = if (report.paused) "paused" else "playing",
-                itemId = playing.itemId,
-                extraId = playing.extraId,
-                positionSec = report.positionSec,
-                height = report.height,
-            )
+            val body = beatOf(playing, report)
+            moved = false
+            told = body.changes()
+            lastBeatAtMs = now()
             val refusal = runCatching { inTime { port.beat(open.id, body) } }.exceptionOrNull()
             // Left while the beat was out: its answer is of a session that is
             // no longer anyone's, and opens nothing.

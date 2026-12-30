@@ -10,6 +10,8 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -51,6 +53,9 @@ class PlaySessionTest {
 
     private val server = SessionsKeptInMemory()
 
+    /** The server has devices. */
+    private var devices = false
+
     private fun TestScope.session(): PlaySession = PlaySession(
         port = port,
         kind = "play",
@@ -61,7 +66,155 @@ class PlaySessionTest {
         now = { testScheduler.currentTime },
         itemId = "film",
         server = server,
+        tellsMore = { devices },
     ).also { runCurrent() }
+
+    /** What a player shows the other devices, playing [positionSec] in. */
+    private fun shows(
+        positionSec: Int = 10,
+        paused: Boolean = false,
+        loading: Boolean = false,
+        volume: Int = 100,
+        audio: String? = "a0",
+        subtitle: Shown? = Shown(null),
+        part: Shown? = Shown(null),
+    ) = PlayReport(
+        paused = paused,
+        positionSec = positionSec,
+        height = 1080,
+        shows = PlayerShows(loading, 2483, 1.0, audio, subtitle, volume, false, part),
+    )
+
+    private fun TestScope.said(s: PlaySession, report: PlayReport, then: Long = 0) {
+        s.report(report)
+        runCurrent()
+        if (then > 0) after(then)
+    }
+
+    private val none = JsonNull
+
+    @Test
+    fun withDevicesTheFirstBeatGoesAtOnceAndSaysWhatTheOthersAreShown() = runTest {
+        devices = true
+        val s = session()
+        said(s, shows(subtitle = Shown("emb:4"), part = Shown("intro")))
+
+        assertEquals(
+            listOf(
+                "s1" to PlayBeat(
+                    "playing", "film", null, 10, 1080, 2483, 1.0, "a0", JsonPrimitive("emb:4"), 100, false, JsonPrimitive("intro"),
+                ),
+            ),
+            port.beats,
+        )
+    }
+
+    @Test
+    fun aServerWithoutDevicesIsToldNoMoreAndNoSooner() = runTest {
+        val s = session()
+        said(s, shows(volume = 20))
+        said(s, shows(volume = 40, paused = true))
+        assertEquals(0, port.beats.size)
+        after(30_000)
+        assertEquals(listOf("s1" to PlayBeat("paused", "film", null, 10, 1080)), port.beats)
+    }
+
+    @Test
+    fun aPositionThatPlaysOnIsNoChange() = runTest {
+        devices = true
+        val s = session()
+        for (tick in 0..100) said(s, shows(positionSec = 10 + tick / 5), then = 200)
+
+        assertEquals(1, port.beats.size)
+    }
+
+    @Test
+    fun aMoveIsSaidAtOnce() = runTest {
+        devices = true
+        val s = session()
+        said(s, shows(positionSec = 10), then = 1_000)
+        said(s, shows(positionSec = 600))
+
+        assertEquals(listOf(10, 600), port.beats.map { it.second.positionSec })
+    }
+
+    @Test
+    fun changesGoTwoASecondAtMostAndTheLastOfThemAlways() = runTest {
+        devices = true
+        val s = session()
+        // A level dragged for two seconds.
+        for (level in 1..20) said(s, shows(volume = level), then = 100)
+        after(1_000)
+
+        assertEquals(listOf(1, 5, 10, 15, 20), port.beats.map { it.second.volume })
+    }
+
+    @Test
+    fun loadingIsSaidOnceItHasLasted() = runTest {
+        devices = true
+        val s = session()
+        said(s, shows(), then = 1_000)
+        said(s, shows(loading = true), then = 300)
+        said(s, shows(), then = 1_000)
+        assertEquals(listOf("playing"), port.beats.map { it.second.state })
+
+        said(s, shows(loading = true), then = 499)
+        said(s, shows(loading = true), then = 1)
+        assertEquals(listOf("playing"), port.beats.map { it.second.state })
+        said(s, shows(loading = true))
+        assertEquals(listOf("playing", "loading"), port.beats.map { it.second.state })
+    }
+
+    @Test
+    fun aPauseAndATrackAreEachAChange() = runTest {
+        devices = true
+        val s = session()
+        said(s, shows(), then = 1_000)
+        said(s, shows(paused = true), then = 1_000)
+        said(s, shows(paused = true, audio = "a1"), then = 1_000)
+
+        assertEquals(listOf("playing" to "a0", "paused" to "a0", "paused" to "a1"), port.beats.map { it.second.state to it.second.audio })
+    }
+
+    @Test
+    fun whatIsNotKnownIsLeftOutAndNoneIsSaid() = runTest {
+        devices = true
+        val s = session()
+        said(s, shows(audio = null, subtitle = null), then = 1_000)
+        said(s, shows(audio = "two words", subtitle = Shown("Deutsch (CC)")), then = 1_000)
+        said(s, shows(audio = "audio/1", subtitle = Shown(null)))
+
+        val beats = port.beats.map { it.second }
+        assertEquals(listOf(null, "audio/1"), beats.map { it.audio })
+        assertEquals(listOf(null, none), beats.map { it.subtitle })
+        assertEquals(listOf(none, none), beats.map { it.part })
+    }
+
+    @Test
+    fun aPlayerThatShowsNothingBeatsAsItDid() = runTest {
+        devices = true
+        val s = session()
+        said(s, PlayReport(positionSec = 10))
+        said(s, PlayReport(paused = true, positionSec = 900))
+        assertEquals(0, port.beats.size)
+    }
+
+    @Test
+    fun aChangeThatGotNoAnswerIsSentAgainAlsoPausedInTheBackground() = runTest {
+        devices = true
+        val s = session()
+        said(s, shows(), then = 1_000)
+        s.away(true)
+        port.onBeat = { throw RuntimeException("no answer") }
+        said(s, shows(paused = true))
+        assertEquals(2, port.beats.size)
+        port.onBeat = {}
+        after(5_000)
+        assertEquals("paused", port.beats.last().second.state)
+        assertEquals(3, port.beats.size)
+        after(60_000)
+        assertEquals(3, port.beats.size)
+    }
 
     private fun TestScope.after(ms: Long) {
         advanceTimeBy(ms)

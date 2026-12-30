@@ -2,6 +2,7 @@ package cloud.nalet.chino.mobile.data.play
 
 import cloud.nalet.chino.mobile.data.api.ChinoJson
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 
 /*
  * The play session's bodies (specification, portal/people.md, "A play
@@ -33,7 +34,10 @@ data class OpenedPlaySession(
     val beatSeconds: Int = 30,
 )
 
-/** POST /v1/play/sessions/{id}/beat. [state]: "playing" or "paused". */
+/** POST /v1/play/sessions/{id}/beat. [state]: "playing" or "paused", and
+ *  "loading" for a server with devices. A field left out leaves what the
+ *  session said before; [subtitle] and [part] say "none" by an explicit null
+ *  ([JsonNull]). */
 @Serializable
 data class PlayBeat(
     val state: String,
@@ -41,6 +45,13 @@ data class PlayBeat(
     val extraId: String? = null,
     val positionSec: Int? = null,
     val height: Int? = null,
+    val durationSec: Int? = null,
+    val rate: Double? = null,
+    val audio: String? = null,
+    val subtitle: JsonElement? = null,
+    val volume: Int? = null,
+    val muted: Boolean? = null,
+    val part: JsonElement? = null,
 )
 
 /** Another stream of the account, as a refused opening lists it. */

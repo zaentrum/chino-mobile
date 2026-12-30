@@ -25,6 +25,8 @@ class PlaySessions internal constructor(
     private val client: String,
     private val now: () -> Long = { currentTimeMillis() },
     private val server: SessionsKept = SessionsKeptInMemory(),
+    /** The server has devices ([PlaySession]). */
+    private val tellsMore: () -> Boolean = { false },
 ) {
     private val openings = PlayOpenings()
 
@@ -85,6 +87,7 @@ class PlaySessions internal constructor(
             takesOver = takesOver,
             hidden = hidden,
             was = was,
+            tellsMore = tellsMore,
         ).also { session -> made.update { held -> held.filter { it.state.value != SessionState.Closed } + session } }
 }
 

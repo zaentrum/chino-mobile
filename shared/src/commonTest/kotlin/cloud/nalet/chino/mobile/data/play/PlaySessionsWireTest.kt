@@ -12,8 +12,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -69,6 +72,38 @@ class PlaySessionsWireTest {
                 "device":{"id":"0123456789abcdef0123456789abcdef","name":"Pocket","kind":"phone"}}""",
             ),
             sent.json(),
+        )
+    }
+
+    @Test
+    fun aBeatSaysNoneByNullAndLeavesOutWhatIsNotKnown() = runTest {
+        val devices = PlaySessions(
+            api = server.api,
+            scope = scope,
+            accountNow = { signedIn },
+            bearerOf = { "$it-own-token" },
+            installationId = { "0123456789abcdef0123456789abcdef" },
+            screen = { PlayScreenName("Pocket", "phone") },
+            client = "chino-mobile-android",
+            tellsMore = { true },
+        )
+        val session = devices.play("film")
+        session.state.first { it is SessionState.Open }
+        session.report(
+            PlayReport(
+                positionSec = 5,
+                shows = PlayerShows(durationSec = 100, rate = 1.0, audio = "audio/1", subtitle = Shown(null), volume = 80, muted = false),
+            ),
+        )
+        withContext(Dispatchers.Default) { withTimeout(5_000) { while (server.requests.size < 2) delay(10) } }
+
+        assertEquals("POST /api/v1/play/sessions/s1/beat", server.requests.last().line())
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"state":"playing","itemId":"film","positionSec":5,"durationSec":100,"rate":1.0,
+                "audio":"audio/1","subtitle":null,"volume":80,"muted":false}""",
+            ),
+            server.requests.last().json(),
         )
     }
 
