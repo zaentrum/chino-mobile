@@ -51,8 +51,10 @@ private fun pathOf(address: String): String {
 }
 
 /** The rendition among [renditions] that the TV lists as [track], one of
- *  [listed]: the one of its language and name, else the one at its place where
- *  the TV lists as many as the master has. */
+ *  [listed]: the one of its language and name. Else, of an audio track, the
+ *  one at its place where the TV lists as many as the master has; of a
+ *  subtitle, never by a place: the only one of its language where the TV too
+ *  lists one of it. */
 private fun <T> rendition(
     track: TvTrack,
     listed: List<TvTrack>,
@@ -62,6 +64,9 @@ private fun <T> rendition(
 ): T? {
     val spoken = renditions.filter { languageTag(language(it)) == languageTag(track.language) }
     spoken.singleOrNull { name(it) == track.name }?.let { return it }
+    if (track.type == TvTrackType.Text) {
+        return spoken.singleOrNull()?.takeIf { listed.count { languageTag(it.language) == languageTag(track.language) } == 1 }
+    }
     if (listed.size != renditions.size) return null
     return renditions.getOrNull(listed.indexOfFirst { it.id == track.id })?.takeIf { it in spoken }
 }
@@ -111,11 +116,17 @@ private val NUMBERED = Regex(""" \(\d+\)$""")
 
 private fun unnumbered(name: String) = name.replace(NUMBERED, "")
 
+/** What this phone's own controls ask for [track] by: the TV's own number of
+ *  it, which needs nothing read and no server. */
+internal fun tvTrackName(track: TvTrack): String = "tv:${track.id}"
+
+private fun TvTrack.isCalled(name: String, seen: CastTracksSeen) = tvTrackName(this) == name || castTrackName(this, seen) == name
+
 /** The tracks to have on for the audio [name]; null where the TV's media has
  *  none of that name. */
 internal fun castAudioIds(seen: CastTracksSeen, name: String): List<Long>? {
     val audio = seen.tracks.filter { it.type == TvTrackType.Audio }
-    val wanted = audio.firstOrNull { castTrackName(it, seen) == name } ?: return null
+    val wanted = audio.firstOrNull { it.isCalled(name, seen) } ?: return null
     return seen.active.filter { id -> audio.none { it.id == id } } + wanted.id
 }
 
@@ -125,7 +136,7 @@ internal fun castSubtitleIds(seen: CastTracksSeen, name: String?): List<Long>? {
     val text = seen.tracks.filter { it.type == TvTrackType.Text }
     val rest = seen.active.filter { id -> text.none { it.id == id } }
     if (name == null) return rest
-    val wanted = text.firstOrNull { !it.forced && castTrackName(it, seen) == name } ?: return null
+    val wanted = text.firstOrNull { !it.forced && it.isCalled(name, seen) } ?: return null
     return rest + wanted.id
 }
 

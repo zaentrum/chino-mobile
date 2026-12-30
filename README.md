@@ -393,7 +393,8 @@ after Play and More Info.
 
 On Android the app casts to a TV on the same network with Google Cast
 (`cast/`), as the design system's casting pattern draws it: Google's Cast
-button, bar, full controls and notification, in the app's colours and Inter.
+button, bar and notification, in the app's colours and Inter, and the app's
+own full controls.
 The TV runs Google's Default Media Receiver, so no receiver is registered
 anywhere; its id is one constant (`CAST_RECEIVER_APP_ID`). iOS plays to
 AirPlay instead.
@@ -424,15 +425,18 @@ AirPlay instead.
   A title the TV plays for this phone already plays on; only Play from start
   loads it again. Where the TV does not take over — it can't, or casting
   stops first — the title stands on the phone where it was, paused.
-- **While casting** — the bar (Google's mini controller: the title, "playing
-  on" and the device's own name, play or pause) sits above the bottom
-  navigation, part of the layout; it opens the full controls (Google's
-  expanded controller: the artwork, the title, the seek bar, play or pause,
-  back and forward 10 seconds, subtitles and audio when the TV offers them,
-  stop casting). The notification and the lock screen show the title, the
-  device, play or pause and stop. Stop casting ends the session and stops the
-  receiver; a session the app was in when it was closed is resumed. Casting
-  starts with the app (`attachCasting` in the Application), not with a
+- **While casting** — the bar (the title, "playing on" and the device's own
+  name, play or pause; with a server without the person's devices, Google's
+  mini controller) sits above the bottom navigation, part of the layout; it
+  opens the app's full controls, the ones that work another device of the
+  person's (the artwork, the title, the seek bar, previous and next episode,
+  play or pause, back and forward 10 seconds, subtitles and audio when the TV
+  offers them, the level, stop casting; Google's Cast button). What is asked
+  goes to the TV directly, so they work with no server. The notification and
+  the lock screen show the title, the device, play or pause and stop, and
+  lead into the app with the controls open. Stop casting ends the session and
+  stops the receiver; a session the app was in when it was closed is resumed.
+  Casting starts with the app (`attachCasting` in the Application), not with a
   screen.
 - **Positions** — the phone writes the position the TV plays to chino-api
   as its own player does: every 10 seconds while playing, at a pause, and as

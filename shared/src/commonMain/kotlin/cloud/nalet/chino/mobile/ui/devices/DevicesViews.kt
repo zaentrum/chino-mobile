@@ -62,7 +62,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.cast.CastBar
 import cloud.nalet.chino.mobile.cast.CastButton
-import cloud.nalet.chino.mobile.data.devices.CAST_ROW
 import cloud.nalet.chino.mobile.data.devices.DeviceRow
 import cloud.nalet.chino.mobile.data.devices.PlayState
 import cloud.nalet.chino.mobile.sinceBootMillis
@@ -155,7 +154,6 @@ internal fun closeDeviceList(): () -> Unit {
  *  such line: it has no bar to open them from, and open they cover its tab. */
 @Composable
 internal fun CloseControlsWhere(playsHere: Boolean) {
-    if (!devicesShown()) return
     val container = LocalAppContainer.current
     LaunchedEffect(playsHere) { if (playsHere) container.deviceBar.closeControls() }
 }
@@ -193,9 +191,8 @@ internal fun FootBar(padNavigationBar: Boolean, onZap: Boolean = false) {
                 pressing = state.pressing,
                 onDevices = container.deviceBar::openList,
                 onPress = { container.deviceBar.press(row) },
-                // The full controls: the device's, and Google's for this
-                // phone's cast.
-                onOpen = { if (row.key == CAST_ROW) container.openCastControls() else container.deviceBar.openControls(row.key) },
+                // The full controls of what it shows.
+                onOpen = { container.deviceBar.openControls(row.key) },
                 padNavigationBar = padNavigationBar,
             )
         }

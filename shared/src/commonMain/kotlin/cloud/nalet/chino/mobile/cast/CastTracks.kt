@@ -3,19 +3,13 @@ package cloud.nalet.chino.mobile.cast
 import cloud.nalet.chino.mobile.data.api.SidecarSubtitle
 import cloud.nalet.chino.mobile.ui.player.HlsMaster
 import cloud.nalet.chino.mobile.ui.player.MasterSubtitle
-import cloud.nalet.chino.mobile.ui.player.SubtitleLabelInput
 import cloud.nalet.chino.mobile.ui.player.autoSubtitleTrack
 import cloud.nalet.chino.mobile.ui.player.forcedSubtitleTrack
-import cloud.nalet.chino.mobile.ui.player.hasSubtitlesButton
 import cloud.nalet.chino.mobile.ui.player.isSdhSubtitle
 import cloud.nalet.chino.mobile.ui.player.languageTag
 import cloud.nalet.chino.mobile.ui.player.normalizeLang
 import cloud.nalet.chino.mobile.ui.player.sameSubtitleKey
 import cloud.nalet.chino.mobile.ui.player.sidecarForced
-import cloud.nalet.chino.mobile.ui.player.EMBEDDED_SUBTITLE_PREFIX
-import cloud.nalet.chino.mobile.ui.player.distinctSubtitles
-import cloud.nalet.chino.mobile.ui.player.subtitleLabel
-import cloud.nalet.chino.mobile.ui.player.subtitleLanguage
 
 /*
  * Which audio and which subtitle the TV plays. The Default Media Receiver
@@ -133,20 +127,6 @@ fun castPartsTracks(tracks: List<TvTrack>, active: List<Long>): List<Long>? {
     return active.filter { it !in textIds } + want.map { it.id }
 }
 
-/** Whether the TV's chooser of [tracks] has anything to choose: a listed
- *  subtitle, or another audio. */
-fun castHasChoice(tracks: List<TvTrack>): Boolean = hasSubtitlesButton(
-    listedSubtitle = tracks.any { it.type == TvTrackType.Text && !it.forced },
-    audioTracks = tracks.count { it.type == TvTrackType.Audio },
-)
-
-/** [active] without the foreign-language parts: what the chooser is told is on,
- *  as it lists none of them - so a pick made in it never carries them along. */
-fun castChooserActive(tracks: List<TvTrack>, active: List<Long>): List<Long> {
-    val parts = tracks.filter { it.type == TvTrackType.Text && it.forced }.mapTo(HashSet()) { it.id }
-    return active.filter { it !in parts }
-}
-
 private fun pickAudio(audio: List<TvTrack>, playing: TvTrack?, wish: CastTrackWish): TvTrack? {
     if (audio.isEmpty()) return null
     val pref = wish.audioPref?.trim()?.takeUnless { it.isEmpty() || it.equals("orig", ignoreCase = true) }
@@ -171,28 +151,6 @@ fun castActiveTracks(tracks: List<TvTrack>, active: List<Long>, wish: CastTrackW
     val kept = tracks.filter { it.id in now && it.type != TvTrackType.Audio && it.type != TvTrackType.Text }.map { it.id }
     val want = kept + listOfNotNull(picks.audio?.id, picks.text?.id)
     return want.takeIf { it.toSet() != now }
-}
-
-/**
- * What the phone's chooser of the TV's tracks calls each of the TV's
- * subtitles, by id: what the phone's own menus call a subtitle
- * ([subtitleLabel]) - the language, then the kind in words - whatever the
- * master's NAME says ("English SDH" is "English · for deaf and hard of
- * hearing"). Never numbered: of the ones that read the same only one is named,
- * the one on ([active]) where it is one of them, else the file's own, else the
- * first ([distinctSubtitles]) - the chooser lists the named ones. The
- * foreign-language parts get no name: they stand in no list (change 12.C4).
- * Audio and video keep their names.
- */
-fun tvSubtitleNames(tracks: List<TvTrack>, active: Collection<Long> = emptyList()): Map<Long, String> {
-    val name = { t: TvTrack -> subtitleLabel(SubtitleLabelInput(t.language, t.name, t.sdh)) }
-    return distinctSubtitles(
-        tracks.filter { it.type == TvTrackType.Text && !it.forced },
-        label = name,
-        tag = { subtitleLanguage(it.language, it.name) },
-        on = { it.id in active },
-        own = { it.sidecarId?.startsWith(EMBEDDED_SUBTITLE_PREFIX) == true },
-    ).associate { it.id to name(it) }
 }
 
 /**

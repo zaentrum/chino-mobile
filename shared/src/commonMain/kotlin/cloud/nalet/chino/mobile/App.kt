@@ -250,7 +250,7 @@ fun App(
                                     if (!ownBar) DevicesList(padNavigationBar = true)
                                     // The full controls, over whichever page
                                     // has the bar (14.C21).
-                                    if (top !is PlayerScreen) RemoteControlsOverlay()
+                                    RemoteControlsOverlay(onPlayer = top is PlayerScreen)
                                 }
                             }
                         }

@@ -119,6 +119,29 @@ class CastAskControlsTest {
     }
 
     @Test
+    fun aLevelAskedOfAMutedTvBringsTheSoundBack() = cast { c ->
+        c.tv.quiet = true
+        assertEquals(DeviceAnswer.done("playing", 100), c.take("volume", level = 20.0))
+        assertEquals(listOf("level 0.2", "mute false"), c.tv.told)
+        // A level of nothing leaves it mute.
+        c.tv.told.clear()
+        c.tv.quiet = true
+        assertEquals(DeviceAnswer.done("playing", 100), c.take("volume", level = 0.0))
+        assertEquals(listOf("level 0.0"), c.tv.told)
+    }
+
+    /** This phone's own controls work whatever its TV plays. */
+    @Test
+    fun theControlsOwnWorkATitleAnotherAccountPutThere() = cast { c ->
+        c.phone.casts = false
+        c.tv.shows = playingOf("ben-1")
+        val own = c.controls.own()
+        assertTrue(own.casting())
+        assertEquals("item-1", own.now()?.itemId)
+        assertNull(c.controls.now())
+    }
+
+    @Test
     fun aLevelTheTvNeverTookIsNotDone() = cast { c ->
         c.tv.hears = { null }
         assertEquals(DeviceAnswer.notNow, c.take("volume", level = 20.0))

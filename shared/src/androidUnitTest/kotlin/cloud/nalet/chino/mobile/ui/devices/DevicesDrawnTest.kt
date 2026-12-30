@@ -25,9 +25,11 @@ import cloud.nalet.chino.mobile.data.auth.Account
 import cloud.nalet.chino.mobile.data.devices.CAST_ROW
 import cloud.nalet.chino.mobile.data.devices.CastHere
 import cloud.nalet.chino.mobile.data.devices.PlayState
+import cloud.nalet.chino.mobile.data.devices.StandInTv
 import cloud.nalet.chino.mobile.data.devices.TV
 import cloud.nalet.chino.mobile.data.devices.deviceData
 import cloud.nalet.chino.mobile.data.devices.playingData
+import cloud.nalet.chino.mobile.data.devices.shownBy
 import cloud.nalet.chino.mobile.drawnActivityRule
 import cloud.nalet.chino.mobile.sinceBootMillis
 import cloud.nalet.chino.mobile.waitUntilIdle
@@ -229,19 +231,16 @@ class DevicesDrawnTest {
     fun aCastOfThisPhoneIsInTheBarAsAnyDevice() {
         val c = open()
         await(barLine)
-        val pressed = mutableListOf<Boolean>()
-        var controls = 0
-        c.pressCast = { pressed += it }
-        c.openCastControls = { controls++ }
-        val now = sinceBootMillis()
-        c.castHere.value = CastHere("Bedroom", "s-cast", "item-cast", "Big Buck Bunny", PlayState.Playing, 60_000, 600_000, now, now)
+        val tv = StandInTv()
+        c.askedPlayers.cast = tv
+        c.casts("Bedroom")
         await("playing on Bedroom")
         button("pause").performClick()
-        assertEquals(listOf(false), pressed)
+        compose.waitUntil(10_000) { tv.does == listOf("pause") }
         assertTrue(served.asks.isEmpty())
         // A tap on the bar beside its buttons opens the cast's full controls.
         compose.onNode(hasText("playing on Bedroom") and hasClickAction()).performClick()
-        assertEquals(1, controls)
+        compose.waitUntil(10_000) { c.deviceBar.controls.value?.key == CAST_ROW }
     }
 
     @Test
@@ -314,7 +313,9 @@ class DevicesDrawnTest {
 
     /** A cast of this phone's to [screen], as the platform says it, begun now. */
     private fun AppContainer.casts(screen: String, startedAtMs: Long = sinceBootMillis()) {
-        castHere.value = CastHere(screen, "s-cast", "item-cast", "Big Buck Bunny", PlayState.Playing, 60_000, 600_000, sinceBootMillis(), startedAtMs)
+        val here = CastHere(screen, "s-cast", "item-cast", "Big Buck Bunny", PlayState.Playing, 60_000, 600_000, sinceBootMillis(), startedAtMs)
+        castPlays.value = shownBy(here)
+        castHere.value = here
         compose.waitForIdle()
     }
 
@@ -322,14 +323,14 @@ class DevicesDrawnTest {
     fun aTapBegunOnOneDevicesButtonAsksNoOtherTheBarTurnsTo() {
         val c = open()
         await(barLine)
-        val pressed = mutableListOf<Boolean>()
-        c.pressCast = { pressed += it }
+        val tv = StandInTv()
+        c.askedPlayers.cast = tv
         button("pause").performTouchInput { down(center) }
         c.casts("Bedroom")
         await("playing on Bedroom")
         button("pause").performTouchInput { up() }
         compose.waitForIdle()
-        assertTrue(pressed.isEmpty(), "asked the cast")
+        assertTrue(tv.asked.isEmpty(), "asked the cast")
         assertTrue(served.asks.isEmpty(), "asked the TV")
     }
 

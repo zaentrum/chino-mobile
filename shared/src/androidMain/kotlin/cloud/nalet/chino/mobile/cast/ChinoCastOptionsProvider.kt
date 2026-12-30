@@ -22,10 +22,10 @@ const val CAST_RECEIVER_APP_ID: String = CastMediaControlIntent.DEFAULT_MEDIA_RE
 
 /**
  * The Cast framework's options, named in the manifest
- * (OPTIONS_PROVIDER_CLASS_NAME): the receiver; the full controls
- * ([CastExpandedControlsActivity]) the bar and the notification open; the
- * notification's and lock screen's play or pause and stop; the artwork each
- * place shows. A session the app was in when it was closed is resumed, and
+ * (OPTIONS_PROVIDER_CLASS_NAME): the receiver; where its bar, its
+ * notification and the lock screen lead ([CastControlsActivity], to the app's
+ * own controls); the notification's and lock screen's play or pause and stop;
+ * the artwork each place shows. A session the app was in when it was closed is resumed, and
  * ending one - stop casting - stops the receiver on the TV as well.
  */
 class ChinoCastOptionsProvider : OptionsProvider {
@@ -35,11 +35,11 @@ class ChinoCastOptionsProvider : OptionsProvider {
                 listOf(MediaIntentReceiver.ACTION_TOGGLE_PLAYBACK, MediaIntentReceiver.ACTION_STOP_CASTING),
                 intArrayOf(0, 1),
             )
-            .setTargetActivityClassName(CastExpandedControlsActivity::class.java.name)
+            .setTargetActivityClassName(CastControlsActivity::class.java.name)
             .build()
         val media = CastMediaOptions.Builder()
             .setNotificationOptions(notification)
-            .setExpandedControllerActivityClassName(CastExpandedControlsActivity::class.java.name)
+            .setExpandedControllerActivityClassName(CastControlsActivity::class.java.name)
             .setImagePicker(CastArtworkPicker())
             .setMediaSessionEnabled(true)
             .build()
@@ -55,8 +55,8 @@ class ChinoCastOptionsProvider : OptionsProvider {
     override fun getAdditionalSessionProviders(context: Context): List<SessionProvider>? = null
 }
 
-/** The bar's thumbnail is the poster, the full controls, the notification
- *  and the lock screen the backdrop ([pickCastImage]). */
+/** The bar's thumbnail is the poster, the notification and the lock screen
+ *  the backdrop ([pickCastImage]). */
 internal class CastArtworkPicker : ImagePicker() {
     override fun onPickImage(mediaMetadata: MediaMetadata?, hints: ImageHints): WebImage? {
         val images = mediaMetadata?.images.orEmpty()

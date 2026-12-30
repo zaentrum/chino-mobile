@@ -134,6 +134,14 @@ class CastNamesTest {
     }
 
     @Test
+    fun aSubtitleTheTvDoesNotNameIsNeverPairedByItsPlace() {
+        val two = germans("Dialog", "Original", listed = listOf(sidecar("sub-o", "Original"), sidecar("sub-d", "Dialog")))
+        val unnamed = CastTracksSeen(two.tracks.map { it.copy(name = null) }, two.active, two.master, two.masterUrl, two.sidecars)
+        assertEquals(listOf(null, null), unnamed.named())
+        assertNull(castSubtitleIds(unnamed, "sub-d"))
+    }
+
+    @Test
     fun beforeTheServersAreReadNoRenditionOfASubtitleIsNamed() {
         val unread = CastTracksSeen(all, listOf(1, 2), master, url, null)
         assertNull(castTrackName(germanText, unread))

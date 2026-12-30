@@ -6,6 +6,8 @@ import cloud.nalet.chino.mobile.data.api.PlayInfo
 import cloud.nalet.chino.mobile.data.api.Segment
 import cloud.nalet.chino.mobile.data.api.SidecarSubtitle
 import cloud.nalet.chino.mobile.data.api.TrackInfo
+import cloud.nalet.chino.mobile.data.devices.CastPlays
+import cloud.nalet.chino.mobile.data.devices.CastTrack
 import cloud.nalet.chino.mobile.data.devices.DevicePlaying
 import cloud.nalet.chino.mobile.data.model.FileEntry
 import cloud.nalet.chino.mobile.data.model.Item
@@ -169,6 +171,40 @@ private fun row(name: String, lang: String?, title: String?, forced: Boolean, ki
         own = own,
     )
 }
+
+/** The audio the TV of this phone's cast loaded, where there is a choice. */
+internal fun castAudioRows(tracks: List<CastTrack>): List<AudioRow> {
+    if (tracks.size < 2) return emptyList()
+    val labels = audioLabels(tracks.map { AudioLabelInput(it.language, it.title, null) })
+    return tracks.mapIndexed { i, track -> AudioRow(track.name, labels[i], null) }
+}
+
+/** The subtitles the TV of this phone's cast loaded, as the players name
+ *  them. */
+internal fun castSubtitleRows(tracks: List<CastTrack>): List<RemoteSubtitle> = tracks.map { track ->
+    val sdh = track.sdh || isSdhSubtitle(track.title)
+    RemoteSubtitle(
+        name = track.name,
+        label = subtitleLabel(SubtitleLabelInput(track.language, track.title, sdh)),
+        tag = subtitleLanguage(track.language, track.title),
+        forced = false,
+        sdh = sdh,
+        ai = isAiSubtitle(track.title),
+        picture = false,
+        own = track.own,
+    )
+}
+
+/** This title as this phone's [cast] has it: the tracks are those its TV
+ *  loaded, and there is an episode before and after it where the cast says. */
+internal fun RemoteTitle.ofCast(cast: CastPlays, languages: MenuLanguages) = copy(
+    audio = castAudioRows(cast.audio),
+    subtitles = castSubtitleRows(cast.subtitles),
+    languages = languages,
+    hasPrevious = cast.hasPrevious,
+    hasNext = cast.hasNext,
+    tracksPending = false,
+)
 
 /** What has been read of one title. A part is null until it is read, and
  *  where it could not be. */

@@ -35,6 +35,7 @@ import cloud.nalet.chino.mobile.sinceBootMillis
 import cloud.nalet.chino.mobile.data.devices.AskedPlayers
 import cloud.nalet.chino.mobile.data.devices.BackgroundTasks
 import cloud.nalet.chino.mobile.data.devices.CastHere
+import cloud.nalet.chino.mobile.data.devices.CastPlays
 import cloud.nalet.chino.mobile.data.devices.DeviceBar
 import cloud.nalet.chino.mobile.data.devices.DevicesServer
 import cloud.nalet.chino.mobile.data.devices.DevicesWhen
@@ -43,6 +44,7 @@ import cloud.nalet.chino.mobile.data.devices.PAUSED_KEPT_MS
 import cloud.nalet.chino.mobile.data.devices.PLAYED_LATELY_MS
 import cloud.nalet.chino.mobile.data.devices.PauseTask
 import cloud.nalet.chino.mobile.data.devices.SignIn
+import cloud.nalet.chino.mobile.data.devices.askOwnCast
 import cloud.nalet.chino.mobile.data.devices.followDevices
 import cloud.nalet.chino.mobile.data.play.PlayDevice
 import cloud.nalet.chino.mobile.data.downloads.DownloadPlanner
@@ -873,10 +875,9 @@ class AppContainer(
      *  casts nothing. */
     val castHere = MutableStateFlow<CastHere?>(null)
 
-    /** Play or pause of this phone's cast, and Google's full controls of it.
-     *  Set by the platform that casts. */
-    var pressCast: (play: Boolean) -> Unit = {}
-    var openCastControls: () -> Unit = {}
+    /** The same cast as its full controls show it, said by the platform
+     *  whenever it says [castHere]. */
+    val castPlays = MutableStateFlow<CastPlays?>(null)
 
     /** The app's connection to the account's other devices: none until it is
      *  first asked for ([followOwnDevices]). */
@@ -934,7 +935,8 @@ class AppContainer(
         DeviceBar(
             ownDevices,
             castHere,
-            { play -> pressCast(play) },
+            castPlays,
+            { ask -> askOwnCast(askedPlayers.cast, ask, sinceBootMillis()) },
             CoroutineScope(appScope.coroutineContext + Dispatchers.Main.immediate),
             sending = Dispatchers.Default,
         )

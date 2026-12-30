@@ -9,8 +9,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 /*
  * Casting, where the platform has it: Google Cast on Android (androidMain's
  * cast/), nothing on iOS, whose actuals draw nothing. The design system's
- * casting pattern: Google's Cast button, bar and full controls, in our
- * colours.
+ * casting pattern: Google's Cast button and bar in our colours. The full
+ * controls are the app's own, those of a device of the person's.
  */
 
 /**

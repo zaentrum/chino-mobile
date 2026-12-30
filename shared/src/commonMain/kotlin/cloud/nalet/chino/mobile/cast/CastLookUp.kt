@@ -81,6 +81,10 @@ internal class CastLookUp(val itemId: String, val extraId: String?, private val 
             )
         }
 
+    /** Whether all that names the TV's tracks is read. */
+    val namesRead: Boolean
+        get() = masterRead.answered && (extraId != null || info.answered && listed.answered)
+
     val complete: Boolean
         get() = masterRead.answered && (
             extraId != null ||

@@ -158,10 +158,13 @@ private fun titled(p: DevicePlaying): String? = p.title?.let { title -> p.code?.
 /** A cast's own title ("Pioneer One · S01E03") said as the server's are
  *  ("Pioneer One — S01E03"): [series] the show's name, where it is an
  *  episode's. */
-fun castTitle(title: String?, series: String?): String? {
-    if (title == null || series.isNullOrEmpty()) return title
+fun castTitle(title: String?, series: String?): String? = castCode(title, series)?.let { "$series — $it" } ?: title
+
+/** The episode's code in a cast's own title; null where it is none's. */
+internal fun castCode(title: String?, series: String?): String? {
+    if (title == null || series.isNullOrEmpty()) return null
     val code = title.removePrefix("$series · ")
-    return if (code != title && EPISODE_CODE.matches(code)) "$series — $code" else title
+    return code.takeIf { it != title && EPISODE_CODE.matches(it) }
 }
 
 private val EPISODE_CODE = Regex("""S\d+E\d+([–-]\d+)?""")

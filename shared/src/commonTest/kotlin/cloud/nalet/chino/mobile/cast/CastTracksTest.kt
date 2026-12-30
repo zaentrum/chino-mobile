@@ -5,9 +5,7 @@ import cloud.nalet.chino.mobile.ui.player.MasterSubtitle
 import cloud.nalet.chino.mobile.ui.player.parseHlsMaster
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 /** Which audio and which subtitle the TV plays, of the tracks it lists once
  *  it has loaded the title. */
@@ -123,16 +121,6 @@ class CastTracksTest {
     }
 
     @Test
-    fun theTvsChooserHasAChoiceForAListedSubtitleOrASecondAudio() {
-        val parts = TvTrack(6, TvTrackType.Text, "en", "English", forced = true)
-        assertFalse(castHasChoice(listOf(video, enStereo, parts)))
-        assertTrue(castHasChoice(listOf(video, enStereo, ja, parts)))
-        assertTrue(castHasChoice(listOf(video, enStereo, masterEn)))
-        assertEquals(listOf(1L, 2L), castChooserActive(tracks, listOf(1, 2, 6)))
-        assertEquals(listOf(1L, 2L, 5L), castChooserActive(tracks, listOf(1, 2, 5)))
-    }
-
-    @Test
     fun theMastersSubtitlesAreReadOffIt() {
         val master = parseHlsMaster(
             """
@@ -224,21 +212,6 @@ class CastTracksTest {
     }
 
     @Test
-    fun theTvsSubtitlesThatReadTheSameAreNamedOnceNeverNumbered() {
-        val tv = listOf(
-            video,
-            TvTrack(5, TvTrackType.Text, "en", "English"),
-            // chino-stream's unique NAME for a second English rendition.
-            TvTrack(6, TvTrackType.Text, "en", "English (2)"),
-            TvTrack(7, TvTrackType.Text, "de", "German"),
-        )
-        // One "English", the first; the chooser lists the named ones.
-        assertEquals(mapOf(5L to "English", 7L to "German"), tvSubtitleNames(tv))
-        // The one on stays, whichever it is.
-        assertEquals(mapOf(6L to "English", 7L to "German"), tvSubtitleNames(tv, active = listOf(6L)))
-    }
-
-    @Test
     fun theMastersRenditionOfTheViewersSdhIsTheSdhOne() {
         val tracks = listOf(
             TvTrack(2, TvTrackType.Audio, "en", "English"),
@@ -247,29 +220,6 @@ class CastTracksTest {
         )
         val sdh = wish(audio = "eng", subtitle = CastSubtitleStart.Sidecar("s3", "eng", forced = false, sdh = true))
         assertEquals(listOf(2L, 6L), castActiveTracks(tracks, active = listOf(2), wish = sdh))
-    }
-
-    @Test
-    fun theTvsSubtitlesAreNamedAsThePhonesMenusNameThem() {
-        val tv = listOf(
-            video,
-            en51,
-            masterEn,
-            masterEnForced,
-            TvTrack(7, TvTrackType.Text, "en", "English · SDH", sdh = true),
-            TvTrack(8, TvTrackType.Text, "zh-Hans", null),
-            // One the phone side-loaded: named by the phone already.
-            TvTrack(1001, TvTrackType.Text, "de", "German", forced = true, sidecarId = "s4"),
-        )
-        // The foreign-language parts get no name, on or not: no row of theirs.
-        assertEquals(
-            mapOf(
-                5L to "English",
-                7L to "English · for deaf and hard of hearing",
-                8L to "Chinese (Simplified)",
-            ),
-            tvSubtitleNames(tv, active = listOf(6L)),
-        )
     }
 
     @Test

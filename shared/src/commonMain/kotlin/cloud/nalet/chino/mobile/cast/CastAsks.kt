@@ -73,6 +73,13 @@ internal interface CastControls {
 
     /** Puts [itemId] on the TV from its head; the load goes on by itself. */
     fun load(itemId: String)
+
+    /** Whether every track the TV's media has can be named by now. */
+    fun namesRead(): Boolean = true
+
+    /** The cast as this phone's own controls work it: whoever's title the TV
+     *  plays, and it stops whatever that is. */
+    fun own(): CastControls = this
 }
 
 /** What another device asks of what this phone casts (14.C15): passed to the
@@ -88,8 +95,16 @@ internal class CastAsked(private val cast: CastControls, private val now: () -> 
         return take(ask) { ask.endsAtMs?.let { it - now() } ?: (TV_ANSWER_MS + ANSWER_MARGIN_MS) }
     }
 
+    override suspend fun takeOwn(ask: DeviceAsked): DeviceAnswer? =
+        take(cast.own(), ask, own = true) { ask.endsAtMs?.let { it - now() } ?: TV_ANSWER_MS }
+
     /** [ask], with [leftMs] of its time left; null where it gets no answer. */
-    suspend fun take(ask: DeviceAsked, leftMs: () -> Long): DeviceAnswer? {
+    suspend fun take(ask: DeviceAsked, leftMs: () -> Long): DeviceAnswer? = take(cast, ask, own = false, leftMs)
+
+    /** [own]: the phone's controls ask. No answer crosses a network then, so
+     *  the TV has the whole of the time, and one that says nothing is no
+     *  answer rather than "not now". */
+    private suspend fun take(cast: CastControls, ask: DeviceAsked, own: Boolean, leftMs: () -> Long): DeviceAnswer? {
         if (ask.what == "stop") {
             if (!cast.casting()) return DeviceAnswer.notNow
             val at = cast.now()?.positionMs
@@ -106,9 +121,10 @@ internal class CastAsked(private val cast: CastControls, private val now: () -> 
         }
 
         suspend fun tv(atMs: Long? = null, command: suspend () -> Boolean): DeviceAnswer? {
-            val within = minOf(leftMs() - ANSWER_MARGIN_MS, TV_ANSWER_MS)
+            val within = if (own) leftMs() else minOf(leftMs() - ANSWER_MARGIN_MS, TV_ANSWER_MS)
             if (within <= 0) return null
-            if (withTimeoutOrNull(within) { command() } != true) return DeviceAnswer.notNow
+            val did = withTimeoutOrNull(within) { command() } ?: return if (own) null else DeviceAnswer.notNow
+            if (!did) return DeviceAnswer.notNow
             val after = cast.now() ?: playing
             return DeviceAnswer.done(after.state, ((atMs ?: after.positionMs) / 1000).toInt())
         }
@@ -119,10 +135,11 @@ internal class CastAsked(private val cast: CastControls, private val now: () -> 
             return tv(atMs = target) { cast.seek(target) }
         }
 
-        // A track the TV's media has not, unless it is still loading it.
+        // A track the TV's media has not, unless it is still loading it, or
+        // the names of its tracks are still being read.
         suspend fun tracks(ids: List<Long>?): DeviceAnswer? = when {
             ids != null -> tv { cast.tracks(ids) }
-            playing.state == "loading" -> DeviceAnswer.notNow
+            playing.state == "loading" || !cast.namesRead() -> DeviceAnswer.notNow
             else -> DeviceAnswer.cannotPlay
         }
 

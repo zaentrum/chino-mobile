@@ -207,34 +207,6 @@ class CastMediaInfoTest {
     }
 
     @Test
-    fun theChooserOfTheTvsTracksListsItsSubtitlesNamedAsThePhoneNamesThem() {
-        val tracks = listOf(
-            MediaTrack.Builder(2, MediaTrack.TYPE_AUDIO).setLanguage("en").setName("English 5.1").build(),
-            MediaTrack.Builder(5, MediaTrack.TYPE_TEXT).setLanguage("en").setName("English SDH").build(),
-            MediaTrack.Builder(6, MediaTrack.TYPE_TEXT).setLanguage("de").setName("German").setRoles(listOf(MediaTrack.ROLE_FORCED_SUBTITLE)).build(),
-            MediaTrack.Builder(7, MediaTrack.TYPE_TEXT).setLanguage("en").setName("English").build(),
-        )
-        val info = MediaInfo.Builder("m1").setStreamType(MediaInfo.STREAM_TYPE_BUFFERED).setMediaTracks(tracks).build()
-        val named = info.withSubtitleNames().mediaTracks.orEmpty()
-        // The foreign-language parts (6) are no row.
-        assertEquals(listOf(2L, 5L, 7L), named.map { it.id })
-        assertEquals(listOf("English 5.1", "English · for deaf and hard of hearing", "English"), named.map { it.name })
-        assertEquals(listOf("en", "en", "en"), named.map { it.language })
-        // Nor where only the phone knows a track is one.
-        val known = tracks.map { it.toTvTrack() }.map { if (it.id == 7L) it.copy(forced = true) else it }
-        assertEquals(listOf(2L, 5L), info.withSubtitleNames(known = known).mediaTracks.orEmpty().map { it.id })
-        // The TV's own media stays as the TV reported it.
-        assertEquals("English SDH", info.mediaTracks.orEmpty()[1].name)
-        // Two that read the same: listed once, the one on where it is one of them.
-        val twice = MediaInfo.Builder("m1").setStreamType(MediaInfo.STREAM_TYPE_BUFFERED).setMediaTracks(
-            tracks + MediaTrack.Builder(8, MediaTrack.TYPE_TEXT).setLanguage("en").setName("English (2)").build(),
-        ).build()
-        assertEquals(listOf(2L, 5L, 7L), twice.withSubtitleNames().mediaTracks.orEmpty().map { it.id })
-        assertEquals(listOf(2L, 5L, 8L), twice.withSubtitleNames(longArrayOf(8L)).mediaTracks.orEmpty().map { it.id })
-        assertEquals("English", twice.withSubtitleNames(longArrayOf(8L)).mediaTracks.orEmpty().last().name)
-    }
-
-    @Test
     fun aFilmsMetadataIsItsTitleAndArtwork() {
         val sink = Sink()
         media().metadata.writeTo(sink)

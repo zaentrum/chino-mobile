@@ -72,6 +72,8 @@ internal const val SKIP_RECAP = "skip recap"
 internal const val AUDIO_AND_SUBTITLES = "audio and subtitles"
 internal const val VOLUME = "volume"
 internal const val STOP = "stop"
+/** Stop on the title this phone itself casts. */
+internal const val STOP_CASTING = "stop casting"
 
 /* The panel of tracks, in the player's words. */
 internal const val AUDIO_HEADING = "audio"

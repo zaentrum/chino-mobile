@@ -46,6 +46,10 @@ class CastAsksTest {
             return answer
         }
 
+        /** Whether all its tracks can be named by now. */
+        var named = true
+
+        override fun namesRead() = named
         override fun casting() = casting
         override fun now() = playing
         override fun title(itemId: String) = title
@@ -113,6 +117,29 @@ class CastAsksTest {
             ),
             asks.tv.did,
         )
+    }
+
+    /** No network lies between this phone's controls and its TV. */
+    @Test
+    fun theControlsOwnAskHasTheWholeTimeAndASilentTvIsNoAnswer() = asks { asks ->
+        val ask = asked("pause", cast = true).copy(endsAtMs = asks.nowMs + 3_000)
+        asks.tv.says = null
+        assertNull(asks.cast.takeOwn(ask))
+        assertEquals(3_000L, asks.tv.waitedMs)
+        asks.tv.says = false
+        assertEquals(DeviceAnswer.notNow, asks.cast.takeOwn(ask))
+        asks.tv.says = true
+        assertEquals(DeviceAnswer.done("paused", 100), asks.cast.takeOwn(ask))
+    }
+
+    @Test
+    fun aTrackAskedBeforeItsNamesAreReadIsNotNow() = asks { asks ->
+        asks.tv.named = false
+        assertEquals(DeviceAnswer.notNow, asks.take("audio", track = "a9"))
+        assertEquals(DeviceAnswer.notNow, asks.take("subtitles", track = "sub-9"))
+        asks.tv.named = true
+        assertEquals(DeviceAnswer.cannotPlay, asks.take("audio", track = "a9"))
+        assertEquals(DeviceAnswer.cannotPlay, asks.take("subtitles", track = "sub-9"))
     }
 
     @Test

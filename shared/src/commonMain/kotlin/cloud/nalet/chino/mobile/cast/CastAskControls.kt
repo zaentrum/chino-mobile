@@ -58,6 +58,9 @@ internal interface AskedPhone {
     /** The TV's tracks, as far as those of [tag]'s title can be named. */
     fun tracks(tag: CastTag): CastTracksSeen
 
+    /** Whether all that names them is read. */
+    fun namesRead(tag: CastTag): Boolean = true
+
     fun coming(itemId: String): Boolean
 
     fun load(itemId: String)
@@ -66,16 +69,29 @@ internal interface AskedPhone {
 }
 
 /** The cast as another device's asks work it ([CastAsked]): the TV [tv], and
- *  the phone [phone] that casts to it. */
-internal class CastAskControls(private val tv: () -> AskedTv, private val phone: AskedPhone) : CastControls {
+ *  the phone [phone] that casts to it. [anyOwner]: as this phone's own
+ *  controls do, which work whatever its TV plays. */
+internal class CastAskControls(
+    private val tv: () -> AskedTv,
+    private val phone: AskedPhone,
+    private val anyOwner: Boolean = false,
+) : CastControls {
     // A TV that doesn't answer can't be asked to stop either.
-    override fun casting(): Boolean = !phone.cut() && tv().connected() && phone.underWay()
+    override fun casting(): Boolean = !phone.cut() && tv().connected() && (anyOwner || phone.underWay())
+
+    override fun own(): CastControls = if (anyOwner) this else CastAskControls(tv, phone, anyOwner = true)
+
+    override fun namesRead(): Boolean {
+        val tag = tv().status()?.tag ?: return true
+        return phone.namesRead(tag)
+    }
 
     override fun now(): CastNow? {
         if (phone.cut() || !tv().connected()) return null
         val status = tv().status() ?: return null
-        // What another account put there is not this one's to work.
-        val tag = status.tag?.takeIf { it.owner == phone.owner() } ?: return null
+        // What another account put there is not this one's to work, for
+        // another device.
+        val tag = status.tag?.takeIf { anyOwner || it.owner == phone.owner() } ?: return null
         val ended = status.state == RemotePlayerState.Idle && status.idleReason == RemoteIdleReason.Finished
         val state = when (status.state) {
             RemotePlayerState.Playing -> "playing"
@@ -112,6 +128,8 @@ internal class CastAskControls(private val tv: () -> AskedTv, private val phone:
     override suspend fun volume(level: Int?, muted: Boolean?): Boolean {
         val set = tv()
         if (!set.connected()) return false
+        // A level above nothing brings a muted TV's sound back.
+        val quiet = muted ?: false.takeIf { level != null && level > 0 && set.muted() == true }
         if (level != null) {
             val to = level / 100.0
             val from = set.level() ?: return false
@@ -122,7 +140,7 @@ internal class CastAskControls(private val tv: () -> AskedTv, private val phone:
             }
             if (!turned(set, there) { set.turn(to) }) return false
         }
-        if (muted != null && !turned(set, { set.muted() == muted }) { set.mute(muted) }) return false
+        if (quiet != null && !turned(set, { set.muted() == quiet }) { set.mute(quiet) }) return false
         return true
     }
 

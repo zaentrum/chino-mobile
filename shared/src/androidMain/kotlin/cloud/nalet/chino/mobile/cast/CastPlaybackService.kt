@@ -11,7 +11,6 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import androidx.core.app.TaskStackBuilder
 import cloud.nalet.chino.mobile.shared.R
 import cloud.nalet.chino.mobile.feedback.backgroundFailures
 import kotlinx.coroutines.MainScope
@@ -99,10 +98,8 @@ class CastPlaybackService : Service() {
 
     private fun notification(device: String?): Notification {
         channel()
-        val controls = Intent(this, CastExpandedControlsActivity::class.java)
-        val open = TaskStackBuilder.create(this)
-            .addNextIntentWithParentStack(controls)
-            .getPendingIntent(0, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val controls = Intent(this, CastControlsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val open = PendingIntent.getActivity(this, 0, controls, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(CastR.drawable.cast_ic_notification_small_icon)
             // One line, under the app's name: no title of our own.

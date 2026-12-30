@@ -93,6 +93,10 @@ interface AskedPlayer {
 /** What this phone casts, as another device's asks reach it. */
 fun interface AskedCast {
     suspend fun take(ask: DeviceAsked, from: AskedBy, holds: () -> Boolean): DeviceAnswer?
+
+    /** What this phone's own controls ask of it (14.9): whoever's title the TV
+     *  plays, by [DeviceAsked.endsAtMs]; null where the TV says nothing. */
+    suspend fun takeOwn(ask: DeviceAsked): DeviceAnswer? = null
 }
 
 private class Carried(val from: AskedBy, val itemId: String, val account: String?, val atMs: Long)

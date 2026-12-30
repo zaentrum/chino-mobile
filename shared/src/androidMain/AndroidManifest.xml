@@ -15,19 +15,20 @@
 
     <application>
         <!-- Google Cast: the framework's options - the Default Media
-             Receiver, the full controls, the notification (cast/). -->
+             Receiver, the way to the controls, the notification (cast/). -->
         <meta-data
             android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
             android:value="cloud.nalet.chino.mobile.cast.ChinoCastOptionsProvider" />
 
-        <!-- The full controls while casting, opened from the bar and the
-             notification. The app names its parent (Back from the
-             notification's full controls lands in the app). -->
+        <!-- The way to the cast's controls from the notifications, the lock
+             screen and Google's bar: draws nothing, brings the app to the
+             front with the controls open. A task of its own, gone with it. -->
         <activity
-            android:name="cloud.nalet.chino.mobile.cast.CastExpandedControlsActivity"
+            android:name="cloud.nalet.chino.mobile.cast.CastControlsActivity"
+            android:excludeFromRecents="true"
             android:exported="false"
-            android:launchMode="singleTask"
-            android:theme="@style/Theme.Chino.CastExpandedControls" />
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
 
         <service
             android:name="cloud.nalet.chino.mobile.cast.CastPlaybackService"

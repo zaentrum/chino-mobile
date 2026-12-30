@@ -283,10 +283,8 @@ internal object ChinoCast {
         container.leaveCasting = ::leave
         // The account is being deleted: nothing written for it meanwhile.
         container.holdCastWrites = ::holdWrites
-        // The devices' bar and list (14.C19): this phone's cast is one of them.
-        container.pressCast = ::playOrPause
-        container.openCastControls = ::openControls
-        // Another device's asks of the cast (14.C15).
+        // Another device's asks of the cast (14.C15), and those of this
+        // phone's own bar and controls (14.9).
         container.askedPlayers.cast = castAsked
         if (this.container !== container) {
             this.container = container
@@ -346,13 +344,22 @@ internal object ChinoCast {
         publishHere()
     }
 
-    /** What this phone casts, as the devices' bar shows it: the TV and what it
-     *  plays, while it has media. */
+    /** Counts what was said of the TV, for the full controls: an answer to an
+     *  ask counts until the TV is next heard of. */
+    private var words = 0L
+
+    /** The part the controls were last told of. */
+    private var partShown: String? = null
+
+    /** What this phone casts, as the devices' bar and the full controls show
+     *  it: the TV and what it plays, while it has media. */
     private fun publishHere() {
         val c = container ?: return
         // The TV says nothing to read: what it last played, as not connected.
         if (cut) {
-            c.castHere.value = c.castHere.value?.cutOff(sinceBootMillis())
+            val here = c.castHere.value?.cutOff(sinceBootMillis())
+            c.castHere.value = here
+            c.castPlays.value = here?.let { c.castPlays.value?.cutOff(it, ++words) }
             return
         }
         val status = bridge.playback?.status()
@@ -372,39 +379,58 @@ internal object ChinoCast {
         if (status == null || media == null || state == null || !_state.value.connected) {
             began = null
             c.castHere.value = null
+            c.castPlays.value = null
             return
         }
         val now = sinceBootMillis()
         val what = status.tag?.itemId ?: media.contentId.orEmpty()
         val since = began?.takeIf { it.first == what }?.second ?: now
         began = what to since
-        c.castHere.value = CastHere(
+        val title = media.metadata?.getString(MediaMetadata.KEY_TITLE)
+        val series = media.metadata?.getString(MediaMetadata.KEY_SERIES_TITLE)
+        val here = CastHere(
             name = _state.value.device.orEmpty(),
             session = (play.session.value?.state?.value as? SessionState.Open)?.id,
             itemId = status.tag?.itemId,
-            title = castTitle(
-                media.metadata?.getString(MediaMetadata.KEY_TITLE),
-                media.metadata?.getString(MediaMetadata.KEY_SERIES_TITLE),
-            ),
+            title = castTitle(title, series),
             state = state,
             positionMs = status.positionMs,
             durationMs = status.durationMs.takeIf { it > 0 },
             heardAtMs = now,
             startedAtMs = since,
-            show = media.metadata?.getString(MediaMetadata.KEY_SERIES_TITLE),
+            show = series,
+        )
+        val tag = status.tag
+        val of = tag?.let { t -> found?.takeIf { it.isOf(t) } }?.title
+        val tv = connectedSession()
+        partShown = partAt(of, status.positionMs)
+        c.castHere.value = here
+        c.castPlays.value = castPlays(
+            here,
+            extraId = tag?.extraId,
+            title = title,
+            series = series,
+            tracks = tvTracks(),
+            active = Tv.activeTrackIds(),
+            rate = client()?.mediaStatus?.playbackRate,
+            volume = tv?.let { runCatching { it.volume }.getOrNull() },
+            muted = tv?.let { runCatching { it.isMute }.getOrNull() },
+            part = partShown,
+            hasPrevious = of?.previousId != null,
+            hasNext = of?.nextId != null,
+            ours = tag != null && tag.owner == castOwner,
+            word = ++words,
         )
     }
 
-    /** Play or pause on the TV, pressed in the devices' bar. */
-    private fun playOrPause(on: Boolean) {
-        val tv = client() ?: return
-        runCatching { if (on) tv.play() else tv.pause() }
-    }
+    /** The intro, recap or credits of [title] that plays at [positionMs]. */
+    private fun partAt(title: CastTitle?, positionMs: Long): String? =
+        title?.segments?.let { skippableSegmentAt(it, positionMs) }?.kind?.lowercase()
 
-    /** Google's full controls of the cast, as its own bar opens them. */
-    private fun openControls() {
-        val app = appContext ?: return
-        app.startActivity(Intent(app, CastExpandedControlsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    /** The full controls of the cast, asked for from outside the app's pages
+     *  ([CastControlsActivity]). */
+    fun askForControls() {
+        container?.deviceBar?.openCastControls()
     }
 
     /** The app comes to the front with a title of this phone's on the TV and
@@ -651,6 +677,9 @@ internal object ChinoCast {
         val status = bridge.playback?.status()
         val tag = status?.tag?.takeIf { it.owner == writer.value?.owner }
         play.at(positionSec, if (status != null && tag != null && devices()) showsOf(status, tag) else null)
+        // The controls' skip button comes and goes with the part.
+        val of = tag?.let { t -> found?.takeIf { it.isOf(t) } }?.title
+        if (of != null && partAt(of, status.positionMs) != partShown) publishHere()
     }
 
     private fun statusSeen(status: RemoteMediaStatus) {
@@ -1001,9 +1030,9 @@ internal object ChinoCast {
     private fun devices(): Boolean = container?.serverReach?.features?.value?.devices == true
 
     /** Reads what next, previous, skip and the tracks' names need, as the
-     *  title is seen on the TV; what fails is read again while it is there. */
+     *  title is seen on the TV; what fails is read again while it is there.
+     *  On every server: this phone's own controls need it too. */
     private fun lookUp(tag: CastTag) {
-        if (!devices()) return
         val c = container ?: return
         val of = found?.takeIf { it.isOf(tag) } ?: CastLookUp(tag.itemId, tag.extraId, sourceOf(c, tag)).also {
             forgetFound()
@@ -1012,7 +1041,13 @@ internal object ChinoCast {
         // One at a time.
         if (of.complete || looking?.isActive == true) return
         looking = scope.launch(callsOf(activeAccountId)) {
-            of.read(still = { found === of && devices() && onTv(of) }, found = { tellSession() })
+            of.read(
+                still = { found === of && onTv(of) },
+                found = {
+                    tellSession()
+                    publishHere()
+                },
+            )
         }
     }
 
@@ -1139,7 +1174,10 @@ internal object ChinoCast {
 
     /** The TV's level was turned, on the TV or by the phone's keys. */
     private val volumeListener = object : Cast.Listener() {
-        override fun onVolumeChanged() = tellSession()
+        override fun onVolumeChanged() {
+            tellSession()
+            publishHere()
+        }
     }
 
     /** Waits for the TV to answer a command; false where it says no. */
@@ -1173,6 +1211,8 @@ internal object ChinoCast {
         override fun title(itemId: String): CastTitle? = found?.takeIf { it.itemId == itemId }?.title
 
         override fun tracks(tag: CastTag) = seenTracks(tag)
+
+        override fun namesRead(tag: CastTag) = found?.takeIf { it.isOf(tag) }?.namesRead == true
 
         override fun coming(itemId: String) = opening.coming(itemId)
 

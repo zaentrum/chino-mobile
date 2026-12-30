@@ -19,18 +19,38 @@ private const val EARLIER = "2026-11-15T18:00:00Z"
 private const val LATER = "2026-11-15T19:00:00Z"
 
 class DeviceBarTest {
-    private class App(val phone: Phone, val server: StandInServer, val bar: DeviceBar, val cast: MutableStateFlow<CastHere?>) {
-        val castPresses = mutableListOf<Boolean>()
+    private class App(
+        val phone: Phone,
+        val server: StandInServer,
+        val bar: DeviceBar,
+        val cast: MutableStateFlow<CastHere?>,
+        val plays: MutableStateFlow<CastPlays?>,
+        val tv: StandInTv,
+    ) {
         val shown: DeviceBarState get() = bar.state.value
+
+        /** The platform says what it casts, to the bar and to its controls. */
+        fun casts(here: CastHere) {
+            plays.value = shownBy(here)
+            cast.value = here
+        }
     }
 
     private fun app(block: suspend TestScope.(App) -> Unit) = runTest {
         val server = StandInServer(this)
         val phone = Phone(this, server)
         val cast = MutableStateFlow<CastHere?>(null)
-        lateinit var app: App
-        val bar = DeviceBar(phone.devices, cast, { app.castPresses += it }, backgroundScope, now = { BOOT + testScheduler.currentTime })
-        app = App(phone, server, bar, cast)
+        val plays = MutableStateFlow<CastPlays?>(null)
+        val tv = StandInTv()
+        val bar = DeviceBar(
+            phone.devices,
+            cast,
+            plays,
+            { askOwnCast(tv, it, BOOT + testScheduler.currentTime) },
+            backgroundScope,
+            now = { BOOT + testScheduler.currentTime },
+        )
+        val app = App(phone, server, bar, cast, plays, tv)
         phone.open()
         block(app)
     }
@@ -342,12 +362,12 @@ class DeviceBarTest {
         app.cast.value = casting(session = "another")
         runCurrent()
         assertEquals("Big Buck Bunny", app.shown.rows.first { it.key == CAST_ROW }.playing?.title)
-        app.cast.value = casting()
+        app.casts(casting())
         runCurrent()
 
         app.bar.press(app.shown.bar!!)
         runCurrent()
-        assertEquals(listOf(false), app.castPresses)
+        assertEquals(listOf("pause"), app.tv.does)
         assertTrue(app.server.asks.isEmpty())
     }
 
@@ -367,12 +387,13 @@ class DeviceBarTest {
 
     @Test
     fun theCastShowsWithNoConnectionToTheServer() = app { app ->
-        app.cast.value = casting(state = PlayState.Paused)
+        app.casts(casting(state = PlayState.Paused))
         app.phone.put(away = true)
         runCurrent()
         assertEquals(CAST_ROW, app.shown.bar?.key)
         app.bar.press(app.shown.bar!!)
-        assertEquals(listOf(true), app.castPresses)
+        runCurrent()
+        assertEquals(listOf("play"), app.tv.does)
     }
 
     @Test

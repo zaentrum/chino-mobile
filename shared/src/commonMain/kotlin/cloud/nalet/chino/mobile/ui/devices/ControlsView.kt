@@ -40,6 +40,8 @@ internal data class ControlsView(
     val forward: Boolean = false,
     val next: Boolean = false,
     val stop: Boolean = false,
+    /** What the button that stops reads. */
+    val stopWord: String = STOP,
     /** The part a skip would leave: `intro` or `recap`. */
     val skip: String? = null,
     /** The menus' button is there; [tracksRead]: and their rows are. */
@@ -101,6 +103,7 @@ internal fun controlsView(of: ControlsOf, title: RemoteTitle, nowMs: Long): Cont
         forward = "forward" in can,
         next = "next" in can && title.hasNext,
         stop = "stop" in can,
+        stopWord = if (of.cast?.ours == true) STOP_CASTING else STOP,
         skip = part.takeIf { "skip" in can },
         tracks = ("audio" in can || "subtitles" in can) && title.hasTracks,
         tracksRead = ("audio" in can && title.audio.isNotEmpty()) || ("subtitles" in can && title.hasSubtitles),

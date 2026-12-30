@@ -74,6 +74,7 @@ import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.cast.CastButton
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.api.Segment
+import cloud.nalet.chino.mobile.data.devices.CAST_ROW
 import cloud.nalet.chino.mobile.data.devices.Control
 import cloud.nalet.chino.mobile.data.devices.ControlsOf
 import cloud.nalet.chino.mobile.data.downloads.DeviceKind
@@ -112,26 +113,38 @@ import com.composables.icons.lucide.RotateCw
 import com.composables.icons.lucide.Square
 import com.composables.icons.lucide.Volume2
 import com.composables.icons.lucide.VolumeX
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Whether the full controls lie over the page now. */
+/** The device whose full controls lie over the page now, by its key; null for
+ *  none. Past sign-in, those of this phone's own cast whatever the server is,
+ *  those of another device where the server has devices. */
 @Composable
-internal fun deviceControlsOpen(): Boolean {
-    if (!devicesShown()) return false
+private fun controlsShown(): String? {
     val container = LocalAppContainer.current
-    val open = remember(container) { container.deviceBar.controls.map { it != null }.distinctUntilChanged() }
-    return open.collectAsState(container.deviceBar.controls.value != null).value
+    val signedIn by container.devicesSignedInScreen.collectAsState()
+    val devices = devicesShown()
+    val open = remember(container) { container.deviceBar.controls.map { it?.key }.distinctUntilChanged() }
+    val key = open.collectAsState(container.deviceBar.controls.value?.key).value
+    return key?.takeIf { devices || signedIn && it == CAST_ROW }
 }
 
-/** The full controls of one of the person's devices, over the page that has
- *  the bar (figures 14.15 and 14.16); nothing while they are closed. */
+/** Whether the full controls lie over the page now. */
 @Composable
-internal fun RemoteControlsOverlay() {
-    if (!devicesShown()) return
+internal fun deviceControlsOpen(): Boolean = controlsShown() != null
+
+/** The full controls of one of the person's devices, or of this phone's cast,
+ *  over the page that has the bar (figures 14.15 and 14.16); nothing while
+ *  they are closed. Over this app's player, those of the cast alone, asked
+ *  for from outside it. */
+@Composable
+internal fun RemoteControlsOverlay(onPlayer: Boolean = false) {
+    val shown = controlsShown() ?: return
+    if (onPlayer && shown != CAST_ROW) return
     val container = LocalAppContainer.current
     val of by container.deviceBar.controls.collectAsState()
     val open = of ?: return
@@ -147,16 +160,35 @@ private fun RemoteControls(of: ControlsOf) {
     val playing = device?.told?.playing
     val can = device?.told?.can?.toSet().orEmpty()
 
-    // What is read of the title it plays.
+    // What is read of the title it plays. A cast's tracks are its TV's, and
+    // its neighbours the cast's own: of those only the name and the marks are
+    // read.
     var held by remember { mutableStateOf<HeldTitle?>(null) }
     val id = playing?.readId
-    LaunchedEffect(id, can) {
+    val cast = of.cast
+    val asks = if (cast == null) can else emptySet()
+    LaunchedEffect(id, asks) {
         if (id != null) {
-            val parts = readTitle(container.chinoApi, id, can, remoteCaps(zapCodecCaps())) { menuLanguages(container) }
-            held = readInto(held, of.key, id, can, parts)
+            val parts = readTitle(container.chinoApi, id, asks, remoteCaps(zapCodecCaps())) { menuLanguages(container) }
+            held = readInto(held, of.key, id, asks, parts)
         }
     }
-    val title = heldTitle(held, of.key, playing, can)
+    // The order of a cast's subtitle menu, the phone's own settings until the
+    // server's are read, or for as long as it can't be.
+    var languages by remember { mutableStateOf(MenuLanguages(null, null, emptyList(), preferredLanguageTags().firstOrNull())) }
+    if (cast != null) {
+        LaunchedEffect(Unit) {
+            languages = try {
+                menuLanguages(container)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                languages
+            }
+        }
+    }
+    val read = heldTitle(held, of.key, playing, asks)
+    val title = if (cast == null) read else read.ofCast(cast, languages)
 
     // The place counts on between two words while it plays; an asked place is
     // let go when its answer is no longer waited for.
@@ -189,7 +221,8 @@ private fun RemoteControls(of: ControlsOf) {
             // Held sideways, the controls stand beside the artwork.
             val wide = maxWidth > maxHeight
             Column(modifier = Modifier.fillMaxSize()) {
-                Header(devicesOff = view.devicesOff, onClose = close, onDevices = bar::openList)
+                // A server without devices has no list of them.
+                Header(devices = devicesShown(), devicesOff = view.devicesOff, onClose = close, onDevices = bar::openList)
                 if (of.unreachableAtMs != null) {
                     unreachableBanner(container, offline = true)?.let {
                         InformationBanner(it, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
@@ -227,7 +260,7 @@ private suspend fun menuLanguages(container: AppContainer): MenuLanguages {
 }
 
 @Composable
-private fun Header(devicesOff: Boolean, onClose: () -> Unit, onDevices: () -> Unit) {
+private fun Header(devices: Boolean, devicesOff: Boolean, onClose: () -> Unit, onDevices: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = HEADER_HEIGHT).padding(start = 8.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -236,10 +269,12 @@ private fun Header(devicesOff: Boolean, onClose: () -> Unit, onDevices: () -> Un
             Icon(Lucide.ChevronDown, contentDescription = null, tint = ChinoFg, modifier = Modifier.size(28.dp))
         }
         Spacer(modifier = Modifier.weight(1f))
-        Press(name = DEVICES, onClick = onDevices, enabled = !devicesOff) {
-            Icon(Lucide.MonitorSmartphone, contentDescription = null, tint = ChinoCloudBlue, modifier = Modifier.size(24.dp))
+        if (devices) {
+            Press(name = DEVICES, onClick = onDevices, enabled = !devicesOff) {
+                Icon(Lucide.MonitorSmartphone, contentDescription = null, tint = ChinoCloudBlue, modifier = Modifier.size(24.dp))
+            }
+            Spacer(modifier = Modifier.width(4.dp))
         }
-        Spacer(modifier = Modifier.width(4.dp))
         // Google's own, where the system offers Google Cast (14.7.9).
         CastButton(modifier = Modifier.size(TOUCH))
     }
@@ -630,7 +665,7 @@ private fun BottomRow(view: ControlsView, onPanel: () -> Unit) {
         }
         Box(modifier = Modifier.size(TOUCH)) {
             if (view.stop) {
-                Boxed(name = STOP, onClick = { bar.ask(view.stopAsk()) }, enabled = !view.off) {
+                Boxed(name = view.stopWord, onClick = { bar.ask(view.stopAsk()) }, enabled = !view.off) {
                     if (Control.Stop in view.busy) Loader() else Glyph(Lucide.Square)
                 }
             }

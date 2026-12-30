@@ -171,43 +171,6 @@ internal fun MediaTrack.toTvTrack(): TvTrack = TvTrack(
     sdh = isSdhSubtitle(name),
 )
 
-/** The TV's tracks of [this] media, its subtitles named as the phone names a
- *  subtitle ([tvSubtitleNames]): what the chooser of the TV's tracks lists -
- *  of two that read the same one, the one [active] where it is one of them.
- *  Nothing else of the media is in it. */
-internal fun MediaInfo.withSubtitleNames(
-    active: LongArray = LongArray(0),
-    /** The media's tracks as the phone knows them: which of them are the
-     *  foreign-language parts, where the TV's own role and name do not say. */
-    known: List<TvTrack> = mediaTracks.orEmpty().map { it.toTvTrack() },
-): MediaInfo {
-    val tracks = mediaTracks.orEmpty()
-    val names = tvSubtitleNames(known, active.toList())
-    return MediaInfo.Builder(contentId.orEmpty())
-        .setStreamType(streamType)
-        .setMediaTracks(
-            tracks.mapNotNull { t ->
-                when {
-                    names[t.id] != null -> t.named(names.getValue(t.id))
-                    t.type == MediaTrack.TYPE_TEXT -> null
-                    else -> t
-                }
-            },
-        )
-        .build()
-}
-
-private fun MediaTrack.named(name: String): MediaTrack =
-    MediaTrack.Builder(id, type)
-        .setSubtype(subtype)
-        .setName(name)
-        .setLanguage(language)
-        .setContentId(contentId)
-        .setContentType(contentType)
-        .setRoles(roles)
-        .setCustomData(customData)
-        .build()
-
 /** [tag] as the media's custom data:
  *  `{"chino": {item, extra, owner, progress, load, exp}}`. */
 internal fun castTagJson(tag: CastTag): JSONObject =

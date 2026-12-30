@@ -72,7 +72,8 @@ class DeviceControlsTest {
         val bar = DeviceBar(
             phone.devices,
             MutableStateFlow<CastHere?>(null),
-            {},
+            MutableStateFlow<CastPlays?>(null),
+            { AskReply(Outcome.NoAnswer) },
             backgroundScope,
             now = { BOOT + testScheduler.currentTime },
         )

@@ -17,11 +17,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
-import androidx.core.app.NavUtils
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
 import androidx.fragment.app.DialogFragment
-import androidx.lifecycle.Lifecycle
 import androidx.mediarouter.app.MediaRouteButton
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -29,14 +27,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleCallback
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
-import cloud.nalet.chino.mobile.cast.CastExpandedControlsActivity
+import cloud.nalet.chino.mobile.cast.CastControlsActivity
 import cloud.nalet.chino.mobile.cast.CastPlaybackService
 import cloud.nalet.chino.mobile.cast.ChinoMiniControllerFragment
 import cloud.nalet.chino.mobile.data.model.CatalogDate
 import cloud.nalet.chino.mobile.formatDeviceDate
 import cloud.nalet.chino.mobile.shared.R
 import com.google.android.gms.cast.framework.CastButtonFactory
-import com.google.android.gms.cast.framework.media.widget.ExpandedControllerActivity
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -51,7 +48,7 @@ import com.google.android.gms.cast.framework.R as CastR
  * an emulator, without a device to cast to: the Cast button and its device
  * chooser (an AppCompat dialog, which needs the activity's AppCompat theme),
  * the bar's fragment with its "playing on" line in place of Google's and
- * Inter from the theme, the full controls with their slots set up, casting's
+ * Inter from the theme, the way into the app's controls of a cast, casting's
  * foreground service, and Google's words kept English. None of the widgets
  * shows in the app without a Cast device on the network - this is what a
  * phone runs once one is there.
@@ -122,45 +119,27 @@ class CastWidgetsInstrumentedTest {
     }
 
     @Test
-    fun theFullControlsSlotsAreBackForwardAndStopCastingAndBackLeadsIntoTheApp() {
-        var slots: List<Pair<CharSequence?, CharSequence?>>? = null
-        var parent: String? = null
+    fun theWayToTheCastsControlsBringsTheAppToTheFront() {
+        var front: Activity? = null
         val watch = ActivityLifecycleCallback { activity: Activity, stage: Stage ->
-            if (stage == Stage.CREATED && activity is CastExpandedControlsActivity && slots == null) {
-                val controls = activity as ExpandedControllerActivity
-                slots = (1..3).map { slot ->
-                    val view = controls.getButtonImageViewAt(slot)
-                    view.contentDescription to view.tooltipTextOrNull()
-                }
-                parent = NavUtils.getParentActivityName(activity)
-            }
+            if (stage == Stage.RESUMED && activity is MainActivity) front = activity
         }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
         ActivityLifecycleMonitorRegistry.getInstance().addLifecycleCallback(watch)
         try {
-            ActivityScenario.launch(CastExpandedControlsActivity::class.java).use { scenario ->
-                // Without a session the expanded controller finishes itself -
-                // after it set its slots up.
-                val start = SystemClock.uptimeMillis()
-                while (scenario.state != Lifecycle.State.DESTROYED && SystemClock.uptimeMillis() - start < 10_000) {
-                    InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-                }
-                assertEquals(Lifecycle.State.DESTROYED, scenario.state)
+            // As Google's bar, its notification and the lock screen start it.
+            context.startActivity(Intent(context, CastControlsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val start = SystemClock.uptimeMillis()
+            while (front == null && SystemClock.uptimeMillis() - start < 10_000) {
+                instrumentation.waitForIdleSync()
+                SystemClock.sleep(100)
             }
+            assertNotNull("the app came to the front", front)
         } finally {
             ActivityLifecycleMonitorRegistry.getInstance().removeLifecycleCallback(watch)
+            instrumentation.runOnMainSync { front?.finish() }
         }
-        assertEquals(
-            listOf("back 10 seconds", "forward 10 seconds", "stop casting"),
-            slots?.map { it.first?.toString() },
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            assertEquals(listOf("back 10 seconds", "forward 10 seconds", "stop casting"), slots?.map { it.second?.toString() })
-        }
-        assertEquals(MainActivity::class.java.name, parent)
     }
-
-    private fun View.tooltipTextOrNull(): CharSequence? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) tooltipText else null
 
     @Test
     fun castingsForegroundServiceIsOfTheMediaPlaybackKindAndStopsWithNothingPlaying() {
