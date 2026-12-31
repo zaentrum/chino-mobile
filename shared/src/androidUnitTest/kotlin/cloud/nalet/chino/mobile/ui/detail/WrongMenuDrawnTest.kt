@@ -1,19 +1,33 @@
 package cloud.nalet.chino.mobile.ui.detail
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.unit.toSize
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import cafe.adriel.voyager.core.screen.Screen
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
@@ -76,6 +90,8 @@ import cloud.nalet.chino.mobile.ui.AccessibilityNodes
 import cloud.nalet.chino.mobile.ui.player.AutoCloseGuard
 import cloud.nalet.chino.mobile.ui.player.LocalAutoCloseGuard
 import cloud.nalet.chino.mobile.ui.screenReaderOn
+import cloud.nalet.chino.mobile.ui.theme.ChinoBorder2
+import cloud.nalet.chino.mobile.ui.theme.ChinoSurface
 import cloud.nalet.chino.mobile.ui.theme.ChinoTheme
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.Flag
@@ -86,6 +102,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -150,7 +167,10 @@ class WrongMenuDrawnTest {
         dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.requestUrl?.encodedPath ?: return MockResponse().setResponseCode(404)
+                if (gone) return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
                 return when {
+                    path == "/api/v1/items/ep1" ->
+                        json("""{"id":"ep1","title":"First Episode","type":"episode","parent_id":"show","season_number":1,"episode_number":1${member("ep1")}}""")
                     path == "/api/config" -> json("""{"product":"chino","features":$features}""")
                     path == "/api/v1/me/stream-token" -> json("""{"stream_token":"tok","expires_at":"2099-01-01T00:00:00Z"}""")
                     path == "/api/v1/items/film" ->
@@ -193,7 +213,27 @@ class WrongMenuDrawnTest {
 
     private var withKeyboard = false
 
-    private fun page(id: String): AppContainer {
+    /** While set, the network is gone: no request has an answer. */
+    @Volatile private var gone = false
+
+    private var navigator: Navigator? = null
+
+    private class Elsewhere : Screen {
+        @Composable
+        override fun Content() {
+            Text("another screen")
+        }
+    }
+
+    /** The page of [id], drawn once [until] shows on it. [thenGone]: the
+     *  network goes after the server was asked what it offers, before the
+     *  page loads. */
+    private fun page(
+        id: String,
+        until: String = if (id == "film") "An invented story." else "Season 1",
+        thenGone: Boolean = false,
+        setContent: (@Composable () -> Unit) -> Unit = { compose.setContent(it) },
+    ): AppContainer {
         runBlocking {
             PlatformServerConfigStoreFactory(app).create().save(
                 ServerConfig(baseUrl = web.url("/api/").toString(), issuer = web.url("/auth").toString(), clientId = "chino"),
@@ -222,7 +262,8 @@ class WrongMenuDrawnTest {
             // As the shell does: ask the server what it offers.
             c.serverReach.check()
         }
-        compose.setContent {
+        gone = thenGone
+        setContent {
             CompositionLocalProvider(
                 LocalAppContainer provides c,
                 LocalSignInLauncher provides NoSignIn,
@@ -231,12 +272,15 @@ class WrongMenuDrawnTest {
             ) {
                 ChinoTheme {
                     Box(modifier = width?.let { Modifier.width(it.dp) } ?: Modifier) {
-                        Navigator(DetailScreen(id)) { CurrentScreen() }
+                        Navigator(DetailScreen(id)) { nav ->
+                            navigator = nav
+                            CurrentScreen()
+                        }
                     }
                 }
             }
         }
-        waitForText(if (id == "film") "An invented story." else "Season 1")
+        waitForText(until)
         return c
     }
 
@@ -278,7 +322,23 @@ class WrongMenuDrawnTest {
         waitForText("First Episode")
     }
 
-    private fun bounds(node: SemanticsNode): Rect = node.boundsInRoot
+    /** Where [node] is laid out, on the screen or below it: nothing clipped. */
+    private fun bounds(node: SemanticsNode): Rect = Rect(node.positionInRoot, node.size.toSize())
+
+    private fun inWindow(node: SemanticsNode): Rect = Rect(node.positionInWindow, node.size.toSize())
+
+    /** Where the window of the menu that says [item] stands, in the app's. */
+    private fun menuAt(item: String): Rect {
+        val window = popupView(compose.onNode(hasText(item)).fetchSemanticsNode()).parent as View
+        val at = window.layoutParams as WindowManager.LayoutParams
+        return Rect(Offset(at.x.toFloat(), at.y.toFloat()), Size(window.width.toFloat(), window.height.toFloat()))
+    }
+
+    private fun draw(view: View): Bitmap {
+        val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        compose.runOnUiThread { view.draw(Canvas(picture)) }
+        return picture
+    }
 
     private fun nodes(matcher: SemanticsMatcher) = compose.onAllNodes(matcher).fetchSemanticsNodes()
 
@@ -293,7 +353,7 @@ class WrongMenuDrawnTest {
         others.forEach {
             val other = bounds(it)
             assertTrue(
-                other.center.y < last.top || other.right <= last.left + 1,
+                other.center.y < last.top || (other.center.y <= last.bottom && other.right <= last.left + 1),
                 "${it.config} at $other comes after the menu button at $last",
             )
         }
@@ -587,6 +647,150 @@ class WrongMenuDrawnTest {
         compose.runOnUiThread { c.serverReach.report(false) }
         compose.waitForIdle()
         assertEquals(listOf("more for S01E02"), buttons())
+    }
+
+    @Test
+    fun theMenuIsStillOpenOnceThePageIsDrawnAnewFromWhatItSaved() {
+        val restoration = StateRestorationTester(compose)
+        page("film") { restoration.setContent(it) }
+        open("Demo Film")
+        restoration.emulateSavedInstanceStateRestore()
+        waitForText("wrong movie")
+    }
+
+    @Test
+    fun aPageOpenedByAnEpisodeSaysTheShowsStateToo() {
+        wrong["show"] = "\"corrected\""
+        page("ep1")
+        open("Demo Show")
+        waitForText("wrong show · corrected")
+    }
+
+    @Test
+    fun backOnThePageTheTitlesStateIsReadAgain() {
+        page("film")
+        wrong["film"] = "\"checked\""
+        compose.runOnUiThread { navigator!!.push(Elsewhere()) }
+        waitForText("another screen")
+        compose.runOnUiThread { navigator!!.pop() }
+        waitForText("An invented story.")
+        open("Demo Film")
+        waitForText("wrong movie · checked")
+    }
+
+    @Test
+    fun theDrawnIconIsTheCheckForAReportedTitleAndTheFlagElse() {
+        wrong["show"] = "\"reported\""
+        wrong["ep2"] = "\"corrected\""
+        page("show")
+        openSeason()
+        // What stands before the words of the open item.
+        fun icon(name: String, text: String): Bitmap {
+            open(name)
+            val item = compose.onNode(hasText(text)).fetchSemanticsNode()
+            val words = compose.onNode(hasText(text), useUnmergedTree = true).fetchSemanticsNode()
+            val left = bounds(item).left.toInt()
+            val picture = Bitmap.createBitmap(
+                draw(popupView(item)), left, bounds(item).top.toInt(), bounds(words).left.toInt() - left, item.size.height,
+            )
+            closeMenu(text)
+            return picture
+        }
+        val reported = icon("Demo Show", "wrong show · reported")
+        val none = icon("S01E01", "wrong episode")
+        val corrected = icon("S01E02", "wrong episode · corrected")
+        assertTrue(none.sameAs(corrected), "the same flag for both")
+        assertTrue(!reported.sameAs(none), "the check, not the flag, for the reported one")
+    }
+
+    @Test
+    fun theMenuIsTheAppsSurfaceWithItsBorder() {
+        page("film")
+        open("Demo Film")
+        val picture = draw(popupView(compose.onNode(hasText("wrong movie")).fetchSemanticsNode()))
+        assertEquals(ChinoBorder2.toArgb(), picture.getPixel(0, picture.height / 2), "the border")
+        assertEquals(ChinoSurface.toArgb(), picture.getPixel(6, 6), "the surface")
+    }
+
+    @Test
+    fun theMenuStandsUnderItsButtonEndOnEnd() {
+        page("show")
+        open("Demo Show")
+        val button = inWindow(button("Demo Show").fetchSemanticsNode())
+        val menu = menuAt("wrong show")
+        assertEquals(button.bottom + 8, menu.top)
+        assertEquals(button.right, menu.right)
+    }
+
+    @Test
+    @Config(qualifiers = "w780dp-h360dp-land-xhdpi")
+    fun turnedWithNoRoomUnderItsButtonTheMenuStandsOverIt() {
+        page("film")
+        open("Demo Film")
+        val button = inWindow(button("Demo Film").fetchSemanticsNode())
+        val menu = menuAt("wrong movie")
+        assertEquals(button.top - 8, menu.bottom)
+        assertEquals(button.right, menu.right)
+    }
+
+    @Test
+    fun theMenuStaysClearOfTheSystemsBars() {
+        page("show")
+        open("Demo Show")
+        val node = button("Demo Show").fetchSemanticsNode()
+        val button = inWindow(node)
+        assertEquals(button.bottom + 8, menuAt("wrong show").top)
+        // A bar at the foot that reaches up to the button.
+        val bar = compose.activity.window.decorView.height - button.bottom.toInt()
+        compose.runOnUiThread {
+            ViewCompat.dispatchApplyWindowInsets(
+                popupView(node),
+                WindowInsetsCompat.Builder()
+                    .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, bar))
+                    .build(),
+            )
+        }
+        compose.waitForIdle()
+        assertEquals(button.top - 8, menuAt("wrong show").bottom)
+    }
+
+    @Test
+    fun aDownloadThatWaitsForItsCheckHasNoMenuOutOfReachEither() {
+        downloads.entries.value = listOf(entry("film", status = DownloadStatus.CheckNeeded(1_000_000)))
+        val c = page("film")
+        compose.runOnUiThread { c.serverReach.report(false) }
+        compose.waitForIdle()
+        assertEquals(emptyList(), buttons())
+    }
+
+    @Test
+    fun thePageFromThePhoneHasNoMenu() {
+        downloads.entries.value = listOf(entry("film"))
+        page("film", until = "Demo film", thenGone = true)
+        assertEquals(emptyList(), buttons())
+        // Deleted on this very page: no download now, and the page still the
+        // phone's.
+        compose.runOnUiThread { downloads.entries.value = emptyList() }
+        compose.waitForIdle()
+        assertTrue(shown("Demo film"))
+        assertEquals(emptyList(), buttons())
+    }
+
+    @Test
+    fun theNetworkGoneAFailedPressTakesTheMenuFromADownloadedTitle() {
+        downloads.entries.value = listOf(entry("film"))
+        page("film")
+        open("Demo Film")
+        gone = true
+        press("wrong movie")
+        compose.waitUntil(30_000) { buttons().isEmpty() }
+        assertTrue(!shown("wrong movie · not sent"), "its menu went with it")
+    }
+
+    @Test
+    fun overItsButtonTheMenuStaysUnderTheTopBar() {
+        // 200 high: no room under the button, and none over it.
+        assertEquals(48 + 32, place(IntRect(504, 40, 600, 136), window = IntSize(720, 200)).y)
     }
 
     private val provider = ButtonMenuPosition(gap = 8, gutter = 32, top = 48, bottom = 96)
