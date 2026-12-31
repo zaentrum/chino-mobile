@@ -5,8 +5,13 @@ import cloud.nalet.chino.mobile.data.MarkOrder
 import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.api.ProgressBody
 import cloud.nalet.chino.mobile.data.api.callsOf
+import cloud.nalet.chino.mobile.data.play.SessionEnded
+import cloud.nalet.chino.mobile.data.play.playAnswer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -30,6 +35,8 @@ data class PlayedPosition(
     @SerialName("at") val atMs: Long,
     /** How many times sending it has failed so far. */
     val attempts: Int = 0,
+    /** The play session it was played in, where there was one. */
+    val session: String? = null,
 ) {
     fun sameTitle(other: PlayedPosition): Boolean =
         lowerHost(server) == lowerHost(other.server) && accountId == other.accountId && itemId == other.itemId
@@ -221,11 +228,12 @@ class ProgressQueue(
      * The queue is not locked while a position is on its way: the player
      * keeps saving, and a position played again meanwhile stays for the next
      * flush. Other accounts' and servers' positions stay: they go with their
-     * own sign-in.
+     * own sign-in. One that is [held] back stays for a later flush.
      */
     suspend fun flush(
         server: String,
         accountId: String,
+        held: (PlayedPosition) -> Boolean = { false },
         sendWatched: suspend (WatchedMark) -> SendOutcome = { SendOutcome.Wait },
         send: suspend (PlayedPosition) -> SendOutcome,
     ): FlushResult = flushing.withLock {
@@ -233,6 +241,7 @@ class ProgressQueue(
         var dropped = 0
         var stopped = false
         for (p in pending(server, accountId)) {
+            if (held(p)) continue
             when (send(p)) {
                 SendOutcome.Sent -> {
                     sent++
@@ -356,26 +365,46 @@ class ProgressSync(
      *  a connection is back, even with the app closed, and again while the
      *  server does not take it. */
     private val onQueued: () -> Unit = {},
+    /** Called when the server refused a position as its play session was
+     *  taken over by another device. */
+    private val onMoved: (session: String) -> Unit = {},
     /** Called with whether the server answered a position. */
     private val onReach: (Boolean) -> Unit = {},
     private val now: () -> Long = { currentTimeMillis() },
 ) {
+    /** The titles whose kept positions are held back ([hold]). */
+    private val held = MutableStateFlow<List<String>>(emptyList())
+
+    /** Until the returned function is called, no position kept of [itemId]
+     *  is sent: one of this phone's from before would be read as the place
+     *  of the device the title is being taken over from. */
+    fun hold(itemId: String): () -> Unit {
+        held.update { it + itemId }
+        return { held.update { it - itemId } }
+    }
+
     /** Saves a position of [itemId], in the app's scope: it outlives the
      *  player that played it. [openedFor]: the account the player opened
-     *  for ([saveNow]). */
-    fun save(itemId: String, positionSec: Int, durationSec: Int, openedFor: String? = null) {
-        scope.launch { runCatching { saveNow(itemId, positionSec, durationSec, openedFor) } }
-    }
+     *  for ([saveNow]); [session]: the play session it was played in. The job
+     *  is done once the position was sent, or kept. */
+    fun save(itemId: String, positionSec: Int, durationSec: Int, openedFor: String? = null, session: String? = null): Job =
+        scope.launch { runCatching { saveNow(itemId, positionSec, durationSec, openedFor, session) } }
 
     /** [save], waited for: what became of the position. Given [openedFor],
      *  the account the player opened for, it goes with that account's own
      *  bearer, and nothing is saved once another account is signed in
      *  ([signedIn]); null: for the account signed in now. */
-    suspend fun saveNow(itemId: String, positionSec: Int, durationSec: Int, openedFor: String? = null): SendOutcome? {
+    suspend fun saveNow(
+        itemId: String,
+        positionSec: Int,
+        durationSec: Int,
+        openedFor: String? = null,
+        session: String? = null,
+    ): SendOutcome? {
         val accountId = account() ?: return null
         if (openedFor != null && accountId != openedFor) return null
         val bearer = openedFor?.let { ownBearer(it) ?: return null }?.value
-        val p = PlayedPosition(server(), accountId, itemId, positionSec, durationSec, now())
+        val p = PlayedPosition(server(), accountId, itemId, positionSec, durationSec, now(), session = session)
         if (onPhone(accountId, itemId)) queue.remember(p)
         val outcome = send(p, bearer = bearer, queued = false)
         when (outcome) {
@@ -430,6 +459,7 @@ class ProgressSync(
         return queue.flush(
             server(),
             accountId,
+            held = { it.itemId in held.value },
             send = { send(it, bearer, queued = true) },
             sendWatched = { sendWatched(it, turnOf(it.itemId, it.showId), bearer, queued = true) },
         )
@@ -456,8 +486,8 @@ class ProgressSync(
      * and the account is signed in. For a title on the phone it is where its
      * download resumes here.
      */
-    suspend fun keepUnsent(accountId: String, itemId: String, positionSec: Int, durationSec: Int) {
-        val p = PlayedPosition(server(), accountId, itemId, positionSec, durationSec, now())
+    suspend fun keepUnsent(accountId: String, itemId: String, positionSec: Int, durationSec: Int, session: String? = null) {
+        val p = PlayedPosition(server(), accountId, itemId, positionSec, durationSec, now(), session = session)
         if (onPhone(accountId, itemId)) queue.remember(p)
         if (queue.enqueue(p)) onQueued()
     }
@@ -529,7 +559,7 @@ class ProgressSync(
         // Without a bearer of its own given, the client's - of the account
         // that played it all the same.
         withContext(callsOf(p.accountId)) {
-            post(p.itemId, ProgressBody(positionSec = p.positionSec, durationSec = p.durationSec, playedMsAgo = age), bearer)
+            post(p.itemId, ProgressBody(p.positionSec, p.durationSec, playedMsAgo = age, session = p.session), bearer)
         }
         onReach(true)
         SendOutcome.Sent
@@ -537,7 +567,13 @@ class ProgressSync(
         throw e
     } catch (e: Exception) {
         reachOf(e)
-        if (e.isNotThere()) onRefused(p.accountId, p.itemId)
+        // Its session has ended: the title is there all the same.
+        val ended = (e as? ApiStatusException)?.takeIf { it.status == 410 }?.let { playAnswer<SessionEnded>(it.body) }?.takeIf { it.by != null }
+        if (ended != null) {
+            if (ended.moved) p.session?.let(onMoved)
+        } else if (e.isNotThere()) {
+            onRefused(p.accountId, p.itemId)
+        }
         sendOutcomeOf(e)
     }
 

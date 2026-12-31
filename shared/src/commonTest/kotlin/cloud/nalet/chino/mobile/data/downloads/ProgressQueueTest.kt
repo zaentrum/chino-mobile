@@ -508,4 +508,61 @@ class ProgressSyncTest {
         assertNull(s.flush())
         assertFalse(s.hasPending())
     }
+
+    @Test
+    fun aPlaceKeptEarlierWaitsWhileItsTitleIsTakenOver() = runTest {
+        val store = JsonBookStore()
+        val q = ProgressQueue(store)
+        q.enqueue(played("film", 600, at = 1))
+        q.enqueue(played("episode", 30, at = 2))
+        serverUp = true
+        val sent = mutableListOf<ProgressBody>()
+        val s = ProgressSync(
+            queue = q,
+            post = { _, body, _ -> sent += body },
+            account = { account },
+            server = { SERVER },
+            scope = this,
+            bearerOf = { id -> "token-of-$id" },
+        )
+        val go = s.hold("film")
+        s.flush()
+        assertEquals(listOf(30), sent.map { it.positionSec })
+        go()
+        s.flush()
+        assertEquals(listOf(30, 600), sent.map { it.positionSec })
+    }
+
+    @Test
+    fun aPlaceNamesItsSessionAndOneOfASessionTakenOverIsNoWordOfTheTitle() = runTest {
+        serverUp = true
+        val moved = mutableListOf<String>()
+        val gone = mutableListOf<String>()
+        val bodies = mutableListOf<ProgressBody>()
+        var answer = """{"error":"session_ended","by":"self","moved":true}"""
+        val store = JsonBookStore()
+        val s = ProgressSync(
+            queue = ProgressQueue(store),
+            post = { _, body, _ ->
+                bodies += body
+                throw ApiStatusException(410, "v1/items/film/progress", "session_ended", body = answer)
+            },
+            account = { account },
+            server = { SERVER },
+            scope = this,
+            bearerOf = { id -> "token-of-$id" },
+            onRefused = { _, itemId -> gone += itemId },
+            onMoved = { moved += it },
+        )
+        assertEquals(SendOutcome.Drop, s.saveNow("film", 600, 5_400, session = "s1"))
+        assertEquals("s1", bodies.single().session)
+        assertEquals(listOf("s1"), moved)
+        assertEquals(emptyList(), gone)
+        assertEquals(emptyList(), ProgressQueue(store).pending(SERVER, account!!))
+        // A title that is gone is told as before.
+        answer = ""
+        s.saveNow("film", 600, 5_400, session = "s1")
+        assertEquals(listOf("film"), gone)
+        assertEquals(1, moved.size)
+    }
 }
