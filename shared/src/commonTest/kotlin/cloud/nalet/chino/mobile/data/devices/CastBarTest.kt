@@ -231,6 +231,8 @@ class CastBarTest {
             TvTrack(6, TvTrackType.Text, "en", "English (2)"),
             TvTrack(7, TvTrackType.Text, "en", "English", forced = true),
             TvTrack(8, TvTrackType.Text, "en", "English SDH", sdh = true),
+            // Foreign-language parts alone: a language that has no subtitle.
+            TvTrack(9, TvTrackType.Text, "fr", "French", forced = true),
         )
         val cast = shownBy(casting(), tracks = tracks, active = listOf(2, 6))
         app.says(casting(), cast)
