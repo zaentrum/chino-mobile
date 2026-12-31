@@ -748,7 +748,7 @@ private fun IosPlaybackSurface(
 
             override fun ended() = c.snapshot.ended
 
-            override fun positionMs() = c.snapshot.positionMs.coerceAtLeast(0L)
+            override fun positionMs() = c.place().ms
 
             override fun durationMs() = c.durationMs.takeIf { it > 0 }
 
@@ -802,9 +802,9 @@ private fun IosPlaybackSurface(
         asked.covered = { reportDraft != null }
         asked.gone = { c.failure?.notFound == true }
         asked.failed = { c.failure != null }
-        asked.placeKnown = { !state.mode.progress || state.writable }
+        asked.placeKnown = { c.place().known }
         asked.loaded = { c.started && !c.snapshot.waiting }
-        asked.save = { ms -> if (state.mode.progress && state.writable) c.savePlace((ms / 1000).toInt()) else null }
+        asked.save = { ms -> if (state.mode.progress && c.place().known) c.savePlace((ms / 1000).toInt()) else null }
         asked.giveUp = { c.giveAway() }
     }
     DisposableEffect(asked) {
