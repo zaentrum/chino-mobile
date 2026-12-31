@@ -9,8 +9,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.offline.Download
@@ -107,6 +113,7 @@ class PlayerStartsDrawnTest {
     }
 
     @Volatile private var beat: () -> MockResponse = { MockResponse().setResponseCode(204) }
+    @Volatile private var saved: () -> MockResponse = { MockResponse().setResponseCode(204) }
 
     /** The account's other devices; null: the test doesn't look at them. */
     @Volatile private var household: List<String>? = null
@@ -146,11 +153,12 @@ class PlayerStartsDrawnTest {
                     route.startsWith("/api/v1/play/sessions/") -> MockResponse().setResponseCode(204)
                     route.endsWith("/progress") && request.method == "POST" -> {
                         places += "$item ${request.body.readUtf8()}"
-                        MockResponse().setResponseCode(204)
+                        saved()
                     }
                     route.endsWith("/progress") -> json("""{"position_sec":600}""")
                     route == "/api/v1/items/$item" && (item == "one" || item == "two") ->
                         json("""{"id":"$item","title":"Harbour Lights","type":"movie","duration_ms":7200000}""")
+                    item == "slow" -> MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)
                     route.endsWith("/play/master.m3u8") -> playlist("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,CODECS=\"avc1.640028\"\nv0/index.m3u8\n")
                     route.endsWith("/index.m3u8") -> playlist(
                         "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:3600\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MAP:URI=\"init.mp4\"\n" +
@@ -339,6 +347,54 @@ class PlayerStartsDrawnTest {
         assertEquals(emptyList(), places.filter { it.startsWith("two") })
     }
 
+    /** A screen reader says it and nothing else, and its double tap, which is
+     *  no press, ends it. */
+    @Test
+    fun aStartIsSaidAsLoadingAndAScreenReaderCanEndIt() {
+        openApp()
+        val start = asks("start", "two", session = "old")
+        waitFor("opened to take over") { opened.any { "\"from\":\"old\"" in it } }
+        assertEquals(1, compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size)
+        compose.onNode(hasContentDescription("loading") and hasClickAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion))
+            .performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(DeviceAnswer.notNow, answer("answered", start))
+        waitFor("was gone") { nav.items.size == 1 }
+        assertEquals(0, asked.count { it.endsWith("/take") })
+    }
+
+    @Test
+    fun aPlayerThatWasStillLoadingIsOpenedAgainAsItWas() {
+        openApp()
+        compose.runOnUiThread { nav.push(PlayerScreen(itemId = "slow", resumeSec = 90).also { it.opening = PlayerOpening(playsHere = true) }) }
+        waitFor("began to load") { asked.any { "/items/slow" in it } }
+        val before = nav.lastItem
+        val start = asks("start", "two", session = "old")
+        waitFor("opened to take over") { opened.any { "\"from\":\"old\"" in it } }
+        val looks = asked.count { "/items/slow" in it }
+        compose.runOnUiThread { container.askedPlayers.putAway() }
+        assertEquals(DeviceAnswer.notNow, answer("answered", start))
+        waitFor("loaded the first title again") { asked.count { "/items/slow" in it } > looks }
+        assertEquals(2, nav.items.size)
+        assertNotSame(before, nav.lastItem)
+        val opening = checkNotNull((nav.lastItem as PlayerScreen).opening)
+        assertTrue(opening.playsHere && opening.order == null && opening.again == null)
+        assertEquals(emptyList(), places)
+    }
+
+    /** Someone stopped its stream: a start that came to nothing is no reason
+     *  to play it again. */
+    @Test
+    fun aPlayerWhoseStreamWasStoppedIsNotOpenedAgain() {
+        beat = { json("""{"error":"session_ended","by":"admin"}""", 410) }
+        openApp()
+        compose.runOnUiThread { nav.push(PlayerScreen(itemId = "one")) }
+        waitFor("was stopped") { answer("answered", asks("pause", "one")) == DeviceAnswer.refused("session_ended") }
+        opening = { json("""{"error":"too_many_streams","maxStreams":1,"sessions":[]}""", 409) }
+        assertEquals(DeviceAnswer.refused("too_many_streams"), answer("answered", asks("start", "two")))
+        waitFor("was gone") { nav.items.size == 1 }
+        assertEquals(2, opened.size)
+    }
+
     @Test
     fun aRefusedStartLeavesThePageThatWasThereWithNoDialogOnIt() {
         openApp()
@@ -370,6 +426,19 @@ class PlayerStartsDrawnTest {
         waitFor("was gone") { asked.any { it.endsWith("/beat") } && nav.items.size == 1 }
         assertTrue(!shows("stopped"))
         assertEquals(1, opened.size)
+    }
+
+    /** The same said to a place it saved, before any beat of its. */
+    @Test
+    fun aPlaceRefusedAsMovedHasThePlayerLeave() {
+        saved = { json("""{"error":"session_ended","by":"self","moved":true}""", 410) }
+        playerUp()
+        val saving = CoroutineScope(Dispatchers.Default).async { container.progressSync.saveNow("one", 600, 7_200, session = "s1") }
+        waitFor("saved a place") { saving.isCompleted }
+        waitFor("was gone") { nav.items.size == 1 }
+        assertTrue(!shows("stopped"))
+        assertEquals(1, opened.size)
+        assertEquals(0, asked.count { it.startsWith("DELETE /api/v1/play/sessions") })
     }
 
     @Test

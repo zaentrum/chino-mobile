@@ -231,7 +231,7 @@ internal class CastLoader(
         var fetched = fetchMaster(receiverMasterUrl(input, tok.token))
         giveUpWhereAnAdminStopped(fetched)
         if (fetched is MasterFetch.Answered && linkRefused(fetched.status)) {
-            tok = tokenOrFail(ask.copy(fresh = true))
+            tok = tokenOrFail(ask.copy(fresh = true, again = true))
             fetched = fetchMaster(receiverMasterUrl(input, tok.token))
         }
         // The server couldn't check the session just now: asked once more.
@@ -405,7 +405,7 @@ internal class CastLoader(
             MasterFetch.NoAnswer -> return CastAnswer.Failed(report.copy(probe = CastProbe.NoAnswer))
             null -> Unit
         }
-        val tok = tokenOrFail(ask.copy(fresh = probe is MasterFetch.Answered && linkRefused(probe.status)))
+        val tok = tokenOrFail(ask.copy(fresh = probe is MasterFetch.Answered && linkRefused(probe.status), again = true))
         val second = again(tok)
         if (second !is CastAnswer.Failed) return second
         val seen = when (val p = urlFor(tok)?.let { fetchMaster(it) }.also(::giveUpWhereAnAdminStopped)) {

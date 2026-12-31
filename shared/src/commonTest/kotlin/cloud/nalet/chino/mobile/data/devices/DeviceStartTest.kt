@@ -237,6 +237,27 @@ class DeviceStartTest {
         }
     }
 
+    /** Still loading it says no place, and saves none. */
+    @Test
+    fun aTitleThatWasStillLoadingIsBackUnlessItWasStopped() = stage { _ ->
+        for ((why, stops) in listOf(null to false, null to true, "session_ended" to false)) {
+            val stage = Stage(this)
+            val here = PhonePlayer(stage, "item-9")
+            here.knowsPlace = false
+            here.why = why
+            stage.show(here)
+            stage.loadsInMs = null
+            val start = stage.start()
+            stage.pass(500)
+            assertEquals("item-1", stage.top.itemId)
+            if (stops) stage.ask("stop")
+            assertEquals(notNow, stage.outcome(start))
+            val back = if (why == null && !stops) listOf("item-9") else emptyList()
+            assertEquals(back, stage.screens.map { it.itemId }, "$why $stops")
+            assertEquals(emptyList(), stage.server.saves)
+        }
+    }
+
     @Test
     fun aPausedTitleHereIsBackPaused() = stage { stage ->
         stage.show(PhonePlayer(stage, "item-9", atMs = 50_000, plays = false))
@@ -469,6 +490,23 @@ class DeviceStartTest {
         }
         assertEquals(DeviceAnswer.done("playing", 700), stage.outcome(stage.start()))
         assertEquals(listOf("handover"), asks)
+    }
+
+    /** The phone and what it casts are two devices: a stop of the one leaves
+     *  what starts on the other alone. */
+    @Test
+    fun aStopOfTheCastDoesntEndWhatStartsOnThePhone() = stage { stage ->
+        val asks = mutableListOf<String>()
+        stage.players.cast = AskedCast { ask, _, _ ->
+            asks += ask.what
+            DeviceAnswer.done(positionSec = 700)
+        }
+        val start = stage.start()
+        stage.pass(500)
+        assertEquals(DeviceAnswer.done(positionSec = 700), stage.ask("stop", cast = true))
+        assertEquals(listOf("stop"), asks)
+        assertEquals(true, stage.outcome(start)?.done)
+        assertTrue(stage.top.plays)
     }
 
     @Test

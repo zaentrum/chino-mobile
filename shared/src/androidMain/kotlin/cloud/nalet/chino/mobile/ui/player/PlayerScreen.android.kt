@@ -258,6 +258,8 @@ actual class PlayerScreen actual constructor(
 
     internal actual var ordered: Boolean = false
 
+    internal actual fun anew() = PlayerScreen(itemId, fromStart, resumeSec, extraId)
+
     @Composable
     actual override fun Content() {
         val container = LocalAppContainer.current
@@ -2576,6 +2578,15 @@ private fun PlaybackSurface(
     fun setMuted(quiet: Boolean) {
         if (quiet != muted) toggleMute()
     }
+    // The player says where its start seek goes from the moment it has its
+    // source.
+    fun place() = playerPlace(
+        keepsPlace = state.playerMode.progress,
+        placeRead = state.writable,
+        startSeekDone = player.mediaItemCount > 0,
+        positionMs = player.currentPosition,
+        goingToMs = if (pendingResumeMs >= 0) pendingResumeMs else state.resumeMs,
+    )
     val controls = object : AskedControls {
         override fun state(): String = when {
             !player.playWhenReady || player.playbackState == Player.STATE_ENDED -> "paused"
@@ -2585,7 +2596,7 @@ private fun PlaybackSurface(
 
         override fun ended() = player.playbackState == Player.STATE_ENDED
 
-        override fun positionMs() = player.currentPosition.coerceAtLeast(0L)
+        override fun positionMs() = place().ms
 
         override fun durationMs() = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
 
@@ -2641,9 +2652,9 @@ private fun PlaybackSurface(
     SideEffect { asked.controls = controls }
     DisposableEffect(player) {
         asked.halt = { pressPause() }
-        asked.placeKnown = { !state.playerMode.progress || state.writable }
+        asked.placeKnown = { place().known }
         asked.loaded = { player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED }
-        asked.save = { ms -> if (state.playerMode.progress && state.writable) savePlace(player, (ms / 1000L).toInt()) else null }
+        asked.save = { ms -> if (state.playerMode.progress && place().known) savePlace(player, (ms / 1000L).toInt()) else null }
         asked.giveUp = {
             givenUp[0] = true
             player.pause()

@@ -33,8 +33,18 @@ import kotlinx.coroutines.flow.merge
 
 /** What a token for the TV's links is asked for. [fresh]: the current one was
  *  turned down. [byViewer]: the viewer asked for this load - it is not one
- *  the phone does by itself. */
-internal data class CastAsk(val itemId: String, val extraId: String?, val fresh: Boolean, val byViewer: Boolean)
+ *  the phone does by itself. [again]: a load that asked before asks once
+ *  more, the TV or the server having turned down what it got. */
+internal data class CastAsk(
+    val itemId: String,
+    val extraId: String?,
+    val fresh: Boolean,
+    val byViewer: Boolean,
+    val again: Boolean = false,
+) {
+    /** It is for the title that is being loaded or plays, not a new load. */
+    val repeats: Boolean get() = again || fresh || !byViewer
+}
 
 /** The cast's stream was stopped, or nobody chose to free one for it: nothing
  *  is loaded, and nothing says the TV failed. */
@@ -94,6 +104,9 @@ internal class CastPlay(
     private class Next(val from: String?, val takesOver: Boolean)
 
     private var next: Next? = null
+
+    /** What the session held was opened as, where a load was to. */
+    private var openedAs: Next? = null
 
     /** The next load opens a session of its own: to take [from] over, where
      *  one is named. [takesOver]: the limit is not asked about. */
@@ -181,7 +194,10 @@ internal class CastPlay(
         // One that is asked for again stays for its title: another in its
         // place would give that up.
         val wanted = next.takeIf { ask.byViewer }?.also { next = null }
-        val session = held?.takeIf { wanted == null && !(ask.byViewer && it.takes) }?.takeIf {
+        // One that waits to take another over is asked for again as it was:
+        // else the title would play on both.
+        val waits = openedAs?.takeIf { ask.repeats && held?.takes == true && held.isOf(ask.itemId, ask.extraId) }
+        val session = held?.takeIf { wanted == null && !(ask.byViewer && it.takes && waits == null) }?.takeIf {
             (it.seeking && (!ask.byViewer || it.isOf(ask.itemId, ask.extraId))) ||
                 (!it.seeking && !ask.fresh && playsOn(it.state.value))
         }
@@ -190,9 +206,11 @@ internal class CastPlay(
                 held?.close()
                 handed.value = null
                 kept.clear()
+                val opens = wanted ?: waits
+                openedAs = opens
                 // A load the phone does by itself is of a title the TV plays
                 // already: the limit is not asked about.
-                open(ask.itemId, ask.extraId, screen, wanted?.takesOver ?: !ask.byViewer, wanted?.from).also { _session.value = it }
+                open(ask.itemId, ask.extraId, screen, opens?.takesOver ?: !ask.byViewer, opens?.from).also { _session.value = it }
             }
         val state = if (ask.byViewer) session.settled() else session.state.first { it != SessionState.Opening }
         if (session.cannotTake) throw CastGivenUp()

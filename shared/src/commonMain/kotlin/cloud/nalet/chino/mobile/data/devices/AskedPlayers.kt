@@ -119,9 +119,11 @@ interface AskedPlayer {
 /** The app's pages, as a start works them. */
 internal interface StartPages {
     /** Opens the player that carries [order] out, in the place of the one
-     *  that [stands]; the call that takes it back, or null where no player
-     *  may be opened now. */
-    fun open(order: StartOrder, stands: Stands?): (() -> Unit)?
+     *  that is there; the call that takes it back, or null where no player
+     *  may be opened now. [stands]: where that one stands, null where it
+     *  doesn't know. [ended]: its stream was stopped, and nothing starts it
+     *  again. */
+    fun open(order: StartOrder, stands: Stands?, ended: Boolean): (() -> Unit)?
 }
 
 /** What this phone casts, as another device's asks reach it. */
@@ -291,12 +293,12 @@ class AskedPlayers(
                     if (order.over == null) cast?.start(order) ?: order.fail("not_now")
                     return@coroutineScope order.result().takeUnless { order.endedHere }
                 }
-                val stands = up.lastOrNull()?.takeIf { it.account == account && order.over == null }?.let { player ->
-                    player.stands()?.also { player.save(it) }
-                }
+                val here = up.lastOrNull()?.takeIf { it.account == account && order.over == null }
+                val ended = here != null && here.controls() == null && here.whyNone() == "session_ended"
+                val stands = here?.stands()?.also { here.save(it) }
                 release = holdPlaces(wish.itemId)
                 if (!mayStart(account)) order.fail("not_now")
-                val back = if (order.over == null) pages?.open(order, stands) else null
+                val back = if (order.over == null) pages?.open(order, stands, ended) else null
                 if (back == null) order.fail("not_now")
                 val answer = order.result()
                 if (!answer.done) back?.invoke()

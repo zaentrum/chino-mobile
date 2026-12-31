@@ -32,6 +32,16 @@ class PlayerRulesTest {
     }
 
     @Test
+    fun theAirPlayButtonIsThereWithTheControlsAndUnderNothing() {
+        assertTrue(airPlayShown(controlsVisible = true, failed = false, infoOpen = false, listOpen = false, starting = false))
+        assertFalse(airPlayShown(controlsVisible = true, failed = false, infoOpen = false, listOpen = false, starting = true))
+        assertFalse(airPlayShown(controlsVisible = true, failed = false, infoOpen = true, listOpen = false, starting = false))
+        assertFalse(airPlayShown(controlsVisible = true, failed = false, infoOpen = false, listOpen = true, starting = false))
+        assertFalse(airPlayShown(controlsVisible = true, failed = true, infoOpen = false, listOpen = false, starting = false))
+        assertFalse(airPlayShown(controlsVisible = false, failed = false, infoOpen = false, listOpen = false, starting = false))
+    }
+
+    @Test
     fun theSkipPillFollowsThePlayedHead() {
         assertEquals("intro", skippableSegmentAt(episode, 4_000)?.kind)
         assertNull(skippableSegmentAt(episode, 30_000)) // end exclusive

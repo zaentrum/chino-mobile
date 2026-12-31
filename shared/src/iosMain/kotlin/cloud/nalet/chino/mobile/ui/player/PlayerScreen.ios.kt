@@ -105,6 +105,8 @@ actual class PlayerScreen actual constructor(
 
     internal actual var ordered: Boolean = false
 
+    internal actual fun anew() = PlayerScreen(itemId, fromStart, resumeSec, extraId)
+
     @Composable
     actual override fun Content() {
         val container = LocalAppContainer.current
@@ -367,6 +369,7 @@ actual class PlayerScreen actual constructor(
                 onEnded = closeByItself,
                 session = { play.session.value },
                 waiting = sessionState is SessionState.Busy,
+                starting = pending,
             )
         } }
         if (pending && order != null) {
@@ -616,6 +619,8 @@ private fun IosPlaybackSurface(
     session: () -> PlaySession?,
     /** The limit of streams is being asked about: it waits. */
     waiting: Boolean,
+    /** Another device's start is under way: a black page lies over it. */
+    starting: Boolean,
 ) {
     val container = LocalAppContainer.current
     val settings by container.playbackSettings.current.collectAsState(initial = AppSettings())
@@ -753,9 +758,17 @@ private fun IosPlaybackSurface(
     // An extra whose master is gone: "Trailer not available", with the
     // title's link, in place of the panel (and without a report).
     LaunchedEffect(failure) { if (failure?.notFound == true && state.extra != null) onExtraMissing() }
-    // The native AirPlay button follows the chrome's fade; it hides under the
-    // info dialog and the list of devices (which Compose draws, so below it).
-    val chromeAlpha by animateFloatAsState(if (chromeVisible && failure == null && openPopover != OpenPopover.INFO && !devices.shown.listOpen) 1f else 0f)
+    // The native AirPlay button follows the chrome's fade; it hides under what
+    // Compose draws over the player, which would lie below it.
+    val airPlay = airPlayShown(
+        controlsVisible = chromeVisible,
+        failed = failure != null,
+        infoOpen = openPopover == OpenPopover.INFO,
+        listOpen = devices.shown.listOpen,
+        starting = starting,
+    )
+    val airPlayFade by animateFloatAsState(if (airPlay) 1f else 0f)
+    val chromeAlpha = if (starting) 0f else airPlayFade
 
     // What another device asks, done by the same functions as the buttons.
     val controls = remember(c) {
@@ -768,7 +781,7 @@ private fun IosPlaybackSurface(
 
             override fun ended() = c.snapshot.ended
 
-            override fun positionMs() = c.snapshot.positionMs.coerceAtLeast(0L)
+            override fun positionMs() = c.place().ms
 
             override fun durationMs() = c.durationMs.takeIf { it > 0 }
 
@@ -822,9 +835,9 @@ private fun IosPlaybackSurface(
         asked.covered = { reportDraft != null }
         asked.gone = { c.failure?.notFound == true }
         asked.failed = { c.failure != null }
-        asked.placeKnown = { !state.mode.progress || state.writable }
+        asked.placeKnown = { c.place().known }
         asked.loaded = { c.started && !c.snapshot.waiting }
-        asked.save = { ms -> if (state.mode.progress && state.writable) c.savePlace((ms / 1000).toInt()) else null }
+        asked.save = { ms -> if (state.mode.progress && c.place().known) c.savePlace((ms / 1000).toInt()) else null }
         asked.giveUp = { c.giveAway() }
         asked.leaving = { c.leaving() }
     }

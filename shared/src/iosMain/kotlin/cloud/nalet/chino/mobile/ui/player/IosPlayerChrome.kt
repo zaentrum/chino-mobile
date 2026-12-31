@@ -480,7 +480,12 @@ private fun AirPlayButton(alpha: Float) {
         host.addSubview(picker)
         onDispose { picker.removeFromSuperview() }
     }
-    SideEffect { picker.alpha = alpha.toDouble() }
+    SideEffect {
+        picker.alpha = alpha.toDouble()
+        // Gone, it takes no tap and is not read out.
+        picker.hidden = alpha == 0f
+        picker.userInteractionEnabled = alpha > 0f
+    }
     Box(
         modifier = Modifier
             .size(36.dp)

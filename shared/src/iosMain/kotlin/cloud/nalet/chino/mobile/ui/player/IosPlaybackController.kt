@@ -333,7 +333,7 @@ internal class IosPlaybackController(
         val held = session()
         // A player that says why it stopped plays nothing.
         val paused = saysPaused(engine.wantsPlay, ended = false, failed = failure != null)
-        held?.report(PlayReport(paused = paused, positionSec = (s.positionMs / 1000).toInt(), height = s.height.takeIf { it > 0 }, shows = shows()))
+        held?.report(PlayReport(paused = paused, positionSec = (place().ms / 1000).toInt(), height = s.height.takeIf { it > 0 }, shows = shows()))
         onPlays(!paused)
         if (started && s.playing) recovery.played()
         if (failure == null) {
@@ -377,6 +377,15 @@ internal class IosPlaybackController(
         paused = !engine.wantsPlay || snapshot.ended,
         audio = audioChoices.firstOrNull { it.selected }?.track,
         subtitle = subtitleShown(),
+    )
+
+    /** Where the title stands, for other devices. */
+    fun place() = playerPlace(
+        keepsPlace = state.mode.progress,
+        placeRead = state.writable,
+        startSeekDone = snapshot.startSeekDone,
+        positionMs = snapshot.positionMs,
+        goingToMs = resumeAtMs,
     )
 
     /** What a beat says beside playing or paused and where. */
@@ -568,6 +577,8 @@ internal class IosPlaybackController(
         val target = ms.coerceIn(0L, if (dur > 0) dur else Long.MAX_VALUE)
         guard.expectSeek(target / 1000.0)
         engine.seekTo(target)
+        // Where it is going from here on: its start seek may not have landed.
+        resumeAtMs = target
         snapshot = snapshot.copy(positionMs = target)
         publishNowPlaying()
     }
