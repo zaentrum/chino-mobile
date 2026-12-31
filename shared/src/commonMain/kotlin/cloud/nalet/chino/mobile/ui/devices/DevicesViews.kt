@@ -455,7 +455,8 @@ private fun DeviceLine(
         Column(modifier = Modifier.weight(1f).padding(start = 14.dp, end = 8.dp)) {
             // A name goes on in the next line: the bar alone cuts one.
             Text(text = name, color = if (inBar) ChinoCloudBlue else ChinoFg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            title?.let { Text(text = it, color = ChinoMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            // At the largest text its end, the episode, has the next line.
+            title?.let { Text(text = it, color = ChinoMuted, fontSize = 13.sp, maxLines = if (stacked) 2 else 1, overflow = TextOverflow.Ellipsis) }
             if (stacked) word(Modifier, TextAlign.Start)
         }
         if (!stacked) word(Modifier.widthIn(max = stateWidth), TextAlign.End)

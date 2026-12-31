@@ -2,6 +2,7 @@ package cloud.nalet.chino.mobile.ui.devices
 
 import android.app.Application
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.devices.LAPTOP
@@ -279,6 +281,13 @@ class MovesDrawnTest {
         assertEquals(name.left, state.left)
         // Two lines of a name, not one with four letters.
         assertTrue(name.height > 1.5f * bounds("Laptop").height)
+        // The title under it is read to its end, too: the row's, not the bar's.
+        val title = compose.onAllNodes(hasText("Pioneer One — S01E03"), useUnmergedTree = true).fetchSemanticsNodes()
+            .single { it.boundsInRoot.left == name.left && it.boundsInRoot.top >= name.bottom }
+        val lines = mutableListOf<TextLayoutResult>()
+        title.config[SemanticsActions.GetTextLayoutResult].action!!(lines)
+        assertEquals(2, lines.single().lineCount)
+        assertTrue(!lines.single().hasVisualOverflow)
     }
 
     @Test
