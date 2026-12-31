@@ -36,6 +36,9 @@ class WrongTitles(
     private val scope: CoroutineScope,
     /** The account signed in now; null for nobody. */
     private val accountNow: StateFlow<String?>,
+    /** After a press that didn't arrive: asks the server whether it is there,
+     *  so that a page left open hears that the network went. */
+    private val lookAtServer: suspend () -> Unit = {},
 ) {
     private data class Key(val account: String, val id: String)
 
@@ -122,6 +125,7 @@ class WrongTitles(
                 }
             }
             answered(key, answer)
+            if (answer == null) lookAtServer()
         }
     }
 

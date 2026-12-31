@@ -63,7 +63,10 @@ class WrongTitlesTest {
         return gate
     }
 
-    private fun TestScope.store() = WrongTitles(server.api, this, signedIn)
+    /** How often the store asked whether the server is there. */
+    private var looked = 0
+
+    private fun TestScope.store() = WrongTitles(server.api, this, signedIn) { looked++ }
 
     private fun WrongTitles.of(id: String = "film") = shown.value[id] ?: WrongShown()
 
@@ -182,6 +185,19 @@ class WrongTitlesTest {
             assertEquals(listOf("PUT"), server.requests.map { it.method.value }, name)
             server.requests.clear()
         }
+    }
+
+    @Test
+    fun aPressThatDoesNotArriveAsksWhetherTheServerIsThere() = runTest(dispatcher) {
+        val store = store()
+        store.press("film")
+        advanceUntilIdle()
+        assertEquals(0, looked)
+
+        answer = { throw kotlinx.io.IOException("no network") }
+        store.press("show")
+        advanceUntilIdle()
+        assertEquals(1, looked)
     }
 
     @Test

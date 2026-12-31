@@ -453,7 +453,7 @@ class AppContainer(
 
     /** Each account's word that a title is the wrong one (6.C31), as the
      *  title pages show and send it. */
-    val wrongTitles: WrongTitles by lazy { WrongTitles(chinoApi, appScope, accountSignedIn) }
+    val wrongTitles: WrongTitles by lazy { WrongTitles(chinoApi, appScope, accountSignedIn) { serverReach.check() } }
 
     /** Lists-aware companion to [userFlags] — backs the multiple-named-
      *  watchlists surface + the detail add-to-list picker. */
