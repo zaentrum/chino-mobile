@@ -121,7 +121,7 @@ internal const val NOTHING_MARKED = "?"
 /** A track's name as a device takes one. */
 private val TRACK_NAME = Regex("[A-Za-z0-9._:/-]{1,64}")
 
-private fun fitting(name: String?): String? = name?.takeIf { TRACK_NAME.matches(it) }
+internal fun fitting(name: String?): String? = name?.takeIf { TRACK_NAME.matches(it) }
 
 /** The audio rows of /play/info's tracks, named as the player names its own:
  *  those a device can be asked for, and only where there is a choice. */

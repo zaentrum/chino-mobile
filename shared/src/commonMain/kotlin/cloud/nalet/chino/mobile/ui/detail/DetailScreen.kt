@@ -123,11 +123,14 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.cast.CastButton
 import cloud.nalet.chino.mobile.cast.CastEvents
+import cloud.nalet.chino.mobile.data.devices.PagePress
 import cloud.nalet.chino.mobile.data.model.Item
 import cloud.nalet.chino.mobile.data.model.TitleViewings
 import cloud.nalet.chino.mobile.data.model.Viewings
 import cloud.nalet.chino.mobile.ui.player.LocalAutoCloseGuard
 import cloud.nalet.chino.mobile.ui.player.PlayerScreen
+import cloud.nalet.chino.mobile.ui.devices.ownTracks
+import cloud.nalet.chino.mobile.ui.devices.pagePress
 import cloud.nalet.chino.mobile.ui.trailer.TrailerChoice
 import cloud.nalet.chino.mobile.ui.trailer.trailerChoice
 import coil3.compose.AsyncImage
@@ -294,6 +297,16 @@ class DetailScreen(private val itemId: String) : Screen {
                     // session wins; otherwise follow the server-stamped
                     // watched_at. Mirrors chino-web's `watchedOverride ?? !!watched_at`.
                     val watched = watchedOverride ?: (s.item.watchedAt != null)
+                    // play, resume and start over, of the title or an episode:
+                    // on the chosen device, else here. From the phone, and a
+                    // trailer, always here.
+                    val waiting by container.deviceBar.waiting.collectAsState()
+                    val start: (button: String, id: String, fromStart: Boolean) -> Unit = { button, id, fromStart ->
+                        val press = pagePress(s.item, s.seasons.flatMap { it.episodes }, button, id, over = button == START_OVER, resumeSec = s.resumesAt(id))
+                        if (s.offline != null || !container.deviceBar.startsOnChosen(press) { ownTracks(container, it) }) {
+                            nav.push(PlayerScreen(itemId = id, fromStart = fromStart))
+                        }
+                    }
                     ReadyContent(
                         ready = s.offline?.let { o -> s.copy(offline = o.copy(waitingForCheck = waitingForCheck)) } ?: s,
                         listState = listState,
@@ -312,9 +325,8 @@ class DetailScreen(private val itemId: String) : Screen {
                         // same idiom the auth/profile flows use. Lands on Home no
                         // matter how deep the detail stack is.
                         onHome = { nav.replaceAll(cloud.nalet.chino.mobile.ui.shell.MainShellScreen()) },
-                        onPlay = { fromStart ->
-                            nav.push(PlayerScreen(itemId = effectiveId, fromStart = fromStart))
-                        },
+                        onPlay = { fromStart -> start(if (fromStart) START_OVER else PLAY, effectiveId, fromStart) },
+                        waiting = waiting,
                         // The shown title's trailer from this server — the
                         // series' when an episode redirected here — in the
                         // player's extra mode.
@@ -337,14 +349,10 @@ class DetailScreen(private val itemId: String) : Screen {
                         onPersonNavigate = { personId ->
                             nav.push(cloud.nalet.chino.mobile.ui.person.PersonScreen(personId))
                         },
-                        onEpisodePlay = { episodeId ->
-                            nav.push(PlayerScreen(itemId = episodeId, fromStart = false))
-                        },
+                        onEpisodePlay = { episodeId -> start(EPISODE, episodeId, false) },
                         // A series' first button: its episode, resumed or
                         // from its start.
-                        onSeriesPlay = { episodeId, fromStart ->
-                            nav.push(PlayerScreen(itemId = episodeId, fromStart = fromStart))
-                        },
+                        onSeriesPlay = { episodeId, over, fromStart -> start(if (over) START_OVER else PLAY, episodeId, fromStart) },
                         onEpisodeAddToList = { episodeId ->
                             // Warm the episode's memberships so the sheet's
                             // checkmarks seed correctly (only the displayed
@@ -387,6 +395,19 @@ class DetailScreen(private val itemId: String) : Screen {
     }
 }
 
+/** Where this page resumes the title [id], its own or an episode; null where it
+ *  says no place. */
+private fun DetailUiState.Ready.resumesAt(id: String): Int? = when (id) {
+    item.id -> (playAction as? PlayAction.Resume)?.sec
+    seriesPlay?.episodeId -> seriesPlay?.resumeSec
+    else -> episodeResume[id]?.positionSec
+}
+
+/** The page's buttons that start its title. */
+private const val PLAY = "play"
+private const val START_OVER = "start over"
+private const val EPISODE = "episode"
+
 @Composable
 internal fun ReadyContent(
     ready: DetailUiState.Ready,
@@ -414,8 +435,11 @@ internal fun ReadyContent(
     onPersonNavigate: ((String) -> Unit)? = null,
     onEpisodePlay: ((String) -> Unit)? = null,
     onEpisodeAddToList: ((String) -> Unit)? = null,
-    /** A series' first button: the episode it names, from its start or not. */
-    onSeriesPlay: (episodeId: String, fromStart: Boolean) -> Unit = { _, _ -> },
+    /** A series' first button: the episode it names, from its start or not;
+     *  over: start over was pressed. */
+    onSeriesPlay: (episodeId: String, over: Boolean, fromStart: Boolean) -> Unit = { _, _, _ -> },
+    /** The press that waits for the chosen device: its button has a loader. */
+    waiting: PagePress? = null,
     /** The Cast button in the page's top bar; a test draws the page without. */
     cast: @Composable (Modifier) -> Unit = { PageCastButton(it) },
     /** How often and when the title and its episodes were watched (6.C27). */
@@ -549,6 +573,8 @@ internal fun ReadyContent(
                             onPlay = { onPlay(false) },
                             onStartOver = { onPlay(true) },
                             onSeriesPlay = onSeriesPlay,
+                            // This page's own press, not another page's.
+                            waiting = waiting?.takeIf { it.itemId == item.id || it.itemId == ready.seriesPlay?.episodeId },
                             // This server's trailer plays in the app; a link
                             // opens outside it, as before.
                             onTrailer = { choice ->
@@ -652,6 +678,7 @@ internal fun ReadyContent(
                         episodeAllAccounts = viewings?.episodesAllAccounts.orEmpty(),
                         focusEpisodeId = ready.focusEpisodeId,
                         compact = compactEpisodes,
+                        waitingFor = waiting?.takeIf { it.button == EPISODE }?.itemId,
                         onEpisodePlay = { id -> onEpisodePlay?.invoke(id) },
                         onToggleEpisodeWatched = onToggleEpisodeWatched,
                         onMarkEpisodeAgain = onMarkEpisodeAgain,
@@ -919,7 +946,9 @@ private fun ActionRow(
     onResume: () -> Unit,
     onPlay: () -> Unit,
     onStartOver: () -> Unit,
-    onSeriesPlay: (episodeId: String, fromStart: Boolean) -> Unit = { _, _ -> },
+    onSeriesPlay: (episodeId: String, over: Boolean, fromStart: Boolean) -> Unit = { _, _, _ -> },
+    /** The press that waits for the chosen device. */
+    waiting: PagePress? = null,
     onTrailer: (TrailerChoice) -> Unit = {},
     onToggleWatchlist: () -> Unit,
     onOpenAddToList: () -> Unit,
@@ -932,6 +961,7 @@ private fun ActionRow(
     // each one action tall, 8 dp apart, the labels as docs/chino writes
     // them; where a phone is too narrow for them, the row wraps between
     // controls, never inside one.
+    fun waits(button: String) = waiting?.button == button
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(TITLE_ACTION_GAP),
         verticalArrangement = Arrangement.spacedBy(TITLE_ACTION_GAP),
@@ -946,16 +976,18 @@ private fun ActionRow(
                     label = seriesPlay.label,
                     icon = Lucide.Play,
                     primary = true,
-                    onClick = { onSeriesPlay(seriesPlay.episodeId, !seriesPlay.resumes) },
+                    onClick = { onSeriesPlay(seriesPlay.episodeId, false, !seriesPlay.resumes) },
                     enabled = playEnabled,
+                    busy = waits(PLAY),
                 )
                 if (seriesPlay.resumes) {
                     TitleActionButton(
                         label = "start over",
                         icon = null,
                         primary = false,
-                        onClick = { onSeriesPlay(seriesPlay.episodeId, true) },
+                        onClick = { onSeriesPlay(seriesPlay.episodeId, true, true) },
                         enabled = playEnabled,
+                        busy = waits(START_OVER),
                     )
                 }
             }
@@ -969,11 +1001,12 @@ private fun ActionRow(
                     primary = true,
                     onClick = onResume,
                     enabled = playEnabled,
+                    busy = waits(PLAY),
                 )
-                TitleActionButton(label = "start over", icon = null, primary = false, onClick = onStartOver, enabled = playEnabled)
+                TitleActionButton(label = "start over", icon = null, primary = false, onClick = onStartOver, enabled = playEnabled, busy = waits(START_OVER))
             }
             else -> {
-                TitleActionButton(label = "play", icon = Lucide.Play, primary = true, onClick = onPlay, enabled = playEnabled)
+                TitleActionButton(label = "play", icon = Lucide.Play, primary = true, onClick = onPlay, enabled = playEnabled, busy = waits(PLAY))
             }
         }
         // Trailer, for movies and series alike (web: DetailPage.tsx), with
@@ -1058,6 +1091,8 @@ private fun EpisodesSection(
     focusEpisodeId: String?,
     /** A phone's rows ([EpisodeRow]'s compact). */
     compact: Boolean,
+    /** The episode whose press waits for the chosen device. */
+    waitingFor: String? = null,
     onEpisodePlay: (String) -> Unit,
     onToggleEpisodeWatched: (episodeId: String, currentlyWatched: Boolean) -> Unit,
     onMarkEpisodeAgain: ((episodeId: String) -> Unit)?,
@@ -1090,6 +1125,7 @@ private fun EpisodesSection(
                     focusEpisodeId = if (containsFocus) focusEpisodeId else null,
                     initiallyExpanded = containsFocus,
                     compact = compact,
+                    waitingFor = waitingFor,
                     onEpisodePlay = onEpisodePlay,
                     onToggleEpisodeWatched = onToggleEpisodeWatched,
                     onMarkEpisodeAgain = onMarkEpisodeAgain,
@@ -1114,6 +1150,7 @@ private fun SeasonRow(
     focusEpisodeId: String?,
     initiallyExpanded: Boolean,
     compact: Boolean,
+    waitingFor: String? = null,
     onEpisodePlay: (String) -> Unit,
     onToggleEpisodeWatched: (episodeId: String, currentlyWatched: Boolean) -> Unit,
     onMarkEpisodeAgain: ((episodeId: String) -> Unit)?,
@@ -1232,6 +1269,7 @@ private fun SeasonRow(
                             allAccounts = entry.ids.mapNotNull { episodeAllAccounts[it] }.maxOrNull(),
                             focused = focusEpisodeId != null && focusEpisodeId in entry.ids,
                             compact = compact,
+                            busy = waitingFor in entry.ids,
                             onClick = { onEpisodePlay(ep.id) },
                             onToggleWatched = { onToggleEpisodeWatched(ep.id, epWatched) },
                             onMarkAgain = onMarkEpisodeAgain?.let { again -> { again(ep.id) } },
@@ -1280,6 +1318,8 @@ private fun EpisodeRow(
      *  phone's title no room at all and wrapped a 320dp one's runtime a
      *  letter a line. */
     compact: Boolean = false,
+    /** Its press waits for the chosen device: a loader over its still. */
+    busy: Boolean = false,
     onClick: () -> Unit,
     onToggleWatched: () -> Unit,
     onMarkAgain: (() -> Unit)?,
@@ -1385,7 +1425,12 @@ private fun EpisodeRow(
                     }
                 }
             }
-            // Nothing drawn over the still (the design system's title
+            if (busy) {
+                Box(modifier = Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp), color = ChinoCloudBlue, strokeWidth = 2.dp)
+                }
+            }
+            // Else nothing drawn over the still (the design system's title
             // actions): watched and add to list are in the row's actions line.
         }
     }

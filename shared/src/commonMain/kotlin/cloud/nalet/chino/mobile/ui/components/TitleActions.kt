@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -95,7 +96,9 @@ private val OffContent = ChinoFg2
  * lowercase but for an episode's code ("play S01E01"), and drawn in the mono
  * face, as the design system's buttons are - the download control beside it
  * too. Dimmed and not pressable where not [enabled]. [horizontalPadding]:
- * the room at its sides, less where a phone's row has three in a line.
+ * the room at its sides, less where a phone's row has three in a line. [busy]:
+ * its press waits for an answer: a loader in place of the icon, else before
+ * the label.
  */
 @Composable
 fun TitleActionButton(
@@ -106,6 +109,7 @@ fun TitleActionButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     horizontalPadding: Dp = TITLE_ACTION_PADDING,
+    busy: Boolean = false,
 ) {
     val content = if (primary) ChinoOnFill else Color.White
     Row(
@@ -119,7 +123,11 @@ fun TitleActionButton(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (icon != null) Icon(imageVector = icon, contentDescription = null, tint = content, modifier = Modifier.size(ICON_SIZE))
+        if (busy) {
+            CircularProgressIndicator(modifier = Modifier.size(ICON_SIZE), color = content, strokeWidth = 2.dp)
+        } else if (icon != null) {
+            Icon(imageVector = icon, contentDescription = null, tint = content, modifier = Modifier.size(ICON_SIZE))
+        }
         Text(text = label, color = content, fontSize = 16.sp, fontWeight = FontWeight.Medium, style = ChinoMono, maxLines = 1, softWrap = false)
     }
 }
