@@ -19,6 +19,9 @@ internal const val LEFT_MS = 20_000L
 /** How long the next title's player takes over who asked for it. */
 internal const val FROM_CARRIED_MS = 20_000L
 
+/** How long a title chosen on this phone may take to start. */
+internal const val LOCAL_START_MS = 20_000L
+
 /** How long the look at a title to start may take. */
 private const val TITLE_LOOK_MS = 5_000L
 
@@ -153,6 +156,8 @@ class AskedPlayers(
     private val mayStart: (account: String) -> Boolean = { true },
     private val look: suspend (StartWish) -> String? = { null },
     private val holdPlaces: (itemId: String) -> () -> Unit = { {} },
+    /** This phone's player has handed the title over, and closes. */
+    private val handedOver: (itemId: String) -> Unit = {},
 ) {
     private val up = mutableListOf<AskedPlayer>()
     private var leftBy: AskedPlayer? = null
@@ -249,6 +254,7 @@ class AskedPlayers(
         up.remove(player)
         _playing.value = null
         leave(player)
+        handedOver(stands.itemId)
         player.leave()
         return DeviceAnswer.done(if (stands.paused) "paused" else "playing", (stands.positionMs / 1000).toInt())
     }
@@ -263,7 +269,15 @@ class AskedPlayers(
         return carry(wish, account, from, until, onCast = ask.cast)
     }
 
-    private suspend fun carry(wish: StartWish, account: String, from: AskedBy?, untilMs: Long, onCast: Boolean): DeviceAnswer {
+    /** A title the person moves to this phone on the phone itself, or to what
+     *  it casts ([onCast]): as another device's start. Null where they ended it
+     *  themself. */
+    internal suspend fun startHere(wish: StartWish, account: String, onCast: Boolean): DeviceAnswer? = withContext(main) {
+        if (starting != null || !mayStart(account)) return@withContext DeviceAnswer.notNow
+        carry(wish, account, null, now() + LOCAL_START_MS, onCast)
+    }
+
+    private suspend fun carry(wish: StartWish, account: String, from: AskedBy?, untilMs: Long, onCast: Boolean): DeviceAnswer? {
         if (!onCast && up.lastOrNull()?.takeIf { it.account == account }?.covered() == true) return DeviceAnswer.notNow
         return coroutineScope {
             val order = StartOrder(wish, from, untilMs, now, this)
@@ -275,7 +289,7 @@ class AskedPlayers(
                 if (onCast) {
                     release = holdPlaces(wish.itemId)
                     if (order.over == null) cast?.start(order) ?: order.fail("not_now")
-                    return@coroutineScope order.result()
+                    return@coroutineScope order.result().takeUnless { order.endedHere }
                 }
                 val stands = up.lastOrNull()?.takeIf { it.account == account && order.over == null }?.let { player ->
                     player.stands()?.also { player.save(it) }
@@ -286,7 +300,7 @@ class AskedPlayers(
                 if (back == null) order.fail("not_now")
                 val answer = order.result()
                 if (!answer.done) back?.invoke()
-                answer
+                answer.takeUnless { order.endedHere }
             } finally {
                 order.fail("not_now")
                 starting = null

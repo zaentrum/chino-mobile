@@ -1,8 +1,12 @@
 package cloud.nalet.chino.mobile.data.devices
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -94,6 +98,16 @@ internal class RemoteAsks(
     private val steps = HashMap<Pair<String, Control>, Int>()
     private val seekAt = HashMap<String, Long>()
 
+    /** A `start` in a device's queue: behind the ask that is out, and before
+     *  all that waits. */
+    private class Lane {
+        val turn = CompletableDeferred<Unit>()
+        var sending: Job? = null
+        var givenUp = false
+    }
+
+    private val lanes = HashMap<String, Lane>()
+
     /** Counts the accounts: an answer to an ask of one before is nothing. */
     private var generation = 0
 
@@ -104,6 +118,7 @@ internal class RemoteAsks(
     /** Another account: nothing of the one before. */
     fun reset() {
         generation++
+        lanes.keys.toList().forEach(::giveUp)
         timers.values.forEach { it.cancel() }
         timers.clear()
         queues.clear()
@@ -156,11 +171,47 @@ internal class RemoteAsks(
         _state.update { it.copy(notice = null) }
     }
 
+    /** [send], a `start` of the device [key], in its turn; nothing else is
+     *  asked of the device meanwhile. Null where a stop gave it up. */
+    suspend fun <T : Any> start(key: String, send: suspend () -> T): T? {
+        if (key in lanes) return null
+        val lane = Lane()
+        lanes[key] = lane
+        return try {
+            coroutineScope {
+                val sending = async(start = CoroutineStart.UNDISPATCHED) {
+                    if (queues[key]?.out != null) lane.turn.await()
+                    send()
+                }
+                lane.sending = sending
+                try {
+                    sending.await()
+                } catch (e: CancellationException) {
+                    if (lane.givenUp) null else throw e
+                }
+            }
+        } finally {
+            if (lanes[key] === lane) {
+                lanes.remove(key)
+                pump(key)
+                publish()
+            }
+        }
+    }
+
+    private fun giveUp(key: String) {
+        val lane = lanes.remove(key) ?: return
+        lane.givenUp = true
+        lane.sending?.cancel()
+    }
+
     /** A press, asked of [key] in its turn. [bar]: it is the bar's button.
      *  False where nothing is asked. */
     fun press(key: String, ask: Ask, bar: Boolean = false): Boolean {
         val device = heard(key) ?: return false
         if (!device.told.connected || device.told.playing == null) return false
+        // A stop ends a start of it, and goes out at once.
+        if (ask.control == Control.Stop) giveUp(key)
         val queue = queues.getOrPut(key) { AskQueue() }
         if (!queue.press(ask.copy(word = device.word))) return false
         val control = ask.control
@@ -175,6 +226,7 @@ internal class RemoteAsks(
 
     private fun pump(key: String) {
         val queue = queues[key] ?: return
+        if (key in lanes) return
         val device = heard(key) ?: return
         val playing = device.told.playing ?: return
         if (!device.told.connected) return
@@ -214,6 +266,7 @@ internal class RemoteAsks(
         // Of the device the controls are about, or of the bar's button.
         val says = controls == key || key in fromBar
         val twin = queue.answered(reply.outcome)
+        lanes[key]?.turn?.complete(Unit)
         if (!queue.busy(Control.Toggle)) fromBar -= key
         if (ask.control.step) steps[key to ask.control]?.let { steps[key to ask.control] = it - 1 }
         val device = heard(key)

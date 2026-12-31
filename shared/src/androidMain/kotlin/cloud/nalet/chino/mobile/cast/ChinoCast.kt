@@ -384,6 +384,7 @@ internal object ChinoCast {
         if (cut) {
             val here = c.castHere.value?.cutOff(sinceBootMillis())
             c.castHere.value = here
+            c.castIdle.value = null
             c.castPlays.value = here?.let { c.castPlays.value?.cutOff(it, ++words) }
             return
         }
@@ -403,6 +404,9 @@ internal object ChinoCast {
         }
         if (status == null || media == null || state == null || !_state.value.connected) {
             began = null
+            // Connected, a title can be started on it; said before the cast
+            // is gone, so that the choice of the TV stays.
+            c.castIdle.value = _state.value.takeIf { it.connected }?.device?.takeIf { it.isNotEmpty() }
             c.castHere.value = null
             c.castPlays.value = null
             return
@@ -446,6 +450,7 @@ internal object ChinoCast {
             word = ++words,
             tagged = tag != null,
         )
+        c.castIdle.value = null
     }
 
     /** The intro, recap or credits of [title] that plays at [positionMs]. */

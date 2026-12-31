@@ -187,6 +187,20 @@ internal fun askBody(by: String?, ask: Ask): JsonObject = buildJsonObject {
     ask.muted?.let { put("muted", it) }
 }
 
+/** The body of a `start`: what [wish] names, and a `subtitle` of null written
+ *  where it means none. [by] as in [askBody]. */
+internal fun startBody(by: String?, wish: StartWish): JsonObject = buildJsonObject {
+    put("do", "start")
+    by?.let { put("by", it) }
+    put("itemId", wish.itemId)
+    wish.extraId?.let { put("extraId", it) }
+    wish.positionSec?.let { put("positionSec", it) }
+    wish.audio?.let { put("audio", it) }
+    if (wish.subtitleSaid) put("subtitle", JsonPrimitive(wish.subtitle))
+    put("paused", wish.paused)
+    wish.session?.let { put("session", it) }
+}
+
 /** What a device answered to an ask: [state] and [positionSec] where it did
  *  it. */
 internal data class AskReply(val outcome: Outcome, val state: String? = null, val positionSec: Double? = null)

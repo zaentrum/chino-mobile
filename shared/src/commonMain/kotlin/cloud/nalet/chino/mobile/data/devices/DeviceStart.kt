@@ -96,6 +96,11 @@ class StartOrder internal constructor(
     internal var stopped = false
         private set
 
+    /** A title chosen on this phone, whose person did something else before it
+     *  was there: nothing is to be said of it. */
+    internal var endedHere = false
+        private set
+
     /** The end, once there is one. */
     var over: DeviceAnswer? = null
         private set
@@ -121,24 +126,29 @@ class StartOrder internal constructor(
 
     internal fun fail(reason: String) = finish(DeviceAnswer.refused(reason))
 
+    private fun endHere() {
+        if (over == null && wish.local) endedHere = true
+        fail("not_now")
+    }
+
     /** The person here pressed something. */
     fun press() {
-        if (!sent) fail("not_now")
+        if (!sent) endHere()
     }
 
     /** Another device's stop. */
     internal fun stop() {
         if (over == null) stopped = true
-        fail("not_now")
+        endHere()
     }
 
     /** The app left the front. */
     fun putAway() {
-        if (sent) away = true else fail("not_now")
+        if (sent) away = true else endHere()
     }
 
     /** Its player went before the end: somebody here left it. */
-    fun left() = fail("not_now")
+    fun left() = endHere()
 
     suspend fun result(): DeviceAnswer = ended.await()
 }

@@ -50,12 +50,19 @@ class DevicesServer(private val http: HttpClient) {
     }
 
     /** Asks the device [ref] for [body]; returns what it answered, once that
-     *  device did it. */
-    suspend fun ask(accountId: String, ref: String, body: JsonObject): String =
+     *  device did it. [waitMs]: where the answer may take longer than the
+     *  app's other requests. */
+    suspend fun ask(accountId: String, ref: String, body: JsonObject, waitMs: Long? = null): String =
         withContext(callsOf(accountId)) {
             http.post("v1/me/devices/$ref/ask") {
                 contentType(ContentType.Application.Json)
                 setBody(body)
+                if (waitMs != null) {
+                    timeout {
+                        requestTimeoutMillis = waitMs
+                        socketTimeoutMillis = waitMs
+                    }
+                }
             }.bodyAsText()
         }
 }

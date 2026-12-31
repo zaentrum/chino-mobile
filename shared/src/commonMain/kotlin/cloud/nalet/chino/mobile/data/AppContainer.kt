@@ -37,6 +37,7 @@ import cloud.nalet.chino.mobile.data.devices.AskedPlayers
 import cloud.nalet.chino.mobile.data.devices.BackgroundTasks
 import cloud.nalet.chino.mobile.data.devices.CastHere
 import cloud.nalet.chino.mobile.data.devices.CastPlays
+import cloud.nalet.chino.mobile.data.devices.DeviceAnswer
 import cloud.nalet.chino.mobile.data.devices.DeviceBar
 import cloud.nalet.chino.mobile.data.devices.DevicesServer
 import cloud.nalet.chino.mobile.data.devices.DevicesWhen
@@ -878,6 +879,11 @@ class AppContainer(
      *  casts nothing. */
     val castHere = MutableStateFlow<CastHere?>(null)
 
+    /** The name of the TV this phone is connected to while it plays nothing
+     *  there; null where there is none. Set before [castHere] is cleared, and
+     *  cleared after that is set: the choice of the TV stays over both. */
+    val castIdle = MutableStateFlow<String?>(null)
+
     /** The same cast as its full controls show it, said by the platform
      *  whenever it says [castHere]. */
     val castPlays = MutableStateFlow<CastPlays?>(null)
@@ -913,6 +919,7 @@ class AppContainer(
             mayStart = { account -> movesTitles() && devicesInFront.value && accountStore.snapshotBlocking().activeAccount?.id == account },
             look = ::whyNotToStart,
             holdPlaces = progressSync::hold,
+            handedOver = { deviceBar.handedOver(it) },
         )
     }
 
@@ -964,6 +971,12 @@ class AppContainer(
             { ask -> askOwnCast(askedPlayers.cast, ask, sinceBootMillis()) },
             CoroutineScope(appScope.coroutineContext + Dispatchers.Main.immediate),
             sending = Dispatchers.Default,
+            idle = castIdle,
+            moves = serverReach.features.map { it?.devices == true && it.deviceMoves }
+                .stateIn(appScope, SharingStarted.Eagerly, movesTitles()),
+            here = { wish, onCast ->
+                accountStore.snapshotBlocking().activeAccount?.id?.let { askedPlayers.startHere(wish, it, onCast) } ?: DeviceAnswer.notNow
+            },
         )
     }
 

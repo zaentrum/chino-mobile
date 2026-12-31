@@ -34,6 +34,9 @@ const val DEVICES_LOST_MS = 10_000L
 /** How long an ask waits for its answer. */
 const val DEVICE_ASK_MS = 3_000L
 
+/** How long a `start` waits for its answer: the server waits 20 s. */
+const val DEVICE_START_MS = 21_000L
+
 /** How long this device's own answer may take to get there. */
 private const val ANSWER_MS = 5_000L
 
@@ -94,6 +97,9 @@ enum class AskOutcome {
     NoAnswer,
     CannotPlay,
     NeedsClick,
+
+    /** A `start`: the account plays on as many devices as it may. */
+    TooManyStreams,
 
     /** Refused for a reason there is no word for. */
     Refused,
@@ -250,6 +256,25 @@ class OwnDevices(
                 AskReply(Outcome.NoAnswer)
             }
         } ?: AskReply(Outcome.NoAnswer)
+    }
+
+    /** Asks the device [ref] to start [wish], waiting [DEVICE_START_MS] for
+     *  it. */
+    internal suspend fun start(ref: String, wish: StartWish): AskOutcome {
+        val account = wanted.value?.account ?: return AskOutcome.NoAnswer
+        val by = _seen.value.ref
+        return withTimeoutOrNull(DEVICE_START_MS) {
+            try {
+                server.ask(account, ref, startBody(by, wish), waitMs = DEVICE_START_MS)
+                AskOutcome.Done
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiStatusException) {
+                if (e.status == 409) startOutcomeOf(refusalReason(e.body)) else AskOutcome.NoAnswer
+            } catch (e: Exception) {
+                AskOutcome.NoAnswer
+            }
+        } ?: AskOutcome.NoAnswer
     }
 
     /** [w]'s connection, opened again whenever it ends, until cancelled. */

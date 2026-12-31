@@ -39,7 +39,8 @@ fun CastHere.cutOff(nowMs: Long): CastHere {
  *  none is named. [itemId]: the title's, whose poster the bar shows.
  *  [positionMs]: where it was at [heardAtMs]. [rate]: how fast it goes on
  *  from there, 0 while its device is not connected. [startedAtMs]: by the
- *  server's clock. [show]: the title without its code, an episode's show. */
+ *  server's clock. [show]: the title without its code, an episode's show.
+ *  [session]: the play session a move takes over; null where none is said. */
 data class RowPlaying(
     val itemId: String?,
     val title: String?,
@@ -50,7 +51,20 @@ data class RowPlaying(
     val heardAtMs: Long,
     val startedAtMs: Long,
     val show: String? = null,
+    val extraId: String? = null,
+    val session: String? = null,
 ) {
+    /** Whether it can go to another device: the server says which title and
+     *  which stream it is. */
+    val movable: Boolean get() = itemId != null && !session.isNullOrEmpty()
+
+    /** The title as it is written while it loads elsewhere: its line stands
+     *  where it is at [nowMs]. */
+    fun loadingFrom(nowMs: Long): RowPlaying {
+        val on = if (state == PlayState.Playing) ((nowMs - heardAtMs).coerceAtLeast(0) * rate).toLong() else 0L
+        return copy(state = PlayState.Loading, positionMs = positionMs?.let { it + on }, rate = 0.0, heardAtMs = nowMs)
+    }
+
     /** How far into the title the device is at [nowMs], from 0 to 1; null
      *  where its place or its length is not said. */
     fun progress(nowMs: Long): Float? {
@@ -64,7 +78,8 @@ data class RowPlaying(
 /** The key of the row of this phone's own cast. */
 const val CAST_ROW = "cast"
 
-/** A device that is not this phone. [key]: its ref, or [CAST_ROW]. */
+/** A device that is not this phone. [key]: its ref, or [CAST_ROW].
+ *  [canStart]: a title can be started on it now. */
 data class DeviceRow(
     val key: String,
     val name: String,
@@ -73,6 +88,7 @@ data class DeviceRow(
     val playing: RowPlaying?,
     val canPlay: Boolean,
     val canPause: Boolean,
+    val canStart: Boolean = false,
 ) {
     /** What a press of the bar's button asks for. */
     val press: String get() = if (playing?.state == PlayState.Paused) "play" else "pause"
@@ -82,9 +98,74 @@ data class DeviceRow(
         get() = connected && playing != null && (if (playing.state == PlayState.Paused) canPlay else canPause)
 }
 
+/** What choosing a row of the list does (14.7.3); a row that does nothing is
+ *  no button. */
+enum class RowDoes {
+    /** The bar and the full controls turn to it: it plays another title. */
+    Turn,
+
+    /** The title moves there. */
+    Move,
+
+    /** It is chosen: the next title starts on it. */
+    Choose,
+
+    /** This phone's row: the title moves here. */
+    Here,
+
+    /** This phone's row: the choice ends. */
+    Unchoose,
+}
+
+/** The list as it is open. [about]: the device the bar, or the full controls,
+ *  are about; null in a player. [chosen]: the device the person chose.
+ *  [inPlayer]: the title that moves is the one that plays on this phone. */
+data class ListCase(val about: DeviceRow?, val chosen: String?, val inPlayer: Boolean = false)
+
+/** What choosing [row] does. */
+fun rowDoes(row: DeviceRow, list: ListCase): RowDoes? = when {
+    row.key == list.about?.key -> null
+    // A player has no bar to turn: the row only shows what plays there.
+    row.playing != null -> RowDoes.Turn.takeUnless { list.inPlayer }
+    !row.canStart -> null
+    list.inPlayer -> RowDoes.Move
+    // While a title plays it moves, where it can.
+    list.about?.playing != null -> RowDoes.Move.takeIf { list.about.playing.movable }
+    else -> RowDoes.Choose.takeUnless { row.key == list.chosen }
+}
+
+/** What choosing this phone's own row does. [moves]: the server moves
+ *  titles. */
+fun thisRowDoes(list: ListCase, moves: Boolean): RowDoes? = when {
+    list.inPlayer -> null
+    moves && list.about?.playing?.movable == true -> RowDoes.Here
+    list.chosen != null -> RowDoes.Unchoose
+    else -> null
+}
+
+/** Whether a player offers the list: another device is there that can start a
+ *  title, or already plays something. */
+fun offersDevices(rows: List<DeviceRow>): Boolean = rows.any { it.canStart || it.playing != null }
+
+/** What a row means as it is pressed, the title that would move with it:
+ *  [key] null is this phone's own. */
+data class RowMeans(val does: RowDoes, val key: String?, val about: String? = null, val title: String? = null)
+
+/** What pressing [row], null: this phone's own, means now. */
+fun rowMeans(row: DeviceRow?, list: ListCase, moves: Boolean): RowMeans? {
+    val does = (if (row == null) thisRowDoes(list, moves) else rowDoes(row, list)) ?: return null
+    val moving = list.about.takeIf { does == RowDoes.Move || does == RowDoes.Here }
+    return RowMeans(does, row?.key, moving?.key, moving?.playing?.let { it.extraId ?: it.itemId })
+}
+
+/** The devices as a list of names is read. */
+internal val BY_NAME: Comparator<DeviceRow> = compareBy<DeviceRow>({ it.name.lowercase() }, { it.name }, { it.key })
+
 /** The other devices, by name: those the server told of, and what this phone
- *  casts in place of the server's word of that cast. */
-fun deviceRows(seen: DevicesSeen, cast: CastHere?): List<DeviceRow> {
+ *  casts in place of the server's word of that cast. [moves]: the server
+ *  starts titles on them and moves titles there. [idleCast]: the TV this phone
+ *  is connected to while it plays nothing, on which a title can be started. */
+fun deviceRows(seen: DevicesSeen, cast: CastHere?, idleCast: String? = null, moves: Boolean = false): List<DeviceRow> {
     val offset = seen.clockOffsetMs ?: 0L
     // The server's word of this phone's cast: its title and its start are
     // said as every other row's.
@@ -122,10 +203,13 @@ fun deviceRows(seen: DevicesSeen, cast: CastHere?): List<DeviceRow> {
                     heardAtMs = known.heardAtMs,
                     startedAtMs = p.startedAt?.let(::epochMillis) ?: 0L,
                     show = p.title,
+                    extraId = p.extraId,
+                    session = p.session,
                 )
             },
             canPlay = "play" in told.can,
             canPause = "pause" in told.can,
+            canStart = moves && told.connected && "start" in told.can,
         )
     }
     val here = cast?.let {
@@ -144,12 +228,17 @@ fun deviceRows(seen: DevicesSeen, cast: CastHere?): List<DeviceRow> {
                 heardAtMs = it.heardAtMs,
                 startedAtMs = ofCast?.startedAt?.let(::epochMillis) ?: (it.startedAtMs + offset),
                 show = ofCast?.title ?: it.show ?: it.title,
+                extraId = ofCast?.extraId,
+                session = it.session,
             ),
             canPlay = true,
             canPause = true,
+            canStart = moves && it.connected,
         )
+    } ?: idleCast?.takeIf { moves }?.let {
+        DeviceRow(CAST_ROW, it, "tv", connected = true, playing = null, canPlay = true, canPause = true, canStart = true)
     }
-    return (rows + listOfNotNull(here)).sortedWith(compareBy<DeviceRow>({ it.name.lowercase() }, { it.name }, { it.key }))
+    return (rows + listOfNotNull(here)).sortedWith(BY_NAME)
 }
 
 /** A title with its episode's code; null where none is named. */
