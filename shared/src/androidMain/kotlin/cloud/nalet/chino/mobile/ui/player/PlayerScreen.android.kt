@@ -2664,7 +2664,7 @@ private fun PlaybackSurface(
                 itemId = itemId,
                 extraId = state.extraId,
                 title = state.title,
-                positionMs = player.currentPosition.coerceAtLeast(0L),
+                positionMs = place().ms,
                 durationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: state.info?.durationMs,
                 paused = !player.playWhenReady || player.playbackState == Player.STATE_ENDED,
                 audio = audioTracks.firstOrNull { it.selected }?.let { audioName(it) },

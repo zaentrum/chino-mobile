@@ -372,7 +372,7 @@ internal class IosPlaybackController(
         itemId = itemId,
         extraId = state.extraId,
         title = state.title,
-        positionMs = snapshot.positionMs.coerceAtLeast(0L),
+        positionMs = place().ms,
         durationMs = durationMs.takeIf { it > 0 },
         paused = !engine.wantsPlay || snapshot.ended,
         audio = audioChoices.firstOrNull { it.selected }?.track,
