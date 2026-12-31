@@ -25,6 +25,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -666,9 +667,10 @@ internal fun CardMenu(
     }
 }
 
-/** The app's action menu - a card's, and a title page's "more": one surface,
- *  square as every shape of the design system, where [position] puts it, its
- *  items one under another. Back and a tap outside close it ([onDismiss]). */
+/** The app's action menu - a card's, and a title page's "more": one surface in
+ *  the app's own colour and border, square as every shape of the design
+ *  system, where [position] puts it, its items one under another. Back and a
+ *  tap outside close it ([onDismiss]). */
 @Composable
 internal fun ActionMenu(
     position: PopupPositionProvider,
@@ -681,8 +683,8 @@ internal fun ActionMenu(
             // A window of its own: the app's root sees no tap on it.
             modifier = Modifier.personPresses().then(modifier),
             shape = RectangleShape,
-            color = MenuDefaults.containerColor,
-            tonalElevation = MenuDefaults.TonalElevation,
+            color = ChinoSurface,
+            border = BorderStroke(1.dp, ChinoBorder2),
             shadowElevation = MenuDefaults.ShadowElevation,
         ) {
             Column(
