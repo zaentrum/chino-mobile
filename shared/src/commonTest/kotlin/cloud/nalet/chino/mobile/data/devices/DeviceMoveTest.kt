@@ -9,6 +9,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -261,6 +262,33 @@ class DeviceMoveTest {
         app.bar.pick(app.means(TABLET)!!)
         runCurrent()
         assertNotNull(app.shown.starting)
+    }
+
+    /** What comes of it after that is said to nobody, chooses nothing and
+     *  leaves the next account's own start as it is. */
+    @Test
+    fun aStartOfTheAccountBeforeEndsWithoutAWord() = runTest {
+        val row = RowPlaying("item-1", "Sintel", PlayState.Playing, 0, 600_000, 1.0, 0, 0)
+        for (ends in listOf(AskOutcome.Done, AskOutcome.CannotPlay, null)) {
+            val answers = mapOf("before" to CompletableDeferred<AskOutcome?>(), "after" to CompletableDeferred())
+            val chosen = mutableListOf<String>()
+            val moves = DeviceMoves(word = { null }, send = { key, _ -> answers.getValue(key).await() }, here = { _, _ -> null }, choose = { chosen += it })
+            backgroundScope.launch { moves.startElsewhere("before", "Laptop", row) { StartWish("item-1") } }
+            runCurrent()
+            moves.reset()
+            backgroundScope.launch { moves.startElsewhere("after", "Cellar", row) { StartWish("item-1") } }
+            runCurrent()
+
+            answers.getValue("before").complete(ends)
+            runCurrent()
+            assertEquals(MovesState(starting = Starting("after", "Cellar", row)), moves.state.value, "$ends")
+            assertEquals(emptyList(), chosen, "$ends")
+
+            answers.getValue("after").complete(AskOutcome.Done)
+            runCurrent()
+            assertEquals(MovesState(), moves.state.value)
+            assertEquals(listOf("after"), chosen)
+        }
     }
 
     // ---- moving to this phone
