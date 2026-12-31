@@ -565,8 +565,8 @@ internal class IosPlaybackController(
         val target = ms.coerceIn(0L, if (dur > 0) dur else Long.MAX_VALUE)
         guard.expectSeek(target / 1000.0)
         engine.seekTo(target)
-        // Before the start seek has landed, this is where the title starts.
-        if (!snapshot.startSeekDone) resumeAtMs = target
+        // Where it is going from here on: its start seek may not have landed.
+        resumeAtMs = target
         snapshot = snapshot.copy(positionMs = target)
         publishNowPlaying()
     }
