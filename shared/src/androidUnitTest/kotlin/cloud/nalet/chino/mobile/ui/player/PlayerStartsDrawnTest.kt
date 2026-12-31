@@ -9,8 +9,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.offline.Download
@@ -289,6 +295,21 @@ class PlayerStartsDrawnTest {
         assertEquals(600_000, (nav.lastItem as PlayerScreen).opening?.again?.positionMs)
         assertEquals(0, asked.count { it.endsWith("/take") })
         assertEquals(emptyList(), places.filter { it.startsWith("two") })
+    }
+
+    /** A screen reader says it and nothing else, and its double tap, which is
+     *  no press, ends it. */
+    @Test
+    fun aStartIsSaidAsLoadingAndAScreenReaderCanEndIt() {
+        openApp()
+        val start = asks("start", "two", session = "old")
+        waitFor("opened to take over") { opened.any { "\"from\":\"old\"" in it } }
+        assertEquals(1, compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size)
+        compose.onNode(hasContentDescription("loading") and hasClickAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion))
+            .performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(DeviceAnswer.notNow, answer("answered", start))
+        waitFor("was gone") { nav.items.size == 1 }
+        assertEquals(0, asked.count { it.endsWith("/take") })
     }
 
     @Test

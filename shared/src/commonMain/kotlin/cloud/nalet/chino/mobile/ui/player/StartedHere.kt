@@ -17,6 +17,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import cafe.adriel.voyager.navigator.Navigator
 import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.data.api.TrackInfo
@@ -150,11 +155,19 @@ internal fun orderPending(order: StartOrder?, player: StartedPlayer, session: ()
 }
 
 /** Over a player that is being started: a press of the person here ends the
- *  start, and does nothing else. */
+ *  start, and does nothing else. A screen reader says "loading", and its
+ *  double tap is that press. */
 @Composable
 internal fun StartingHere(order: StartOrder) {
     Box(
-        modifier = Modifier.fillMaxSize().background(Color.Black).pointerInput(order) {
+        modifier = Modifier.fillMaxSize().background(Color.Black).semantics(mergeDescendants = true) {
+            contentDescription = "loading"
+            liveRegion = LiveRegionMode.Polite
+            onClick {
+                order.press()
+                true
+            }
+        }.pointerInput(order) {
             awaitPointerEventScope {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
