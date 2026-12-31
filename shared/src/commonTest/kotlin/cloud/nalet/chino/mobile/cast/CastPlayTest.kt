@@ -36,10 +36,10 @@ class CastPlayTest {
     private val port = object : PlaySessionPort {
         private var opened = 0
         override suspend fun open(body: OpenPlaySession): OpenedPlaySession {
-            calls += "open ${body.itemId} on ${body.device.name}"
+            calls += "open ${body.itemId} on ${body.device.name}" + body.from?.let { " from $it" }.orEmpty()
             openRefused?.let { throw it }
             opened++
-            return OpenedPlaySession("s$opened", "pass-$opened")
+            return OpenedPlaySession("s$opened", "pass-$opened", from = body.from)
         }
 
         override suspend fun beat(id: String, body: PlayBeat) {
@@ -66,13 +66,20 @@ class CastPlayTest {
     private var account: String? = "a1"
 
     private fun TestScope.cast(): CastPlay {
-        fun session(itemId: String, extraId: String?, screen: String, takesOver: Boolean, was: SessionState.Open? = null) =
+        fun session(
+            itemId: String,
+            extraId: String?,
+            screen: String,
+            takesOver: Boolean,
+            was: SessionState.Open? = null,
+            from: String? = null,
+        ) =
             PlaySession(
                 port, "play", { PlayDevice("d/cast", screen, "tv") }, "c", backgroundScope, openings,
-                { testScheduler.currentTime }, itemId, extraId, server, takesOver, was = was, tellsMore = { devices },
+                { testScheduler.currentTime }, itemId, extraId, server, takesOver, was = was, tellsMore = { devices }, from = from,
             )
         val cast = CastPlay(
-            open = { itemId, extraId, screen, takesOver -> session(itemId, extraId, screen, takesOver) },
+            open = { itemId, extraId, screen, takesOver, from -> session(itemId, extraId, screen, takesOver, from = from) },
             now = { testScheduler.currentTime },
             takeUp = { was, itemId, extraId, screen -> session(itemId, extraId, screen, true, was) },
             kept = CastSessionKept(
@@ -423,5 +430,62 @@ class CastPlayTest {
 
     private companion object {
         const val LIFE_MS = 6L * 60 * 60 * 1000 - 5L * 60 * 1000
+    }
+
+    @Test
+    fun aStartOpensASessionOfItsOwnThatWaits() = runTest {
+        val cast = cast()
+        cast.pass(viewer(), "TV")
+        runCurrent()
+        calls.clear()
+
+        cast.opensNext(from = "old", takesOver = false)
+        assertEquals("pass-2", cast.pass(viewer(), "TV")?.token)
+        runCurrent()
+        assertEquals(listOf("end s1", "open m1 on TV from old"), calls.sortedDescending().sorted())
+        assertTrue(cast.linksHold())
+        // Another title still plays on the TV: this session is not of it.
+        cast.seen("other", null, paused = false, positionSec = 9)
+        assertTrue(cast.session.value!!.isOf("m1", null))
+        assertNull(cast.sessionOf("m1", null))
+        // Any other load of the person's is not signed with it.
+        cast.pass(viewer(), "TV")
+        assertEquals(1, calls.count { it.startsWith("open") && "from" !in it })
+    }
+
+    @Test
+    fun takenOverByAnotherDeviceNothingIsOpenedAnewForTheCast() = runTest {
+        val cast = cast()
+        val moves = mutableListOf<SessionState>()
+        backgroundScope.launch { cast.moves.collect { moves += it } }
+        cast.pass(viewer(), "TV")
+        runCurrent()
+        beatRefused = ApiStatusException(
+            410, "v1/play/sessions/s1/beat", "session_ended", body = """{"error":"session_ended","by":"self","moved":true}""",
+        )
+        calls.clear()
+        cast.seen("m1", null, paused = false, positionSec = 9)
+        advanceTimeBy(30_001)
+        runCurrent()
+
+        assertEquals(listOf<SessionState>(SessionState.Moved), moves)
+        assertFailsWith<CastGivenUp> { cast.pass(byItself(fresh = true), "TV") }
+        cast.end()
+        runCurrent()
+        assertEquals(0, calls.count { it.startsWith("open") || it.startsWith("end") })
+    }
+
+    @Test
+    fun handedOverTheSessionIsLetGoOfAndNotEnded() = runTest {
+        val cast = cast()
+        cast.pass(viewer(), "TV")
+        runCurrent()
+        calls.clear()
+        cast.drop()
+        assertNull(cast.end())
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(emptyList(), calls)
+        assertTrue(prefs.values.all { it.isEmpty() })
     }
 }

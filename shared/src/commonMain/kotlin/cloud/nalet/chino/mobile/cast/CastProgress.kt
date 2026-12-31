@@ -49,6 +49,8 @@ data class CastProgressWrite(
     val positionSec: Int,
     val durationSec: Int,
     val final: Boolean,
+    /** The play session it was played in, where there was one. */
+    val session: String? = null,
 )
 
 /** What [w] sends: the TV's position as it plays it now - with no age, so
@@ -56,7 +58,7 @@ data class CastProgressWrite(
  *  the title earlier without the server, sent later with its age
  *  (played_ms_ago), never goes over it. */
 fun castProgressBody(w: CastProgressWrite): ProgressBody =
-    ProgressBody(positionSec = w.positionSec, durationSec = w.durationSec)
+    ProgressBody(positionSec = w.positionSec, durationSec = w.durationSec, session = w.session)
 
 /**
  * Sends [w] through [post] (POST /items/{id}/progress for its account) and,
@@ -131,7 +133,7 @@ suspend fun sendCastProgress(
  *  for any other write: the next one, ten seconds on, says more. */
 suspend fun keepForLater(w: CastProgressWrite, progressSync: ProgressSync?) {
     if (!w.final) return
-    progressSync?.keepUnsent(w.accountId, w.itemId, w.positionSec, w.durationSec)
+    progressSync?.keepUnsent(w.accountId, w.itemId, w.positionSec, w.durationSec, w.session)
 }
 
 /** How often the position is written while the TV plays, as the phone's
@@ -164,8 +166,19 @@ class CastProgressReporter(
     private val write: (CastProgressWrite) -> Unit,
     /** Asks the TV for its status now. */
     private val askStatus: () -> Unit = {},
+    /** The play session a title is played in on the TV; null: none known. */
+    private val sessionOf: (itemId: String) -> String? = { null },
 ) {
-    private class Tracked(val load: String, val itemId: String, val writer: CastWriter, since: Long, val floorSec: Int?) {
+    private class Tracked(
+        val load: String,
+        val itemId: String,
+        val writer: CastWriter,
+        since: Long,
+        val floorSec: Int?,
+        /** Where the TV was told to start it. */
+        val startMs: Long?,
+    ) {
+        var session: String? = null
         val guard = ProgressGuard(writable = true)
         var durationMs = 0L
         var state = RemotePlayerState.Unknown
@@ -181,6 +194,10 @@ class CastProgressReporter(
 
     /** A load the phone sent, which the TV has not reported yet. */
     private var expected: Expected? = null
+
+    /** The load whose title is no longer this phone's to write: nothing
+     *  more of it is. */
+    private var gone: String? = null
 
     /** When the TV was last heard of: a status, or a tick. */
     private var heardAt: Long? = null
@@ -207,6 +224,44 @@ class CastProgressReporter(
         return ended?.takeIf { it.first == load }?.second?.let { it * 1000L }
     }
 
+    /** Where the title of [load] stands: [reportedMs], what the TV says, or
+     *  where it was told to start before it played any of it. */
+    fun placeMs(load: String?, reportedMs: Long): Long {
+        val t = tracked?.takeIf { it.load == load } ?: return reportedMs
+        return if (t.guard.position() == null && t.startMs != null && reportedMs < t.startMs) t.startMs else reportedMs
+    }
+
+    /** The TV is told to play on from [ms]: short of it nothing counts. */
+    fun goesTo(ms: Long) {
+        tracked?.guard?.expectSeek(ms / 1000.0)
+    }
+
+    /** Saves [ms] as the place of what the TV plays. */
+    fun saveAt(ms: Long) {
+        tracked?.let { put(it, (ms / 1000L).toInt(), final = false) }
+    }
+
+    /** What the TV plays is no longer this phone's to write: its place is
+     *  written once more - at [ms], where another device takes it over from
+     *  there - and nothing after that. */
+    fun letGo(ms: Long? = null) {
+        val t = tracked ?: return
+        gone = t.load
+        if (ms == null) {
+            finish(t, write = t.writer == writer())
+        } else {
+            // Nothing of it was played: its saved place is where it stands.
+            if (t.guard.position() != null) put(t, (ms / 1000L).toInt(), final = true)
+            tracked = null
+        }
+    }
+
+    /** Another device has taken it over already: nothing more is written. */
+    fun movedAway() {
+        gone = tracked?.load ?: return
+        tracked = null
+    }
+
     /** The TV reported its media status. */
     fun onStatus(status: RemoteMediaStatus) {
         val at = now()
@@ -215,7 +270,7 @@ class CastProgressReporter(
         askedAt = null
         val tag = status.tag
         val w = writer()
-        val mine = tag != null && tag.writesProgress && w != null && tag.owner == w.owner
+        val mine = tag != null && tag.writesProgress && w != null && tag.owner == w.owner && tag.load != gone
         val t = tracked
         if (t != null && (!mine || tag?.load != t.load)) {
             // The TV plays something else now - another title, the same one
@@ -227,11 +282,12 @@ class CastProgressReporter(
         val current = tracked ?: run {
             val e = expected?.takeIf { it.load == tag.load }
             expected = expected?.takeUnless { it.load == tag.load }
-            Tracked(tag.load, tag.itemId, w, at, floorSec = e?.floorMs?.let { (it / 1000L).toInt() }).also { started ->
+            Tracked(tag.load, tag.itemId, w, at, floorSec = e?.floorMs?.let { (it / 1000L).toInt() }, startMs = e?.startMs).also { started ->
                 tracked = started
                 e?.let { started.guard.expectSeek(it.startMs / 1000.0) }
             }
         }
+        sessionOf(current.itemId)?.let { current.session = it }
         if (status.durationMs > 0) current.durationMs = status.durationMs
         val was = current.state
         current.state = status.state
@@ -259,6 +315,7 @@ class CastProgressReporter(
             ask(at)
             return
         }
+        sessionOf(t.itemId)?.let { t.session = it }
         if (durationMs > 0) t.durationMs = durationMs
         if (t.state != RemotePlayerState.Playing) return
         t.guard.played(positionMs / 1000.0)
@@ -312,12 +369,20 @@ class CastProgressReporter(
     }
 
     private fun save(t: Tracked, final: Boolean) {
+        val pos = t.guard.position()
+        if (pos == null) {
+            t.lastWriteAt = now()
+            return
+        }
+        put(t, pos, final)
+    }
+
+    private fun put(t: Tracked, pos: Int, final: Boolean) {
         t.lastWriteAt = now()
         if (t.writer != writer() || t.writer.accountId == silenced) return
-        val pos = t.guard.position() ?: return
         // Never a position short of the one a takeover started from.
         if (t.floorSec != null && pos < t.floorSec) return
-        write(CastProgressWrite(t.writer.accountId, t.itemId, pos, (t.durationMs / 1000L).toInt(), final))
+        write(CastProgressWrite(t.writer.accountId, t.itemId, pos, (t.durationMs / 1000L).toInt(), final, t.session))
     }
 }
 

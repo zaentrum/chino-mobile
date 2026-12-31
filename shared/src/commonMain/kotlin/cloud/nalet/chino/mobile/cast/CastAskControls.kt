@@ -1,5 +1,6 @@
 package cloud.nalet.chino.mobile.cast
 
+import cloud.nalet.chino.mobile.data.devices.StartOrder
 import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -66,6 +67,18 @@ internal interface AskedPhone {
     fun load(itemId: String)
 
     fun stop()
+
+    /** [CastControls.start], with the cast as asks work it. */
+    suspend fun start(order: StartOrder, tv: CastControls) = order.fail("cannot_play")
+
+    /** [CastControls.placeMs] of what [status] says. */
+    fun placeMs(status: RemoteMediaStatus): Long = status.positionMs
+
+    /** [CastControls.handOver]. */
+    fun handOver(atMs: Long) = stop()
+
+    /** [CastControls.askSoon]. */
+    fun askSoon() = Unit
 }
 
 /** The cast as another device's asks work it ([CastAsked]): the TV [tv], and
@@ -168,4 +181,12 @@ internal class CastAskControls(
     override fun stop() = phone.stop()
 
     override fun load(itemId: String) = phone.load(itemId)
+
+    override suspend fun start(order: StartOrder) = phone.start(order, this)
+
+    override fun placeMs(): Long? = now()?.let { tv().status()?.let(phone::placeMs) }
+
+    override fun handOver(atMs: Long) = phone.handOver(atMs)
+
+    override fun askSoon() = phone.askSoon()
 }

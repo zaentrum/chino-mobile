@@ -46,7 +46,7 @@ private const val PASS_LIFE_MS = StreamTokenManager.TOKEN_LIFE_MS - StreamTokenM
 internal class CastPlay(
     /** Suspends so as to read whom the load is for, where the coroutine says
      *  it ([cloud.nalet.chino.mobile.data.api.callsOf]). */
-    private val open: suspend (itemId: String, extraId: String?, screen: String, takesOver: Boolean) -> PlaySession,
+    private val open: suspend (itemId: String, extraId: String?, screen: String, takesOver: Boolean, from: String?) -> PlaySession,
     private val now: () -> Long,
     /** A session opened before the app was started again, as [was]. */
     private val takeUp: (was: SessionState.Open, itemId: String, extraId: String?, screen: String) -> PlaySession,
@@ -84,6 +84,25 @@ internal class CastPlay(
         _session.flatMapLatest { held -> held?.state?.filterIsInstance<SessionState.Stopped>() ?: emptyFlow() },
         told,
     )
+
+    /** Another device of the person's took the cast's session over. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val moves: Flow<SessionState.Moved> =
+        _session.flatMapLatest { held -> held?.state?.filterIsInstance<SessionState.Moved>() ?: emptyFlow() }
+
+    /** The session the next load opens, whatever it could go on in. */
+    private class Next(val from: String?, val takesOver: Boolean)
+
+    private var next: Next? = null
+
+    /** The next load opens a session of its own: to take [from] over, where
+     *  one is named. [takesOver]: the limit is not asked about. */
+    fun opensNext(from: String?, takesOver: Boolean) {
+        next = Next(from, takesOver)
+    }
+
+    /** Whether the TV's links carry the session's pass as it is now. */
+    fun linksHold(): Boolean = handed.value?.let { it == _session.value?.pass().orEmpty() } == true
 
     /** The server said, by another way than a beat, that the stream was
      *  stopped. */
@@ -157,11 +176,12 @@ internal class CastPlay(
         val held = _session.value
         if (!ask.byViewer) {
             if (ask.fresh) held?.check()
-            if (held?.state?.value is SessionState.Stopped) throw CastGivenUp()
+            if (held?.state?.value is SessionState.Stopped || held?.state?.value == SessionState.Moved) throw CastGivenUp()
         }
         // One that is asked for again stays for its title: another in its
         // place would give that up.
-        val session = held?.takeIf {
+        val wanted = next.takeIf { ask.byViewer }?.also { next = null }
+        val session = held?.takeIf { wanted == null && !(ask.byViewer && it.takes) }?.takeIf {
             (it.seeking && (!ask.byViewer || it.isOf(ask.itemId, ask.extraId))) ||
                 (!it.seeking && !ask.fresh && playsOn(it.state.value))
         }
@@ -172,9 +192,10 @@ internal class CastPlay(
                 kept.clear()
                 // A load the phone does by itself is of a title the TV plays
                 // already: the limit is not asked about.
-                open(ask.itemId, ask.extraId, screen, !ask.byViewer).also { _session.value = it }
+                open(ask.itemId, ask.extraId, screen, wanted?.takesOver ?: !ask.byViewer, wanted?.from).also { _session.value = it }
             }
         val state = if (ask.byViewer) session.settled() else session.state.first { it != SessionState.Opening }
+        if (session.cannotTake) throw CastGivenUp()
         return when (state) {
             is SessionState.Open -> CastToken(state.pass, state.openedAtMs + PASS_LIFE_MS).also { handed.value = state.pass }
             SessionState.None, SessionState.Missing -> null.also { handed.value = "" }
@@ -202,6 +223,8 @@ internal class CastPlay(
         this.paused = paused
         this.shows = shows
         val held = _session.value ?: return
+        // The title before still plays while the next one's session opens.
+        if (held.takes && !held.isOf(itemId, extraId)) return
         held.show(itemId, extraId)
         held.report(PlayReport(paused = paused, positionSec = positionSec, shows = shows))
     }
@@ -211,6 +234,18 @@ internal class CastPlay(
         if (shows != null) this.shows = shows
         _session.value?.report(PlayReport(paused = paused, positionSec = positionSec, shows = this.shows))
     }
+
+    /** Another device takes the cast's title over: the session is said no
+     *  more of, and the server ends it. */
+    fun drop() {
+        letGo()?.drop()
+        kept.clear()
+    }
+
+    /** The open session that [itemId] is played in; null while it waits to
+     *  take another over. */
+    fun sessionOf(itemId: String, extraId: String?): String? = _session.value
+        ?.takeIf { !it.takes && it.isOf(itemId, extraId) }?.state?.value?.let { it as? SessionState.Open }?.id
 
     /** Nothing of this phone's is cast any more. The job is done once the
      *  server was told; null with no session. */

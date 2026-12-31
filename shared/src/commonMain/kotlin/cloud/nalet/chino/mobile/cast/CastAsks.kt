@@ -6,6 +6,7 @@ import cloud.nalet.chino.mobile.data.devices.AskedCast
 import cloud.nalet.chino.mobile.data.devices.DeviceAnswer
 import cloud.nalet.chino.mobile.data.devices.DeviceAsked
 import cloud.nalet.chino.mobile.data.devices.LEFT_MS
+import cloud.nalet.chino.mobile.data.devices.StartOrder
 import cloud.nalet.chino.mobile.ui.player.skippableSegmentAt
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
@@ -14,6 +15,10 @@ import kotlin.math.roundToInt
  *  never so long that the answer comes after the ask's end. */
 internal const val TV_ANSWER_MS = 2_500L
 private const val ANSWER_MARGIN_MS = 300L
+
+/** How long the TV's pause is waited for as another device takes its title
+ *  over: the server waits two seconds in all. */
+internal const val HANDOVER_PAUSE_MS = 1_200L
 
 /** back and forward are this far. */
 private const val STEP_MS = 10_000L
@@ -74,6 +79,20 @@ internal interface CastControls {
     /** Puts [itemId] on the TV from its head; the load goes on by itself. */
     fun load(itemId: String)
 
+    /** Has the TV play the title of [order], and ends it. */
+    suspend fun start(order: StartOrder) = order.fail("cannot_play")
+
+    /** Where the title stands, as a place to go on from. */
+    fun placeMs(): Long? = now()?.positionMs
+
+    /** Another device takes the title over from [atMs]: that place is
+     *  saved, nothing is said or saved of it after that, and casting stops. */
+    fun handOver(atMs: Long) = stop()
+
+    /** The server is asked soon whether the title was taken over all the
+     *  same. */
+    fun askSoon() = Unit
+
     /** Whether every track the TV's media has can be named by now. */
     fun namesRead(): Boolean = true
 
@@ -95,8 +114,49 @@ internal class CastAsked(private val cast: CastControls, private val now: () -> 
         return take(ask) { ask.endsAtMs?.let { it - now() } ?: (TV_ANSWER_MS + ANSWER_MARGIN_MS) }
     }
 
-    override suspend fun takeOwn(ask: DeviceAsked): DeviceAnswer? =
-        take(cast.own(), ask, own = true) { ask.endsAtMs?.let { it - now() } ?: TV_ANSWER_MS }
+    override suspend fun takeOwn(ask: DeviceAsked): DeviceAnswer? {
+        // A press here ends what another device starts, and does no more.
+        starting?.takeIf { it.over == null && ask.what != "stop" }?.let {
+            it.press()
+            return DeviceAnswer.notNow
+        }
+        return take(cast.own(), ask, own = true) { ask.endsAtMs?.let { it - now() } ?: TV_ANSWER_MS }
+    }
+
+    /** The start under way on the TV. */
+    private var starting: StartOrder? = null
+
+    override suspend fun start(order: StartOrder) {
+        starting = order
+        opening = null
+        try {
+            cast.start(order)
+        } finally {
+            starting = null
+        }
+    }
+
+    /** Another device takes the title over: only the one it names. The state
+     *  from before the pause, and the place the TV stands at then. A TV that
+     *  doesn't say it paused is taken to have played on, and casting stops
+     *  all the same; one out of reach can't be stopped, so it goes on. */
+    private suspend fun handOver(ask: DeviceAsked, leftMs: () -> Long): DeviceAnswer {
+        val playing = cast.now()
+        if (playing == null) {
+            cast.askSoon()
+            return DeviceAnswer.notNow
+        }
+        if (playing.itemId != ask.itemId || playing.extraId != ask.extraId) return DeviceAnswer.notNow
+        withTimeoutOrNull(minOf(leftMs() - ANSWER_MARGIN_MS, HANDOVER_PAUSE_MS)) { cast.pause() }
+        val at = cast.placeMs()
+        if (at == null) {
+            cast.askSoon()
+            return DeviceAnswer.notNow
+        }
+        opening = null
+        cast.handOver(at)
+        return DeviceAnswer.done(if (playing.state == "paused") "paused" else "playing", (at / 1000).toInt())
+    }
 
     /** [ask], with [leftMs] of its time left; null where it gets no answer. */
     suspend fun take(ask: DeviceAsked, leftMs: () -> Long): DeviceAnswer? = take(cast, ask, own = false, leftMs)
@@ -114,6 +174,7 @@ internal class CastAsked(private val cast: CastControls, private val now: () -> 
             cast.stop()
             return DeviceAnswer.done(positionSec = at?.let { (it / 1000).toInt() })
         }
+        if (ask.what == "handover") return handOver(ask, leftMs)
         val playing = cast.now() ?: return DeviceAnswer.notNow
         opening?.let { (itemId, atMs) ->
             // What was asked of the title before is not for the one it asked

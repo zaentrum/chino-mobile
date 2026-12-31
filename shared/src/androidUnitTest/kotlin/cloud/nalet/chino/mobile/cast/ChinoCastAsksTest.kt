@@ -62,7 +62,7 @@ class ChinoCastAsksTest {
                 val route = request.path.orEmpty().substringBefore('?')
                 asked += "${request.method} $route"
                 return when {
-                    route == "/api/config" -> json("""{"product":"chino","features":{"devices":true}}""")
+                    route == "/api/config" -> json("""{"product":"chino","features":{"devices":true,"device_moves":true}}""")
                     route == "/api/v1/me/stream-token" -> json("""{"stream_token":"t"}""")
                     route == "/api/v1/play/sessions" -> json("""{"id":"s1","stream":"pass-1","beatSeconds":30}""", 201)
                     route.startsWith("/api/v1/play/sessions/") -> MockResponse().setResponseCode(204)
@@ -227,10 +227,11 @@ class ChinoCastAsksTest {
         }
     }
 
-    private fun ask(what: String): DeviceAnswer? {
+    private fun ask(what: String, itemId: String? = null, session: String? = null): DeviceAnswer? {
         val ask = DeviceAsked(
             id = "a-1", from = "Alex's phone", what = what, positionSec = null, part = null,
             track = null, level = null, muted = null, cast = true, trackSaid = false,
+            itemId = itemId, session = session, endsAtMs = sinceBootMillis() + 20_000,
         )
         val answer = CoroutineScope(Dispatchers.Default).async { container.askedPlayers.take(ask, "anna") { true } }
         await("answered $what") { answer.isCompleted }
@@ -416,5 +417,34 @@ class ChinoCastAsksTest {
         askedForNext()
         ChinoCast.controls.stop()
         itStaysAway()
+    }
+
+    /** Its place goes to the server once, and what the TV says after that is
+     *  no place of this phone's. */
+    @Test
+    fun handedOverTheTitlesPlaceIsSavedOnceAndCastingStops() {
+        val tv = onTheTv()
+        tv.says(ChinoCast.castOwner, "l1")
+        assertEquals(DeviceAnswer.notNow, ask("handover", itemId = "one"))
+        assertEquals(DeviceAnswer.done("playing", 10), ask("handover", itemId = "two"))
+        await("saved its place") { asked.any { it == "POST /api/v1/items/two/progress" } }
+        tv.says(ChinoCast.castOwner, "l1")
+        ChinoCast.detachSession(0)
+        await("said no more") { !ChinoCast.keepAliveNow() }
+        assertEquals(1, asked.count { it == "POST /api/v1/items/two/progress" })
+        assertEquals(0, asked.count { it.startsWith("DELETE /api/v1/play/sessions") })
+    }
+
+    /** With no TV behind the framework the load ends at once: the start says
+     *  so, no warning shows, and nothing was taken from the other device. */
+    @Test
+    fun aStartThatTheTvDoesntTakeIsSaidToTheOneWhoAsked() {
+        runBlocking { container.serverReach.check() }
+        container.devicesInFront.value = true
+        assertEquals(DeviceAnswer.notNow, ask("start", itemId = "two", session = "old"))
+        assertTrue(asked.any { it == "POST /api/v1/play/sessions" })
+        assertEquals(0, asked.count { it.endsWith("/take") })
+        assertEquals(null, ChinoCast.failure.value)
+        await("ended its session") { asked.any { it.startsWith("DELETE /api/v1/play/sessions") } }
     }
 }

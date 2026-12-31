@@ -14,12 +14,17 @@ import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.api.PlayInfo
+import cloud.nalet.chino.mobile.data.api.ProgressBody
 import cloud.nalet.chino.mobile.data.api.SidecarSubtitle
+import cloud.nalet.chino.mobile.data.api.TrackInfo
 import cloud.nalet.chino.mobile.data.api.callAccountOr
 import cloud.nalet.chino.mobile.data.api.callsOf
 import cloud.nalet.chino.mobile.data.api.readableRetryAfter
 import cloud.nalet.chino.mobile.data.devices.CastHere
 import cloud.nalet.chino.mobile.data.devices.PlayState
+import cloud.nalet.chino.mobile.data.devices.SAVE_WAIT_MS
+import cloud.nalet.chino.mobile.data.devices.Stands
+import cloud.nalet.chino.mobile.data.devices.StartOrder
 import cloud.nalet.chino.mobile.data.devices.castTitle
 import cloud.nalet.chino.mobile.data.devices.cutOff
 import cloud.nalet.chino.mobile.sinceBootMillis
@@ -32,15 +37,22 @@ import cloud.nalet.chino.mobile.data.play.PlaySession
 import cloud.nalet.chino.mobile.data.play.PlayerShows
 import cloud.nalet.chino.mobile.data.play.SessionState
 import cloud.nalet.chino.mobile.data.play.Shown
+import cloud.nalet.chino.mobile.data.play.saysMoved
 import cloud.nalet.chino.mobile.feedback.backgroundFailures
 import cloud.nalet.chino.mobile.ui.components.Toast
 import cloud.nalet.chino.mobile.ui.components.ToastKind
+import cloud.nalet.chino.mobile.ui.devices.remoteCaps
 import cloud.nalet.chino.mobile.ui.player.AUTO_QUALITY
+import cloud.nalet.chino.mobile.ui.player.ExtraPlayback
 import cloud.nalet.chino.mobile.ui.player.HlsMaster
 import cloud.nalet.chino.mobile.ui.player.PlayChoice
+import cloud.nalet.chino.mobile.ui.player.ResumeInput
 import cloud.nalet.chino.mobile.ui.player.buildMasterUrl
 import cloud.nalet.chino.mobile.ui.player.embeddedSidecars
+import cloud.nalet.chino.mobile.ui.player.loadExtraPlayback
+import cloud.nalet.chino.mobile.ui.player.mayWriteProgress
 import cloud.nalet.chino.mobile.ui.player.parseHlsMaster
+import cloud.nalet.chino.mobile.ui.player.resumeStartSec
 import cloud.nalet.chino.mobile.ui.player.skippableSegmentAt
 import cloud.nalet.chino.mobile.ui.player.stoppedSentence
 import com.google.android.gms.cast.Cast
@@ -70,6 +82,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -191,16 +204,18 @@ internal object ChinoCast {
         now = SystemClock::elapsedRealtime,
         write = ::write,
         askStatus = ::askStatus,
+        sessionOf = { itemId -> sessionOf(itemId) },
     )
+
     /** The phone's own store of what names it to the TV. */
     private var castStore: CastOwnerStore? = null
 
     /** The cast's play session: the TV's, opened by the phone. */
     private val play = CastPlay(
-        open = { itemId, extraId, screen, takesOver ->
+        open = { itemId, extraId, screen, takesOver, from ->
             val c = container ?: error("casting is not attached")
             // Of the account that casts, as the TV's token is ([callsOf]).
-            c.playSessions.cast(itemId, extraId, screen, takesOver, callAccountOr(c::accountNow))
+            c.playSessions.cast(itemId, extraId, screen, takesOver, callAccountOr(c::accountNow), from)
         },
         now = ::currentTimeMillis,
         takeUp = { was, itemId, extraId, screen ->
@@ -218,6 +233,9 @@ internal object ChinoCast {
     )
     private var playWatch: Job? = null
 
+    /** Only what plays a title writes a place, and no extra does. */
+    private fun sessionOf(itemId: String): String? = play.sessionOf(itemId, null)
+
     /** What the screens read of it: at the limit of streams they ask. */
     val playSession: StateFlow<PlaySession?> get() = play.session
 
@@ -226,7 +244,7 @@ internal object ChinoCast {
 
     /** Nothing is cast after all: the viewer cancelled at the limit. */
     fun endPlaySession() {
-        opening.drop()
+        dropAsked()
         play.end()
     }
 
@@ -316,6 +334,13 @@ internal object ChinoCast {
         playWatch = scope.launch {
             play.stops.collect { stopped ->
                 container?.toasts?.tryEmit(Toast(stoppedSentence(stopped.by, stopped.name), ToastKind.Information))
+                stopCasting()
+            }
+        }
+        // Another device took it over: nothing is said, and casting stops.
+        scope.launch {
+            play.moves.collect {
+                reporter.movedAway()
                 stopCasting()
             }
         }
@@ -528,7 +553,7 @@ internal object ChinoCast {
         // it plays of the one signed in now is.
         reporter.writerChanged()
         forgetFound()
-        opening.drop()
+        dropAsked()
         lastSeen = null
         bridge.onStatus()
         keepAliveChanged()
@@ -582,7 +607,7 @@ internal object ChinoCast {
     }
 
     internal fun detachSession(error: Int) {
-        opening.drop()
+        dropAsked()
         // A session that ended without a word of it ending (its resume
         // failed): what the TV last confirmed is kept all the same.
         bridge.sessionEnding()
@@ -635,11 +660,13 @@ internal object ChinoCast {
      */
     suspend fun load(input: CastMediaInput): CastLoadResult {
         // What the person casts ends a title another device asked for.
-        opening.drop()
+        dropAsked()
         return putOnTv(input)
     }
 
-    private suspend fun putOnTv(input: CastMediaInput): CastLoadResult = scope.async(callsOf(activeAccountId)) {
+    /** [asked]: for a start of another device's, which hears how it went
+     *  itself: no warning, and casting goes on. */
+    private suspend fun putOnTv(input: CastMediaInput, asked: Boolean = false): CastLoadResult = scope.async(callsOf(activeAccountId)) {
         play.forgetStopped()
         if (!hasSession()) return@async CastLoadResult.Ended
         _failure.value = null
@@ -656,6 +683,7 @@ internal object ChinoCast {
                 CastLoadResult.Failed(failureOf(CastErrorReport(onThePhone = true), input.itemId), endsCasting = false)
             }
         }
+        if (asked) return@async result
         if (result is CastLoadResult.Failed) {
             if (result.endsCasting) fail(result.failure) else _failure.value = result.failure
         }
@@ -837,7 +865,7 @@ internal object ChinoCast {
      * it stopped casting on; null where the account cast nothing.
      */
     suspend fun leave(accountId: String, writeLast: Boolean): String? = withContext(Dispatchers.Main) {
-        if (activeAccountId == accountId) opening.drop()
+        if (activeAccountId == accountId) dropAsked()
         if (connectedSession() == null || activeAccountId != accountId) {
             // The session kept of a TV that was lost ends with the sign-in.
             if (activeAccountId == accountId) withTimeoutOrNull(LEAVE_WRITE_WAIT_MS) { play.endKept()?.join() }
@@ -886,6 +914,7 @@ internal object ChinoCast {
     /** The TV can't play the title: say so, and stop casting. */
     private fun fail(failure: CastFailure) {
         if (failing) return
+        startedOnTv?.order?.takeIf { it.over == null }?.let { return it.fail("cannot_play") }
         failing = true
         _failure.value = failure
         stopCasting()
@@ -902,7 +931,7 @@ internal object ChinoCast {
     /** Stop casting: the session ends, and the receiver on the TV with it;
      *  the TV's last position is kept (onSessionEnding). */
     fun stopCasting() {
-        opening.drop()
+        dropAsked()
         // The app's own end: the stream's session ends with it, whatever the
         // framework says of the connection after.
         play.end()
@@ -945,7 +974,15 @@ internal object ChinoCast {
                     // keeps from playing it without the server: that one
                     // goes, and a download of it resumes here where the TV
                     // is.
-                    val sent = sendCastProgress(w, c.tokenManager::validAccessTokenOf, c.chinoApi::postProgress, c.progressSync)
+                    val post: suspend (String, ProgressBody, String) -> Unit = { itemId, body, bearer ->
+                        try {
+                            c.chinoApi.postProgress(itemId, body, bearer)
+                        } catch (e: ApiStatusException) {
+                            if (e.saysMoved()) w.session?.let(c.playSessions::movedAway)
+                            throw e
+                        }
+                    }
+                    val sent = sendCastProgress(w, c.tokenManager::validAccessTokenOf, post, c.progressSync)
                     if (sent && w.final) CastEvents.keptPositionOf(w.itemId)
                 }
             } finally {
@@ -1025,6 +1062,87 @@ internal object ChinoCast {
             play.session.value?.checkSoon()
         },
     )
+
+    /** A start of another device's on the TV. [overruled]: the person did
+     *  something else with the cast meanwhile, or it ended. */
+    private class Starting(val order: StartOrder) {
+        var overruled = false
+    }
+
+    private var startedOnTv: Starting? = null
+
+    /** What other devices asked for and is still on its way ends. */
+    private fun dropAsked() {
+        opening.drop()
+        startedOnTv?.let {
+            it.overruled = true
+            it.order.left()
+        }
+    }
+
+    private class Starter(private val of: Starting) : CastStarter {
+        override fun connected() = hasSession() && !of.overruled
+
+        override fun stands(): Stands? = controls.now()?.takeUnless { it.ended }?.let {
+            Stands(it.itemId, it.extraId, controls.placeMs() ?: it.positionMs, paused = it.state == "paused")
+        }
+
+        override suspend fun read(itemId: String, extraId: String?, positionMs: Long?, paused: Boolean): CastMediaInput? =
+            container?.let { c -> withContext(callsOf(activeAccountId)) { orNothing { inputOf(c, itemId, extraId, positionMs, paused) } } }
+
+        override suspend fun keepPlace() {
+            reporter.letGo()
+            written()
+        }
+
+        override suspend fun put(input: CastMediaInput, from: String?): CastLoadResult {
+            play.opensNext(from, takesOver = false)
+            return putOnTv(input, asked = true)
+        }
+
+        override fun session() = play.session.value
+
+        override fun hasIt(itemId: String, extraId: String?): Boolean {
+            val tag = bridge.playback?.status()?.tag ?: return false
+            return busy == 0 && tag.itemId == itemId && tag.extraId == extraId && play.linksHold()
+        }
+
+        override suspend fun audioTracks(itemId: String, extraId: String?, more: Boolean): List<TrackInfo> {
+            val c = container?.takeIf { extraId == null } ?: return emptyList()
+            val caps = if (more) remoteCaps(RECEIVER_CAPS) else RECEIVER_CAPS
+            return withContext(callsOf(activeAccountId)) { orNothing { c.chinoApi.playInfo(itemId, caps = caps).audioTracks } }.orEmpty()
+        }
+
+        override fun goesTo(ms: Long) = reporter.goesTo(ms)
+
+        override suspend fun save(ms: Long) {
+            reporter.saveAt(ms)
+            written()
+        }
+
+        override fun back(former: Stands?) {
+            loader.giveUp()
+            pending?.result?.complete(CastAnswer.Ended)
+            if (of.overruled) return
+            scope.launch(callsOf(activeAccountId)) {
+                val input = former?.let { read(it.itemId, it.extraId, it.positionMs, it.paused) }
+                // The person, or another start, was quicker.
+                if (of.overruled || startedOnTv != null) return@launch
+                if (input != null) {
+                    // It played already: the limit is not asked about.
+                    play.opensNext(from = null, takesOver = true)
+                    if (putOnTv(input, asked = true) == CastLoadResult.Playing) return@launch
+                    if (of.overruled || startedOnTv != null) return@launch
+                }
+                play.end()
+                runCatching { client()?.stop() }
+            }
+        }
+
+        private suspend fun written() {
+            withTimeoutOrNull(SAVE_WAIT_MS) { _writing.first { it == 0 } }
+        }
+    }
 
     /** Whether the server tells the person's devices of each other. */
     private fun devices(): Boolean = container?.serverReach?.features?.value?.devices == true
@@ -1106,6 +1224,46 @@ internal object ChinoCast {
 
     private fun embeddedOf(base: String, itemId: String, info: PlayInfo): List<SidecarSubtitle> =
         if (info.mode.equals("packaged", ignoreCase = true)) emptyList() else embeddedSidecars(itemId, info.subtitleTracks, base, "")
+
+    /** What the TV is told of [itemId], or of its extra, for a start: from
+     *  [positionMs], null: its saved place, where casting from here would
+     *  begin it. */
+    private suspend fun inputOf(c: AppContainer, itemId: String, extraId: String?, positionMs: Long?, paused: Boolean): CastMediaInput? {
+        val base = c.config.apiBaseUrl.trimEnd('/')
+        if (extraId != null) {
+            val extra = loadExtraPlayback(c.chinoApi, base, c.streamTokenManager::validFor, RECEIVER_CAPS, itemId, extraId)
+                as? ExtraPlayback.Ready ?: return null
+            val settings = c.playSettings(PlayChoice())
+            return CastMediaInput(
+                apiBase = base,
+                itemId = itemId,
+                extraId = extraId,
+                phoneMasterUrl = extra.masterUrl,
+                item = extra.item,
+                seriesTitle = null,
+                extraHeading = extra.heading,
+                durationMs = extra.info?.durationMs,
+                startMs = positionMs ?: 0L,
+                autoplay = !paused,
+                sidecars = emptyList(),
+                audioPref = settings.preferredAudioLang,
+                subtitleStart = CastSubtitleStart.Auto(settings.preferredSubLang),
+                writesProgress = false,
+                restart = true,
+            )
+        }
+        val input = inputOf(c, itemId)
+        val saved = if (positionMs == null) orNothing { resumeSecOf(c.chinoApi.getProgress(itemId)) } else null
+        val length = (input.durationMs ?: 0L) / 1000.0
+        val resume = ResumeInput(savedSec = saved, durationSec = length)
+        return input.copy(
+            startMs = positionMs ?: (resumeStartSec(resume) * 1000L),
+            autoplay = !paused,
+            // As in the phone's player: a place that couldn't be read is not
+            // written over.
+            writesProgress = positionMs != null || mayWriteProgress(resume),
+        )
+    }
 
     /** [itemId] as the phone casts a title from its head ([load]). */
     private suspend fun inputOf(c: AppContainer, itemId: String): CastMediaInput {
@@ -1239,6 +1397,32 @@ internal object ChinoCast {
             loader.giveUp()
             pending?.result?.complete(CastAnswer.Ended)
             stopCasting()
+        }
+
+        override suspend fun start(order: StartOrder, tv: CastControls) {
+            val of = Starting(order).also { startedOnTv = it }
+            opening.drop()
+            try {
+                startOnTv(order, Starter(of), tv)
+            } finally {
+                if (startedOnTv === of) startedOnTv = null
+            }
+        }
+
+        override fun placeMs(status: RemoteMediaStatus) = reporter.placeMs(status.tag?.load, status.positionMs)
+
+        override fun handOver(atMs: Long) {
+            reporter.letGo(atMs)
+            play.drop()
+            stop()
+        }
+
+        override fun askSoon() {
+            // Once the server is done with the take.
+            scope.launch {
+                delay(ASK_SOON_MS)
+                play.session.value?.checkSoon()
+            }
         }
     }
 
@@ -1416,6 +1600,10 @@ internal object ChinoCast {
      *  little later each time. */
     private const val START_RETRIES = 5
     private const val START_RETRY_MS = 5_000L
+
+    /** After a refused handover the server moves the title all the same,
+     *  within this. */
+    private const val ASK_SOON_MS = 1_000L
 
     private const val OWNER_PREFS = "chino_cast_owner"
     private const val OWNER_ID_BYTES = 16

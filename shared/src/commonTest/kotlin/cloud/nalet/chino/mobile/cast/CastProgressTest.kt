@@ -17,7 +17,10 @@ class CastProgressTest {
         var now = 0L
         val writes = mutableListOf<CastProgressWrite>()
         var asks = 0
-        val reporter = CastProgressReporter(writer = { writer }, now = { now }, write = { writes += it }, askStatus = { asks++ })
+        var session: String? = null
+        val reporter = CastProgressReporter(
+            writer = { writer }, now = { now }, write = { writes += it }, askStatus = { asks++ }, sessionOf = { session },
+        )
         var tag: CastTag? = tagOf("m1")
         var durationMs = 5_400_000L
 
@@ -305,5 +308,62 @@ class CastProgressTest {
             extraId: String? = null,
             progress: Boolean = true,
         ) = CastTag(itemId, extraId, owner, progress, load, linksExpireAtMs = 0L)
+    }
+
+    @Test
+    fun handedOverItsPlaceIsWrittenOnceMoreAndNothingAfter() {
+        val tv = Tv()
+        tv.session = "s1"
+        tv.reporter.loading("L1", "m1", startMs = 600_000)
+        tv.play(fromMs = 600_000, seconds = 5)
+        tv.reporter.letGo(607_400)
+        // The TV still says it plays it, and stops.
+        tv.play(fromMs = 608_000, seconds = 25)
+        tv.status(RemotePlayerState.Idle, 633_000, RemoteIdleReason.Canceled)
+        tv.reporter.onSessionEnding()
+        assertEquals(listOf(write("m1", 607, final = true).copy(session = "s1")), tv.writes)
+    }
+
+    @Test
+    fun handedOverBeforeItPlayedItStandsWhereItWasToStartAndNothingIsWritten() {
+        val tv = Tv()
+        tv.reporter.loading("L1", "m1", startMs = 600_000)
+        tv.status(RemotePlayerState.Buffering, 0)
+        assertEquals(600_000, tv.reporter.placeMs("L1", 0))
+        tv.reporter.letGo(600_000)
+        assertTrue(tv.writes.isEmpty())
+    }
+
+    @Test
+    fun aTitleTakenOverFromTheTvIsWrittenNoMore() {
+        val tv = Tv()
+        tv.play(fromMs = 600_000, seconds = 5)
+        tv.reporter.movedAway()
+        tv.play(fromMs = 606_000, seconds = 25)
+        tv.reporter.onSessionEnding()
+        assertTrue(tv.writes.isEmpty())
+    }
+
+    @Test
+    fun toldToGoOnElsewhereNothingShortOfItCounts() {
+        val tv = Tv()
+        tv.reporter.loading("L1", "m1", startMs = 900_000)
+        tv.status(RemotePlayerState.Paused, 900_000)
+        // The other device stood before the place this one was loaded at.
+        tv.reporter.goesTo(600_000)
+        tv.reporter.saveAt(600_000)
+        tv.play(fromMs = 600_000, seconds = 10)
+        assertEquals(listOf(write("m1", 600, final = false), write("m1", 610, final = false)), tv.writes)
+    }
+
+    @Test
+    fun aPlaceNamesTheSessionItWasPlayedInAlsoOnceTheNextTitlesIsOpen() {
+        val tv = Tv()
+        tv.session = "s1"
+        tv.play(fromMs = 600_000, seconds = 5)
+        tv.session = null
+        tv.tag = tagOf("m2", load = "L2")
+        tv.status(RemotePlayerState.Playing, 1_000)
+        assertEquals(listOf(write("m1", 605, final = true).copy(session = "s1")), tv.writes)
     }
 }
