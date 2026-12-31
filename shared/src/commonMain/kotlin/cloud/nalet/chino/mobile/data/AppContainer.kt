@@ -975,7 +975,9 @@ class AppContainer(
             moves = serverReach.features.map { it?.devices == true && it.deviceMoves }
                 .stateIn(appScope, SharingStarted.Eagerly, movesTitles()),
             here = { wish, onCast ->
-                accountStore.snapshotBlocking().activeAccount?.id?.let { askedPlayers.startHere(wish, it, onCast) } ?: DeviceAnswer.notNow
+                val account = accountStore.snapshotBlocking().activeAccount?.id
+                // Null of the start itself: the person ended it.
+                if (account == null) DeviceAnswer.notNow else askedPlayers.startHere(wish, account, onCast)
             },
         )
     }
