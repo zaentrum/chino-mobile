@@ -80,7 +80,9 @@ data class DeviceGone(val ref: String)
  *  clock the ask holds to; past it, it is neither carried out nor answered.
  *  [cast]: it is asked of what this phone casts. Beside [what], what it
  *  names: where to ([positionSec]), which [part] to skip, which [track] (null
- *  with [trackSaid]: no subtitles), the [level] from 0 to 100 or [muted]. */
+ *  with [trackSaid]: no subtitles), the [level] from 0 to 100 or [muted].
+ *  `start` and `handover` name the title, and `start` the tracks, whether it
+ *  stands ([paused]) and the play [session] to take over ([StartWish]). */
 @Serializable
 data class DeviceAsked(
     val id: String,
@@ -93,6 +95,14 @@ data class DeviceAsked(
     val track: String? = null,
     val level: Double? = null,
     val muted: Boolean? = null,
+    val itemId: String? = null,
+    val extraId: String? = null,
+    val audio: String? = null,
+    val subtitle: String? = null,
+    val paused: Boolean? = null,
+    val session: String? = null,
+    /** As [trackSaid], for [subtitle]. */
+    @Transient val subtitleSaid: Boolean = false,
     /** Whether the ask names a track at all: it may name none, by null. */
     @Transient val trackSaid: Boolean = false,
     /** [until] by this device's clock, set as the ask's turn comes: what is
@@ -135,6 +145,9 @@ val DEVICE_CAN = listOf(
     "play", "pause", "seek", "back", "forward", "skip", "next", "previous", "audio", "subtitles", "volume", "stop",
 )
 
+/** The same where the server moves titles between devices ([moves]). */
+internal fun deviceCan(moves: Boolean): List<String> = if (moves) DEVICE_CAN + listOf("start", "handover") else DEVICE_CAN
+
 /** An event of the connection, read. */
 sealed interface DeviceEvent {
     data class Hello(val hello: DevicesHello) : DeviceEvent
@@ -153,7 +166,7 @@ fun deviceEvent(name: String, data: String): DeviceEvent? = try {
         "ask" -> {
             val said = ChinoJson.parseToJsonElement(data) as? JsonObject
             val ask = ChinoJson.decodeFromString(DeviceAsked.serializer(), data)
-            DeviceEvent.Ask(ask.copy(trackSaid = said?.containsKey("track") == true))
+            DeviceEvent.Ask(ask.copy(trackSaid = said?.containsKey("track") == true, subtitleSaid = said?.containsKey("subtitle") == true))
         }
         else -> null
     }

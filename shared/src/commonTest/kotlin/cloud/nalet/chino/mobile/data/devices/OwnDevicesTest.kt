@@ -472,4 +472,61 @@ class OwnDevicesTest {
     /** A pause asked of [ref] once, and what became of it. */
     private suspend fun OwnDevices.pause(ref: String): AskOutcome =
         AskOutcome.valueOf(ask(ref, Ask(Control.Toggle, "pause")).outcome.name)
+
+    @Test
+    fun aStartIsDoneBesideTheOtherAsksAndAnsweredWhenItIsDone() = runTest {
+        val server = StandInServer(this)
+        val done = kotlinx.coroutines.CompletableDeferred<DeviceAnswer>()
+        val phone = Phone(this, server) { ask, _, _ -> if (ask.what == "start") done.await() else DeviceAnswer.notNow }
+        phone.open()
+        phone.last.hello(arrived = ARRIVED)
+        phone.last.ask(askData("start", id = "a-1", until = ARRIVED + 20_000, more = ""","itemId":"item-1","session":"old""""))
+        phone.last.ask(askData("pause", id = "a-2", until = ARRIVED + 20_000))
+        assertEquals(listOf("/api/v1/me/devices/asks/a-2"), server.answers.map { it.path })
+        phone.pass(15_000)
+        done.complete(DeviceAnswer.done("playing", 601))
+        runCurrent()
+        assertEquals("/api/v1/me/devices/asks/a-1", server.answers.last().path)
+        assertEquals("""{"done":true,"state":"playing","positionSec":601}""", server.answers.last().body)
+    }
+
+    /** What this phone may be asked for stays said while it is put away and
+     *  comes back: the others would see it leave, and lose their choice. */
+    @Test
+    fun awayAndBackFiveTimesTheConnectionStandsAndSaysTheSame() = runTest {
+        val server = StandInServer(this)
+        var inFront = true
+        val phone = Phone(this, server, can = { deviceCan(moves = true) }) { ask, _, _ ->
+            if (ask.what == "start" && !inFront) DeviceAnswer.notNow else DeviceAnswer.done("playing", 1)
+        }
+        phone.open()
+        phone.last.hello(arrived = ARRIVED)
+        repeat(5) { i ->
+            inFront = false
+            phone.pass(1_000)
+            phone.last.ask(askData("start", id = "away-$i", until = ARRIVED + 60_000))
+            inFront = true
+            phone.pass(1_000)
+            phone.last.ask(askData("start", id = "back-$i", until = ARRIVED + 60_000))
+        }
+        assertEquals(1, server.connections.size)
+        assertTrue(""""stop","start","handover"]""" in phone.last.body)
+        assertEquals(List(5) { listOf(false, true) }.flatten(), server.answers.map { """"done":true""" in it.body })
+    }
+
+    @Test
+    fun onlyAServerThatMovesTitlesIsToldOfIt() {
+        assertEquals(DEVICE_CAN, deviceCan(moves = false))
+        assertEquals(listOf("start", "handover"), deviceCan(moves = true) - DEVICE_CAN.toSet())
+    }
+
+    @Test
+    fun aStartNamesNoSubtitleOrSaysNothingOfIt() {
+        fun ask(more: String) = (deviceEvent("ask", askData("start", more = more)) as DeviceEvent.Ask).ask
+        assertEquals(true, ask(""","itemId":"i","subtitle":null""").subtitleSaid)
+        assertEquals(false, ask(""","itemId":"i"""").subtitleSaid)
+        val wish = startWish(ask(""","itemId":"i","extraId":"x","positionSec":12.7,"audio":"a1","subtitle":"sub-1","paused":true,"session":"s""""))
+        assertEquals(StartWish("i", "x", 12, "a1", "sub-1", subtitleSaid = true, paused = true, session = "s"), wish)
+        assertNull(startWish(ask("")))
+    }
 }

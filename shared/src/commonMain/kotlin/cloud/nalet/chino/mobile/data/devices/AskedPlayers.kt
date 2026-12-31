@@ -1,9 +1,11 @@
 package cloud.nalet.chino.mobile.data.devices
 
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.roundToInt
 
@@ -16,6 +18,9 @@ internal const val LEFT_MS = 20_000L
 
 /** How long the next title's player takes over who asked for it. */
 internal const val FROM_CARRIED_MS = 20_000L
+
+/** How long the look at a title to start may take. */
+private const val TITLE_LOOK_MS = 5_000L
 
 /** Who asked: the device's [name], "" where it gave none, and its [kind] where
  *  the list of the devices says which it is. */
@@ -69,6 +74,10 @@ interface AskedControls {
     fun asked(from: AskedBy)
 }
 
+/** The title a player shows and where that stands. [paused]: not meant to
+ *  play. */
+data class Stands(val itemId: String, val extraId: String?, val positionMs: Long, val paused: Boolean)
+
 /** A player's screen that is up. */
 interface AskedPlayer {
     /** The account it plays for. */
@@ -88,6 +97,28 @@ interface AskedPlayer {
 
     /** The player is left, whatever it shows; where it stood, in seconds. */
     fun stop(): Int?
+
+    /** Null while it shows no title, or doesn't know its place yet. */
+    fun stands(): Stands? = null
+
+    /** Saves [stands] as the title's place; waited for a second at most. */
+    suspend fun save(stands: Stands) {}
+
+    /** Another device takes the title over at [stands]: it is paused, its
+     *  place saved, and nothing is said or saved of it after that. Its play
+     *  session is let go of, not ended: the server ends it. */
+    suspend fun giveUp(stands: Stands) {}
+
+    /** The player is left without a word. */
+    fun leave() {}
+}
+
+/** The app's pages, as a start works them. */
+internal interface StartPages {
+    /** Opens the player that carries [order] out, in the place of the one
+     *  that [stands]; the call that takes it back, or null where no player
+     *  may be opened now. */
+    fun open(order: StartOrder, stands: Stands?): (() -> Unit)?
 }
 
 /** What this phone casts, as another device's asks reach it. */
@@ -97,6 +128,9 @@ fun interface AskedCast {
     /** What this phone's own controls ask of it (14.9): whoever's title the TV
      *  plays, by [DeviceAsked.endsAtMs]; null where the TV says nothing. */
     suspend fun takeOwn(ask: DeviceAsked): DeviceAnswer? = null
+
+    /** Has the TV play the title of [order]; ends it. */
+    suspend fun start(order: StartOrder) = order.fail("cannot_play")
 }
 
 private class Carried(val from: AskedBy, val itemId: String, val account: String?, val atMs: Long)
@@ -107,12 +141,18 @@ private class Carried(val from: AskedBy, val itemId: String, val account: String
  * that is no longer in time is neither done nor answered.
  *
  * [now]: a clock in milliseconds. [kindOf]: the kind of the device named so,
- * where the list says one.
+ * where the list says one. For a `start`: whether one may be begun now for an
+ * account - the app is in front, and it is signed in - ([mayStart]), why the
+ * account can't have the title ([look], null where it can), and how what is
+ * kept of a title's place is held back meanwhile ([holdPlaces]).
  */
 class AskedPlayers(
     private val main: CoroutineContext,
     private val now: () -> Long,
     private val kindOf: (name: String) -> String? = { null },
+    private val mayStart: (account: String) -> Boolean = { true },
+    private val look: suspend (StartWish) -> String? = { null },
+    private val holdPlaces: (itemId: String) -> () -> Unit = { {} },
 ) {
     private val up = mutableListOf<AskedPlayer>()
     private var leftBy: AskedPlayer? = null
@@ -126,6 +166,19 @@ class AskedPlayers(
 
     /** Set by the platform that casts. */
     var cast: AskedCast? = null
+
+    /** Set while the app's pages are there. */
+    internal var pages: StartPages? = null
+
+    /** The start under way, and whether it is the cast's. */
+    private var starting: StartOrder? = null
+    private var startingCast = false
+
+    /** The app left the front: a start that has not taken anything over yet
+     *  ends. */
+    fun putAway() {
+        starting?.putAway()
+    }
 
     /** [player] is up until the returned function is called. */
     fun register(player: AskedPlayer): () -> Unit {
@@ -155,6 +208,23 @@ class AskedPlayers(
         if (!holds()) return@withContext null
         val name = ask.from?.takeIf { it.isNotBlank() }.orEmpty()
         val from = AskedBy(name, if (name.isEmpty()) null else kindOf(name))
+        if (ask.what == "start") return@withContext start(ask, account, from)
+        val order = starting
+        if (order != null) {
+            val stopsIt = ask.what == "stop" && ask.cast == startingCast
+            if (stopsIt && !order.taken) {
+                order.stop()
+                return@withContext DeviceAnswer.done()
+            }
+            // Taken over, the title is this device's: an ordinary stop, once
+            // it is up. The phone and what it casts are two devices, and the
+            // title may be taken from the other one.
+            if (stopsIt) {
+                order.result()
+            } else if (ask.cast == startingCast || (ask.what != "handover" && ask.what != "stop")) {
+                return@withContext DeviceAnswer.notNow
+            }
+        }
         // What the phone casts is asked of the TV alone, never of the player
         // on the phone.
         if (ask.cast) {
@@ -165,7 +235,63 @@ class AskedPlayers(
         when {
             player == null || player.account != account -> DeviceAnswer.notNow
             player === leftBy && now() - leftAtMs < LEFT_MS -> DeviceAnswer.notNow
+            ask.what == "handover" -> handOver(ask, player)
             else -> obey(ask, player, from)
+        }
+    }
+
+    /** Another device takes this one's title over: only the one it names, a
+     *  dialog over it or not. The state from before the pause. */
+    private suspend fun handOver(ask: DeviceAsked, player: AskedPlayer): DeviceAnswer {
+        val stands = player.takeIf { it.controls() != null }?.stands() ?: return DeviceAnswer.notNow
+        if (ask.itemId != stands.itemId || ask.extraId != stands.extraId) return DeviceAnswer.notNow
+        player.giveUp(stands)
+        up.remove(player)
+        _playing.value = null
+        leave(player)
+        player.leave()
+        return DeviceAnswer.done(if (stands.paused) "paused" else "playing", (stands.positionMs / 1000).toInt())
+    }
+
+    /** A title another device starts here. Nothing here is left before it is
+     *  known that the account can have it, and where nothing comes of it what
+     *  was here is here again. */
+    private suspend fun start(ask: DeviceAsked, account: String, from: AskedBy): DeviceAnswer? {
+        if (starting != null || !mayStart(account)) return DeviceAnswer.notNow
+        val wish = startWish(ask) ?: return DeviceAnswer.cannotPlay
+        val until = ask.endsAtMs ?: return null
+        return carry(wish, account, from, until, onCast = ask.cast)
+    }
+
+    private suspend fun carry(wish: StartWish, account: String, from: AskedBy?, untilMs: Long, onCast: Boolean): DeviceAnswer {
+        if (!onCast && up.lastOrNull()?.takeIf { it.account == account }?.covered() == true) return DeviceAnswer.notNow
+        return coroutineScope {
+            val order = StartOrder(wish, from, untilMs, now, this)
+            starting = order
+            startingCast = onCast
+            var release = {}
+            try {
+                withTimeoutOrNull(TITLE_LOOK_MS) { look(wish).also { why -> if (why != null) order.fail(why) } ?: "" } ?: order.fail("not_now")
+                if (onCast) {
+                    release = holdPlaces(wish.itemId)
+                    if (order.over == null) cast?.start(order) ?: order.fail("not_now")
+                    return@coroutineScope order.result()
+                }
+                val stands = up.lastOrNull()?.takeIf { it.account == account && order.over == null }?.let { player ->
+                    player.stands()?.also { player.save(it) }
+                }
+                release = holdPlaces(wish.itemId)
+                if (!mayStart(account)) order.fail("not_now")
+                val back = if (order.over == null) pages?.open(order, stands) else null
+                if (back == null) order.fail("not_now")
+                val answer = order.result()
+                if (!answer.done) back?.invoke()
+                answer
+            } finally {
+                order.fail("not_now")
+                starting = null
+                release()
+            }
         }
     }
 

@@ -34,6 +34,13 @@ expect class PlayerScreen(
     resumeSec: Int = -1,
     extraId: String? = null,
 ) : Screen {
+    /** How it was opened, where that was not by a button for its title. */
+    internal var opening: PlayerOpening?
+
+    /** Another device had it opened: kept with the screen, so that one the
+     *  system restores without its order closes, and starts nothing. */
+    internal var ordered: Boolean
+
     /** The player, each platform's ([Screen.Content]): declared here, as a
      *  class that is not abstract has to - Kotlin's common metadata compile
      *  refuses an expect Screen without it. */

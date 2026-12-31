@@ -137,6 +137,8 @@ import cloud.nalet.chino.mobile.cast.CastLoadResult
 import cloud.nalet.chino.mobile.data.devices.AskedBy
 import cloud.nalet.chino.mobile.data.devices.AskedControls
 import cloud.nalet.chino.mobile.data.devices.AskedPlayer
+import cloud.nalet.chino.mobile.data.devices.SAVE_WAIT_MS
+import cloud.nalet.chino.mobile.data.devices.Stands
 import cloud.nalet.chino.mobile.data.downloads.playingHereToast
 import cloud.nalet.chino.mobile.data.play.PlayReport
 import cloud.nalet.chino.mobile.data.play.PlaySession
@@ -145,6 +147,7 @@ import cloud.nalet.chino.mobile.data.play.SessionState
 import cloud.nalet.chino.mobile.data.play.Shown
 import cloud.nalet.chino.mobile.ui.components.Toast
 import cloud.nalet.chino.mobile.ui.components.ToastKind
+import cloud.nalet.chino.mobile.ui.devices.remoteCaps
 import cloud.nalet.chino.mobile.cast.CastMediaInput
 import cloud.nalet.chino.mobile.cast.CastSubtitleStart
 import cloud.nalet.chino.mobile.cast.ChinoCast
@@ -186,10 +189,12 @@ import com.composables.icons.lucide.SkipForward
 import com.composables.icons.lucide.Volume2
 import com.composables.icons.lucide.VolumeX
 import com.composables.icons.lucide.X
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -244,6 +249,11 @@ actual class PlayerScreen actual constructor(
     @Transient
     internal var handedSession: PlaySession? = null
 
+    @Transient
+    internal actual var opening: PlayerOpening? = null
+
+    internal actual var ordered: Boolean = false
+
     @Composable
     actual override fun Content() {
         val container = LocalAppContainer.current
@@ -280,7 +290,18 @@ actual class PlayerScreen actual constructor(
         }
         val close: () -> Unit = { closeAs(PlayerClose.ByViewer) }
         val closeByItself: () -> Unit = { closeAs(PlayerClose.ByItself) }
-        BackHandler(enabled = true, onBack = close)
+        // Opened for another device's start that is over, or went with an
+        // earlier process: nothing is started by it.
+        val order = opening?.order
+        if (remember { ordered && (order == null || opening?.dead == true) }) {
+            LaunchedEffect(Unit) { closeByItself() }
+            return
+        }
+        // While a title is started here, back ends that, as a press does.
+        BackHandler(enabled = true) { if (order != null && order.over?.done != true) order.press() else close() }
+        // Asked for on this phone, it plays here though a TV is connected.
+        val playsHere = opening?.playsHere == true
+        fun castTakes() = !playsHere && ChinoCast.connectedSession() != null
         // The player's black edge to edge, the display cutout's strip too.
         PlayerWindowEffect()
         // The way the player stands, upright or sideways: on a phone a
@@ -290,7 +311,7 @@ actual class PlayerScreen actual constructor(
         // to the TV as it opens - a device is connected - plays there, and
         // the phone is not turned for it, unless it plays here after all
         // (PlaybackSurface).
-        val stand = rememberPlayerStand(startedFrom = startedFrom, opens = remember { !ChinoCast.castingNow() })
+        val stand = rememberPlayerStand(startedFrom = startedFrom, opens = remember { playsHere || !ChinoCast.castingNow() })
 
         var ready: PlayState? by remember { mutableStateOf(null) }
         // Stopped for good, and why (PlaybackFailure.kt); "try again" starts
@@ -360,6 +381,24 @@ actual class PlayerScreen actual constructor(
             notAvailable = null
             castStart = null
             castStopped = null
+            // One started for another device is held until it may play; the one
+            // a start took the place of is as it was.
+            fun opened(state: PlayState): PlayState {
+                val again = opening?.again?.takeIf { attempt == 0 }
+                return when {
+                    opening?.held == true -> state.copy(autoPlay = false)
+                    again != null -> state.copy(resumeMs = again.positionMs, autoPlay = !again.paused)
+                    else -> state
+                }
+            }
+            // [download]: it plays whatever the limit of streams says.
+            fun openSession(download: Boolean): PlaySession = if (order == null) {
+                play.of(itemId, extraId)
+            } else {
+                play.of(itemId, extraId) { hidden ->
+                    container.playSessions.play(itemId, extraId, hidden, from = opening?.from, takesOver = download)
+                }
+            }
             try {
                 val base = container.config.apiBaseUrl.trimEnd('/')
                 // The caps as playback starts: the output the sound goes to
@@ -372,17 +411,22 @@ actual class PlayerScreen actual constructor(
                     // stream asks them: a download's menu has the shape it
                     // has online.
                     val languagesAsk = async { subtitleLanguagesForDownload(container) }
-                    val local = cloud.nalet.chino.mobile.downloads.downloadedSession(appContext, container, itemId, fromStart, resumeSec)
+                    val local = cloud.nalet.chino.mobile.downloads.downloadedSession(appContext, container, itemId, fromStart, resumeSec, castFailed = playsHere)
                     // Played from the phone, or not at all: no session, and
-                    // one handed on ends here.
-                    if (local != cloud.nalet.chino.mobile.downloads.LocalPlay.None) play.end()
+                    // one handed on ends here. One started for another device
+                    // has one, so that the others see and steer it.
+                    if (order != null && local is cloud.nalet.chino.mobile.downloads.LocalPlay.Ready) {
+                        openSession(download = true).settled()
+                    } else if (local != cloud.nalet.chino.mobile.downloads.LocalPlay.None) {
+                        play.end()
+                    }
                     when (local) {
                         is cloud.nalet.chino.mobile.downloads.LocalPlay.Ready -> {
                             val languages = languagesAsk.await()
-                            ready = downloadedPlayState(local.session, itemId, base, caps, playChoice, container.playSettings(playChoice), languages)
+                            ready = opened(downloadedPlayState(local.session, itemId, base, caps, playChoice, container.playSettings(playChoice), languages))
                             // A device is connected, and the server can't be
                             // reached: here, from the phone, and it says so.
-                            if (local.session.castAside) container.toasts.tryEmit(Toast(playingHereToast(device), ToastKind.Information))
+                            if (local.session.castAside && !playsHere) container.toasts.tryEmit(Toast(playingHereToast(device), ToastKind.Information))
                             return@LaunchedEffect
                         }
                         cloud.nalet.chino.mobile.downloads.LocalPlay.NoLongerAvailable -> {
@@ -399,8 +443,8 @@ actual class PlayerScreen actual constructor(
                 // This player's session, opened beside the title's asks and
                 // waited for before anything is streamed. A title that goes
                 // to the TV as it opens is the TV's session, not the phone's.
-                val opening = if (ChinoCast.connectedSession() == null) {
-                    play.of(itemId, extraId)
+                val opening = if (!castTakes()) {
+                    openSession(download = false)
                 } else {
                     play.end()
                     null
@@ -531,7 +575,7 @@ actual class PlayerScreen actual constructor(
                 // stopped. Where it says the title may not play, the screen
                 // says why.
                 when (opening?.settled()) {
-                    is SessionState.Stopped, SessionState.Missing, SessionState.Closed -> return@LaunchedEffect
+                    is SessionState.Stopped, SessionState.Missing, SessionState.Closed, SessionState.Moved -> return@LaunchedEffect
                     else -> Unit
                 }
                 // The session's links - its master, sidecars, scrub previews -
@@ -577,7 +621,7 @@ actual class PlayerScreen actual constructor(
                 val serverLanguages = languagesAsk.await()
                 val settings = container.playSettings(playChoice)
                 val firstAudio = playChoice.firstAudio(info?.audioTracks.orEmpty())
-                ready = PlayState(
+                val loaded = PlayState(
                     itemId = itemId,
                     base = base,
                     streamToken = token,
@@ -604,13 +648,14 @@ actual class PlayerScreen actual constructor(
                     seriesTitle = seriesTitle,
                     serverSubtitleLanguages = serverLanguages,
                 )
+                ready = opened(loaded)
                 // Opened while casting - Play on a title's page, an episode,
                 // Continue Watching: the title plays on the TV, from where it
                 // would have started here - or on, where the TV plays it for
                 // this phone already, unless it was Play from start - and
                 // this player closes once it does. Before the player is
                 // built, so it never starts here.
-                if (ChinoCast.connectedSession() != null) {
+                if (castTakes()) {
                     play.end()
                     castStart = castAtOpening(startMs, settings, firstAudio, fromStart)
                 }
@@ -632,7 +677,7 @@ actual class PlayerScreen actual constructor(
                 // the server doesn't answer - its token, its details - or a
                 // proxy in front of it says it is down (502-504): it plays
                 // here, from its download, and says why.
-                val here = if (extraId == null && ChinoCast.connectedSession() != null && cloud.nalet.chino.mobile.cast.serverDidNotAnswer(e)) {
+                val here = if (extraId == null && castTakes() && cloud.nalet.chino.mobile.cast.serverDidNotAnswer(e)) {
                     cloud.nalet.chino.mobile.downloads.downloadedSession(appContext, container, itemId, fromStart, resumeSec, castFailed = true)
                         as? cloud.nalet.chino.mobile.downloads.LocalPlay.Ready
                 } else {
@@ -672,7 +717,8 @@ actual class PlayerScreen actual constructor(
 
                 override fun covered() = reporting || nav.lastItem !== this@PlayerScreen
 
-                override fun download() = downloadNote != null || ready?.local != null
+                // One started for another device has a session, and is steered.
+                override fun download() = downloadNote != null || (ready?.local != null && play.session.value == null)
 
                 override fun controls(): AskedControls? {
                     val held = play.session.value?.state?.value
@@ -704,7 +750,51 @@ actual class PlayerScreen actual constructor(
                     closeByItself()
                     return at?.let { (it / 1000L).toInt() }
                 }
+
+                override fun stands(): Stands? = controls()?.takeIf { surface.placeKnown() }?.let {
+                    Stands(itemId, extraId, it.positionMs(), paused = it.state() == "paused")
+                }
+
+                override suspend fun save(stands: Stands) {
+                    withTimeoutOrNull(SAVE_WAIT_MS) { surface.save(stands.positionMs)?.join() }
+                }
+
+                override suspend fun giveUp(stands: Stands) {
+                    surface.giveUp()
+                    save(stands)
+                    play.letGo()
+                }
+
+                override fun leave() = closeByItself()
             }
+        }
+        val startedPlayer = remember {
+            OrderedPlayer(
+                session = { play.session.value },
+                stuck = {
+                    when {
+                        notAvailable != null || stop?.failure == PlaybackFailure.NotYetAvailable -> "title_not_found"
+                        stop != null || downloadNote != null -> "cannot_play"
+                        else -> null
+                    }
+                },
+                up = { surface.controls.takeIf { ready != null } },
+                ready = { surface.loaded() },
+                tracks = { ready?.info?.audioTracks.orEmpty() },
+                moreTracks = {
+                    runCatching { container.chinoApi.playInfo(itemId, caps = remoteCaps(CodecCaps.queryParam(appContext))).audioTracks }
+                        .getOrDefault(emptyList())
+                },
+                keep = { atMs -> withTimeoutOrNull(SAVE_WAIT_MS) { surface.save(atMs)?.join() } },
+            )
+        }
+        val pending = orderPending(order, startedPlayer) { play.session.value }
+        // Done, it is a title's player as any: the system may restore it.
+        LaunchedEffect(pending) { if (!pending) ordered = false }
+        LeaveWhenMoved(session) {
+            surface.giveUp()
+            play.letGo()
+            closeByItself()
         }
         DisposableEffect(asked) {
             val leave = container.askedPlayers.register(asked)
@@ -717,7 +807,8 @@ actual class PlayerScreen actual constructor(
         // runs out by itself where the viewer leaves it standing.
         val standing = stop != null || missing != null || note != null
         LaunchedEffect(standing, session) { if (standing) session?.rest() }
-        when {
+        // Under a start nothing of the player is read out, or shown.
+        Box(modifier = Modifier.fillMaxSize().then(if (pending) Modifier.clearAndSetSemantics {} else Modifier)) { when {
             // Stopped by an admin, or from another device: said, and nothing
             // starts it again.
             sessionState is SessionState.Stopped -> StreamStoppedScreen(stopped = sessionState, onBack = close)
@@ -805,6 +896,7 @@ actual class PlayerScreen actual constructor(
             )
             else -> PlaybackSurface(
                 state = ready!!,
+                held = { opening?.held == true },
                 session = session,
                 itemId = itemId,
                 openedFor = openedFor,
@@ -829,6 +921,7 @@ actual class PlayerScreen actual constructor(
                             it.startedFrom = stand.passOn()
                             // One visit, one session: the episode is named in it.
                             it.handedSession = play.handOn()
+                            if (playsHere) it.opening = PlayerOpening(playsHere = true)
                         },
                     )
                 },
@@ -847,6 +940,10 @@ actual class PlayerScreen actual constructor(
                     castStart = it
                 },
             )
+        } }
+        if (pending && order != null) {
+            StartingHere(order)
+            return
         }
         // As many streams play as the account may: over whatever is on the
         // screen, the loading or the player paused.
@@ -1380,11 +1477,26 @@ private fun ImmersiveFullscreenEffect(active: Boolean) {
 private class AskedSurface {
     var controls: AskedControls? = null
     var halt: () -> Unit = {}
+
+    /** Whether the title's own place was read, so that where it stands says
+     *  something. */
+    var placeKnown: () -> Boolean = { false }
+
+    /** It can play, where it stands. */
+    var loaded: () -> Boolean = { false }
+
+    /** Saves a place of the title's; null where it has none. */
+    var save: (positionMs: Long) -> Job? = { null }
+
+    /** Pauses for good: another device plays it on, and saves its places. */
+    var giveUp: () -> Unit = {}
 }
 
 @Composable
 private fun PlaybackSurface(
     state: PlayState,
+    /** Whether it may not play yet: a start of another device loads it. */
+    held: () -> Boolean,
     /** The play session it streams in: it signs each link as it is asked
      *  for, and hears what plays. Null while the title has none. */
     session: PlaySession?,
@@ -1457,14 +1569,21 @@ private fun PlaybackSurface(
     // the scope the new token is minted in.
     var signedAnewAtMs by remember { mutableStateOf<Long?>(null) }
     val signScope = rememberCoroutineScope()
-    fun saveProgress(p: ExoPlayer) {
-        val account = openedFor ?: return
-        val pos = guard.position() ?: return
+    // Another device has the title now, and saves its places.
+    val givenUp = remember { booleanArrayOf(false) }
+    fun savePlace(p: ExoPlayer, pos: Int): Job? {
+        val account = openedFor ?: return null
         val durMs = p.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: state.info?.durationMs ?: 0L
         // Sent at once, or kept on the phone and sent once the server can
         // be reached (ProgressSync); nothing once another account than the
         // one it opened for is signed in - the dispose after a sign-out too.
-        container.progressSync.save(itemId, positionSec = pos, durationSec = (durMs / 1000L).toInt(), openedFor = account)
+        val playedIn = (session?.state?.value as? SessionState.Open)?.id
+        return container.progressSync.save(itemId, pos, durationSec = (durMs / 1000L).toInt(), openedFor = account, session = playedIn)
+    }
+
+    fun saveProgress(p: ExoPlayer) {
+        if (givenUp[0]) return
+        guard.position()?.let { savePlace(p, it) }
     }
 
     // On the app's one connection pool (SharedConnections): the master goes
@@ -1611,7 +1730,7 @@ private fun PlaybackSurface(
             if (seekTarget > 0) it.seekTo(seekTarget)
             // A rebuilt player (a quality switch) plays on, as before; the
             // first one waits paused where the state says so.
-            it.playWhenReady = pendingResumeMs >= 0 || state.autoPlay
+            it.playWhenReady = !held() && (pendingResumeMs >= 0 || state.autoPlay)
         }
     }
 
@@ -2055,7 +2174,7 @@ private fun PlaybackSurface(
                     if (wasPlaying == null) wasPlaying = player.playWhenReady
                     player.pause()
                 }
-                is SessionState.Stopped, SessionState.Missing -> player.pause()
+                is SessionState.Stopped, SessionState.Missing, SessionState.Moved -> player.pause()
                 is SessionState.Open, SessionState.None -> wasPlaying?.let { played ->
                     if (player.playerError != null) player.prepare()
                     player.playWhenReady = played
@@ -2478,9 +2597,20 @@ private fun PlaybackSurface(
     SideEffect { asked.controls = controls }
     DisposableEffect(player) {
         asked.halt = { pressPause() }
+        asked.placeKnown = { !state.playerMode.progress || state.writable }
+        asked.loaded = { player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED }
+        asked.save = { ms -> if (state.playerMode.progress && state.writable) savePlace(player, (ms / 1000L).toInt()) else null }
+        asked.giveUp = {
+            givenUp[0] = true
+            player.pause()
+        }
         onDispose {
             asked.controls = null
             asked.halt = {}
+            asked.placeKnown = { false }
+            asked.loaded = { false }
+            asked.save = { null }
+            asked.giveUp = {}
             onPlays(false)
         }
     }

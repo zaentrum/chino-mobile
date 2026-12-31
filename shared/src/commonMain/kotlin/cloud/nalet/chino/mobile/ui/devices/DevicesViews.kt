@@ -104,7 +104,10 @@ internal fun DevicesConnection(signedInScreen: Boolean) {
         // Added, it hears how far the screen has come already.
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) container.devicesInFront.value = true
-            if (event == Lifecycle.Event.ON_STOP) container.devicesInFront.value = false
+            if (event == Lifecycle.Event.ON_STOP) {
+                container.devicesInFront.value = false
+                container.askedPlayers.putAway()
+            }
         }
         lifecycle.addObserver(observer)
         onDispose {

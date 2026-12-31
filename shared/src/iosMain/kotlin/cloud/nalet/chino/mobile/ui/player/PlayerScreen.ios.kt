@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitView
@@ -48,18 +49,23 @@ import cloud.nalet.chino.mobile.data.api.artworkUrl
 import cloud.nalet.chino.mobile.data.devices.AskedBy
 import cloud.nalet.chino.mobile.data.devices.AskedControls
 import cloud.nalet.chino.mobile.data.devices.AskedPlayer
+import cloud.nalet.chino.mobile.data.devices.SAVE_WAIT_MS
+import cloud.nalet.chino.mobile.data.devices.Stands
 import cloud.nalet.chino.mobile.data.play.PlaySession
 import cloud.nalet.chino.mobile.data.play.SessionState
 import cloud.nalet.chino.mobile.feedback.withoutQuotedAnswers
 import cloud.nalet.chino.mobile.ui.feedback.BugReportDialog
+import cloud.nalet.chino.mobile.ui.devices.remoteCaps
 import cloud.nalet.chino.mobile.ui.shell.MainShellScreen
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationState
 import platform.UIKit.UIDevice
@@ -94,6 +100,10 @@ actual class PlayerScreen actual constructor(
     private val extraId: String?,
 ) : Screen {
     override val key: ScreenKey = uniqueScreenKey
+
+    internal actual var opening: PlayerOpening? = null
+
+    internal actual var ordered: Boolean = false
 
     @Composable
     actual override fun Content() {
@@ -143,16 +153,30 @@ actual class PlayerScreen actual constructor(
         val close: () -> Unit = { closeAs(PlayerClose.ByViewer) }
         val closeByItself: () -> Unit = { closeAs(PlayerClose.ByItself) }
 
+        // Opened for another device's start that is over: nothing is started by
+        // it.
+        val order = opening?.order
+        if (remember { ordered && (order == null || opening?.dead == true) }) {
+            LaunchedEffect(Unit) { closeByItself() }
+            return
+        }
+
         LaunchedEffect(itemId, fromStart, resumeSec, extraId, loadAttempt) {
             state = null
             loadError = null
             notAvailable = null
             try {
-                val opening = play.of(itemId, extraId)
+                val opening = if (order == null) {
+                    play.of(itemId, extraId)
+                } else {
+                    play.of(itemId, extraId) { hidden ->
+                        container.playSessions.play(itemId, extraId, hidden, from = this@PlayerScreen.opening?.from)
+                    }
+                }
                 // Stopped while it waited, or not this account's title:
                 // nothing of it is asked for.
                 when (opening.settled()) {
-                    is SessionState.Stopped, SessionState.Missing, SessionState.Closed -> return@LaunchedEffect
+                    is SessionState.Stopped, SessionState.Missing, SessionState.Closed, SessionState.Moved -> return@LaunchedEffect
                     else -> Unit
                 }
                 // An extra: the title's detail and the extra's master, and
@@ -238,7 +262,49 @@ actual class PlayerScreen actual constructor(
                     closeByItself()
                     return at?.let { (it / 1000L).toInt() }
                 }
+
+                override fun stands(): Stands? = controls()?.takeIf { surface.placeKnown() }?.let {
+                    Stands(itemId, extraId, it.positionMs(), paused = it.state() == "paused")
+                }
+
+                override suspend fun save(stands: Stands) {
+                    withTimeoutOrNull(SAVE_WAIT_MS) { surface.save(stands.positionMs)?.join() }
+                }
+
+                override suspend fun giveUp(stands: Stands) {
+                    surface.giveUp()
+                    save(stands)
+                    play.letGo()
+                }
+
+                override fun leave() = closeByItself()
             }
+        }
+        val startedPlayer = remember {
+            OrderedPlayer(
+                session = { play.session.value },
+                stuck = {
+                    when {
+                        notAvailable != null || surface.gone() -> "title_not_found"
+                        loadError != null || (state != null && surface.failed()) -> "cannot_play"
+                        else -> null
+                    }
+                },
+                up = { surface.controls().takeIf { state != null } },
+                ready = { surface.loaded() },
+                tracks = { state?.info?.audioTracks.orEmpty() },
+                moreTracks = {
+                    runCatching { container.chinoApi.playInfo(itemId, caps = remoteCaps(CodecCaps.queryParam)).audioTracks }.getOrDefault(emptyList())
+                },
+                keep = { atMs -> withTimeoutOrNull(SAVE_WAIT_MS) { surface.save(atMs)?.join() } },
+            )
+        }
+        val pending = orderPending(order, startedPlayer) { play.session.value }
+        LaunchedEffect(pending) { if (!pending) ordered = false }
+        LeaveWhenMoved(session) {
+            surface.giveUp()
+            play.letGo()
+            closeByItself()
         }
         DisposableEffect(asked) {
             val leave = container.askedPlayers.register(asked)
@@ -247,7 +313,8 @@ actual class PlayerScreen actual constructor(
 
         val ready = state
         val missing = notAvailable
-        when {
+        // Under a start nothing of the player is read out, or shown.
+        Box(modifier = Modifier.fillMaxSize().then(if (pending) Modifier.clearAndSetSemantics {} else Modifier)) { when {
             // Stopped by an admin, or from another device: said, and nothing
             // starts it again.
             sessionState is SessionState.Stopped -> StreamStoppedScreen(stopped = sessionState, onBack = close)
@@ -266,6 +333,8 @@ actual class PlayerScreen actual constructor(
             ready == null -> PlayerLoading()
             else -> IosPlaybackSurface(
                 state = ready,
+                again = opening?.again,
+                held = { opening?.held == true },
                 openedFor = openedFor,
                 asked = surface,
                 fromDevice = fromDevice,
@@ -284,6 +353,10 @@ actual class PlayerScreen actual constructor(
                 session = { play.session.value },
                 waiting = sessionState is SessionState.Busy,
             )
+        } }
+        if (pending && order != null) {
+            StartingHere(order)
+            return
         }
         // At the limit of streams: where the account plays, over the
         // loading or the player paused.
@@ -479,12 +552,32 @@ private class AskedSurface {
 
     /** The title's media isn't there. */
     var gone: () -> Boolean = { false }
+
+    /** The player gave up. */
+    var failed: () -> Boolean = { false }
+
+    /** Whether the title's own place was read, so that where it stands says
+     *  something. */
+    var placeKnown: () -> Boolean = { false }
+
+    /** It can play, where it stands. */
+    var loaded: () -> Boolean = { false }
+
+    /** Saves a place of the title's; null where it has none. */
+    var save: (positionMs: Long) -> Job? = { null }
+
+    /** Pauses for good: another device plays it on, and saves its places. */
+    var giveUp: () -> Unit = {}
 }
 
 @OptIn(ExperimentalForeignApi::class)
 @Composable
 private fun IosPlaybackSurface(
     state: IosPlayState,
+    /** Where and how it stood before a start took its place. */
+    again: Stands?,
+    /** Whether it may not play yet: a start of another device loads it. */
+    held: () -> Boolean,
     /** The account the player opened for ([IosPlaybackController]). */
     openedFor: String?,
     asked: AskedSurface,
@@ -506,7 +599,7 @@ private fun IosPlaybackSurface(
 ) {
     val container = LocalAppContainer.current
     val settings by container.playbackSettings.current.collectAsState(initial = AppSettings())
-    val c = remember { IosPlaybackController(state, container, openedFor, onSwitchItem, session) }
+    val c = remember { IosPlaybackController(state, container, openedFor, onSwitchItem, session, again, held) }
 
     DisposableEffect(c) {
         c.onPlays = onPlays
@@ -708,6 +801,11 @@ private fun IosPlaybackSurface(
         asked.halt = { controls.pause() }
         asked.covered = { reportDraft != null }
         asked.gone = { c.failure?.notFound == true }
+        asked.failed = { c.failure != null }
+        asked.placeKnown = { !state.mode.progress || state.writable }
+        asked.loaded = { c.started && !c.snapshot.waiting }
+        asked.save = { ms -> if (state.mode.progress && state.writable) c.savePlace((ms / 1000).toInt()) else null }
+        asked.giveUp = { c.giveAway() }
     }
     DisposableEffect(asked) {
         onDispose {
@@ -715,6 +813,11 @@ private fun IosPlaybackSurface(
             asked.halt = {}
             asked.covered = { false }
             asked.gone = { false }
+            asked.failed = { false }
+            asked.placeKnown = { false }
+            asked.loaded = { false }
+            asked.save = { null }
+            asked.giveUp = {}
         }
     }
 

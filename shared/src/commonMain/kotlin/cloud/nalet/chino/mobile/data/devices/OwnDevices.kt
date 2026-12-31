@@ -6,6 +6,7 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readUTF8Line
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -128,8 +129,9 @@ private class Queued(val ask: DeviceAsked, val account: String, val offsetMs: Lo
  * new one where the old is about to end. [sinceBoot]: this device's clock,
  * which goes on while it sleeps; [epochNow]: the wall clock, which a
  * sign-in's end is said by. [can]: what this device may be asked for, and
- * [take] does it ([AskedPlayers]): one ask after the other, the answer sent
- * with the sign-in of the account whose connection brought it.
+ * [take] does it ([AskedPlayers]): one ask after the other - a `start`, which
+ * takes its time, beside them -, the answer sent with the sign-in of the
+ * account whose connection brought it.
  */
 class OwnDevices(
     private val server: DevicesServer,
@@ -140,7 +142,7 @@ class OwnDevices(
     private val sinceBoot: () -> Long,
     private val epochNow: () -> Long,
     private val jitter: (upToMs: Long) -> Long = { if (it > 0) Random.nextLong(it) else 0 },
-    private val can: List<String> = DEVICE_CAN,
+    private val can: () -> List<String> = { DEVICE_CAN },
     private val take: suspend (DeviceAsked, account: String, holds: () -> Boolean) -> DeviceAnswer? = { _, _, _ -> null },
 ) {
     private val wanted = MutableStateFlow<DevicesWanted?>(null)
@@ -164,7 +166,12 @@ class OwnDevices(
 
     init {
         scope.launch { wanted.collectLatest { w -> if (w != null) keep(w) } }
-        scope.launch { for (queued in asks) carryOut(queued) }
+        scope.launch {
+            for (queued in asks) {
+                // Begun before the next one is looked at.
+                if (queued.ask.what == "start") scope.launch(start = CoroutineStart.UNDISPATCHED) { carryOut(queued) } else carryOut(queued)
+            }
+        }
     }
 
     /** The app came to the front: a connection that was replaced is opened
@@ -326,7 +333,7 @@ class OwnDevices(
         coroutineScope {
             val reading = async {
                 try {
-                    val body = DevicesConnect(device(), client, shown = w.shown, can = can)
+                    val body = DevicesConnect(device(), client, shown = w.shown, can = can())
                     val sentAt = sinceBoot()
                     server.connect(w.account, body) { stream ->
                         read(w.account, stream, sentAt, {

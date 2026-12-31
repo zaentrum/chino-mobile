@@ -60,6 +60,7 @@ import cloud.nalet.chino.mobile.ui.player.AutoCloseGuard
 import cloud.nalet.chino.mobile.ui.player.HoldInputAfterAutoClose
 import cloud.nalet.chino.mobile.ui.player.LocalAutoCloseGuard
 import cloud.nalet.chino.mobile.ui.player.PlayerScreen
+import cloud.nalet.chino.mobile.ui.player.StartsHere
 import cloud.nalet.chino.mobile.ui.shell.LogoMark
 import cloud.nalet.chino.mobile.ui.shell.MainShellScreen
 import cloud.nalet.chino.mobile.ui.theme.ChinoTheme
@@ -227,6 +228,8 @@ fun App(
                             DevicesConnection(
                                 signedInScreen = top !is AddServerScreen && top !is AuthScreen && top !is AccountPickerScreen,
                             )
+                            // A title another device starts here (14.C27).
+                            StartsHere(navigator)
                             val closeList = closeDeviceList()
                             LaunchedEffect(top) { closeList() }
                             // Where a card or a row of an addon leads: a title

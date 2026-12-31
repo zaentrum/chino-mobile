@@ -183,6 +183,7 @@ internal class Phone(
     private val test: TestScope,
     val server: StandInServer,
     jitter: (upToMs: Long) -> Long = { 0 },
+    can: () -> List<String> = { DEVICE_CAN },
     take: suspend (DeviceAsked, account: String, holds: () -> Boolean) -> DeviceAnswer? = { _, _, _ -> null },
 ) {
     /** When the sign-in of each account ends, and how often it was renewed. */
@@ -207,6 +208,7 @@ internal class Phone(
         sinceBoot = { BOOT + test.testScheduler.currentTime },
         epochNow = { EPOCH + test.testScheduler.currentTime },
         jitter = jitter,
+        can = can,
         take = take,
     )
 

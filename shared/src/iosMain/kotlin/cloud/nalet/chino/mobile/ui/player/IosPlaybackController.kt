@@ -11,15 +11,19 @@ import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.api.ProgressBody
 import cloud.nalet.chino.mobile.data.auth.streamTokenOf
 import cloud.nalet.chino.mobile.data.auth.withStreamToken
+import cloud.nalet.chino.mobile.data.devices.Stands
 import cloud.nalet.chino.mobile.data.play.PlayReport
 import cloud.nalet.chino.mobile.data.play.PlaySession
 import cloud.nalet.chino.mobile.data.play.PlayerShows
+import cloud.nalet.chino.mobile.data.play.SessionEnded
 import cloud.nalet.chino.mobile.data.play.SessionState
+import cloud.nalet.chino.mobile.data.play.playAnswer
 import cloud.nalet.chino.mobile.data.play.Shown
 import cloud.nalet.chino.mobile.feedback.bugFingerprint
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.client.statement.readRawBytes
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -60,6 +64,11 @@ internal class IosPlaybackController(
     private val onSwitchItem: (String) -> Unit,
     /** The play session it streams in; null without one. */
     private val session: () -> PlaySession?,
+    /** Where and how the title stood before a start took its place. */
+    again: Stands? = null,
+    /** Whether it may not play yet, whoever asks: a start of another device
+     *  loads it. */
+    private val held: () -> Boolean = { false },
 ) {
     val engine = IosVideoPlayer()
 
@@ -103,8 +112,11 @@ internal class IosPlaybackController(
      *  [resumeAtMs], where the old one had got to. */
     var loadKey by mutableStateOf(0)
         private set
-    private var resumeAtMs = state.startSec * 1000L
-    private var playIntent = true
+    private var resumeAtMs = again?.positionMs ?: (state.startSec * 1000L)
+    private var playIntent = !held() && again?.paused != true
+
+    /** Another device has the title now, and saves its places. */
+    private var givenAway = false
 
     /** The opening, then each Try again: the startup deadline is per attempt. */
     var attempt by mutableStateOf(0)
@@ -176,7 +188,7 @@ internal class IosPlaybackController(
             override fun togglePlayPause() = this@IosPlaybackController.togglePlayPause()
             override fun seekBy(deltaMs: Long) = seek(snapshot.positionMs + deltaMs)
             override fun seekTo(ms: Long) = seek(ms)
-            override val next: (() -> Unit)? = state.nextEpisodeId?.let { id -> { onSwitchItem(id) } }
+            override val next: (() -> Unit)? = state.nextEpisodeId?.let { id -> { if (!held()) onSwitchItem(id) } }
         },
     )
 
@@ -491,14 +503,30 @@ internal class IosPlaybackController(
      *  account it opened for, with its own token, and nothing once another
      *  is signed in, or nobody is - the release after a sign-out too. */
     fun saveProgress() {
-        val pos = guard.position() ?: return
+        if (!givenAway) guard.position()?.let(::savePlace)
+    }
+
+    fun savePlace(pos: Int): Job {
         val dur = (durationMs / 1000).toInt()
-        container.appScope.launch {
+        val playedIn = session()?.let { (it.state.value as? SessionState.Open)?.id to it }
+        return container.appScope.launch {
             runCatching {
                 val bearer = ownBearer() ?: return@launch
-                api.postProgress(itemId, ProgressBody(positionSec = pos, durationSec = dur), bearer)
+                api.postProgress(itemId, ProgressBody(positionSec = pos, durationSec = dur, session = playedIn?.first), bearer)
+            }.onFailure { e ->
+                // Another device took it over: the player leaves.
+                val refusal = (e as? ApiStatusException)?.takeIf { it.status == 410 } ?: return@onFailure
+                if (playAnswer<SessionEnded>(refusal.body)?.moved == true) playedIn?.second?.movedAway()
             }
         }
+    }
+
+    /** Another device plays it on: paused for good, and nothing more saved. */
+    fun giveAway() {
+        givenAway = true
+        playIntent = false
+        engine.pause()
+        publishNowPlaying()
     }
 
     /** The token of the account the player opened for while it is the one
@@ -507,7 +535,7 @@ internal class IosPlaybackController(
 
     fun play() {
         // A stopped stream is not resumed from the lock screen either.
-        if (drive.stopped) return
+        if (drive.stopped || givenAway || held()) return
         playIntent = true
         engine.play()
         publishNowPlaying()

@@ -18,6 +18,7 @@ import cloud.nalet.chino.mobile.data.addons.Renewal
 import cloud.nalet.chino.mobile.data.downloads.Reach
 import cloud.nalet.chino.mobile.data.model.acceptLanguage
 import cloud.nalet.chino.mobile.preferredLanguageTags
+import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.api.ChinoApi
 import cloud.nalet.chino.mobile.data.api.HttpClientFactory
 import cloud.nalet.chino.mobile.data.api.callAccountOr
@@ -44,7 +45,9 @@ import cloud.nalet.chino.mobile.data.devices.PAUSED_KEPT_MS
 import cloud.nalet.chino.mobile.data.devices.PLAYED_LATELY_MS
 import cloud.nalet.chino.mobile.data.devices.PauseTask
 import cloud.nalet.chino.mobile.data.devices.SignIn
+import cloud.nalet.chino.mobile.data.devices.StartWish
 import cloud.nalet.chino.mobile.data.devices.askOwnCast
+import cloud.nalet.chino.mobile.data.devices.deviceCan
 import cloud.nalet.chino.mobile.data.devices.followDevices
 import cloud.nalet.chino.mobile.data.play.PlayDevice
 import cloud.nalet.chino.mobile.data.downloads.DownloadPlanner
@@ -895,6 +898,7 @@ class AppContainer(
             },
             sinceBoot = { sinceBootMillis() },
             epochNow = { currentTimeMillis() },
+            can = { deviceCan(moves = movesTitles()) },
             take = { ask, account, holds -> askedPlayers.take(ask, account, holds) },
         )
     }
@@ -902,7 +906,28 @@ class AppContainer(
     /** Where the asks of the person's other devices are done: by the player
      *  that is up, or by what this phone casts (14.C15). */
     val askedPlayers: AskedPlayers by lazy {
-        AskedPlayers(Dispatchers.Main, { sinceBootMillis() }, ::kindOfDevice)
+        AskedPlayers(
+            Dispatchers.Main,
+            { sinceBootMillis() },
+            ::kindOfDevice,
+            mayStart = { account -> movesTitles() && devicesInFront.value && accountStore.snapshotBlocking().activeAccount?.id == account },
+            look = ::whyNotToStart,
+            holdPlaces = progressSync::hold,
+        )
+    }
+
+    /** The server starts titles on a person's other devices, and moves them
+     *  there (14.C24). */
+    fun movesTitles(): Boolean = serverReach.features.value?.let { it.devices && it.deviceMoves } == true
+
+    /** Why the account can't have what is to be started; null where it can. */
+    private suspend fun whyNotToStart(wish: StartWish): String? = try {
+        val item = chinoApi.getItem(wish.itemId)
+        if (wish.extraId == null || item.extras.any { it.id == wish.extraId }) null else "title_not_found"
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        if ((e as? ApiStatusException)?.status in listOf(400, 404)) "title_not_found" else "not_now"
     }
 
     /** The kind of the other device named [name]; null where the list has
@@ -1047,6 +1072,7 @@ class AppContainer(
             onPhone = { accountId, itemId ->
                 downloads?.isOnPhone(Owner(serverBase, accountId), itemId) ?: false
             },
+            onMoved = { session -> playSessions.movedAway(session) },
             // A title's progress refused as not there (404, 410) for the
             // account, of a title on the phone: the server is asked whether
             // the account may still watch it - and the download goes if not.
