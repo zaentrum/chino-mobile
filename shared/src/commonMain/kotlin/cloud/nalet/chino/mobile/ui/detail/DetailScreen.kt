@@ -8,6 +8,7 @@ import androidx.compose.ui.text.style.TextAlign
 import cloud.nalet.chino.mobile.data.addons.sectionTitleId
 import cloud.nalet.chino.mobile.ui.addons.TitleSections
 import cloud.nalet.chino.mobile.data.downloads.hasDownloadControl
+import cloud.nalet.chino.mobile.data.WrongShown
 import cloud.nalet.chino.mobile.data.model.episodeCode
 import cloud.nalet.chino.mobile.data.model.fileEntries
 import cloud.nalet.chino.mobile.ui.components.CouldntLoad
@@ -92,6 +93,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -232,6 +234,8 @@ class DetailScreen(private val itemId: String) : Screen {
         val lists by container.watchlists.lists.collectAsState()
         val memberships by container.watchlists.memberships.collectAsState()
         val addToListError by model.addToListError.collectAsState()
+        val features by container.serverReach.features.collectAsState()
+        val wrongShown by container.wrongTitles.shown.collectAsState()
         // The id the page actually renders — normally [itemId], but the SERIES
         // id when an episode target redirected to its parent. The action-row
         // watchlist / like / add-to-list controls operate on THIS id so they
@@ -309,7 +313,20 @@ class DetailScreen(private val itemId: String) : Screen {
                         val here = { nav.push(PlayerScreen(itemId = id, fromStart = fromStart)) }
                         if (s.offline != null || !container.deviceBar.startsOnChosen(press, { ownTracks(container, it) }, here)) here()
                     }
+                    // "wrong movie" (6.C31): where the server takes the word,
+                    // never on the page from the phone, and not for a title on
+                    // the phone while the server can't be reached.
+                    val wrong = if (features?.wrongTitle == true && s.offline == null) {
+                        WrongActions(
+                            offered = { id -> reach != Reach.Unreachable || downloadEntries.none { it.holds(id) } },
+                            shown = { id -> wrongShown[id] ?: WrongShown() },
+                            press = container.wrongTitles::press,
+                        )
+                    } else {
+                        null
+                    }
                     ReadyContent(
+                        wrong = wrong,
                         ready = s.offline?.let { o -> s.copy(offline = o.copy(waitingForCheck = waitingForCheck)) } ?: s,
                         listState = listState,
                         liked = effectiveId in likes,
@@ -410,6 +427,13 @@ private fun DetailUiState.Ready.resumesAt(id: String): Int? = when (id) {
     else -> episodeResume[id]?.positionSec
 }
 
+/** Whether this download is the title [id] on the phone, or one of the
+ *  episodes of the show [id]. */
+private fun cloud.nalet.chino.mobile.data.downloads.DownloadEntry.holds(id: String): Boolean =
+    (status is cloud.nalet.chino.mobile.data.downloads.DownloadStatus.Downloaded ||
+        status is cloud.nalet.chino.mobile.data.downloads.DownloadStatus.CheckNeeded) &&
+        (itemId == id || title.item.parentId == id)
+
 /** The page's buttons that start its title. */
 private const val PLAY = "play"
 private const val START_OVER = "start over"
@@ -451,8 +475,29 @@ internal fun ReadyContent(
     cast: @Composable (Modifier) -> Unit = { PageCastButton(it) },
     /** How often and when the title and its episodes were watched (6.C27). */
     viewings: TitleViewings? = null,
+    /** "wrong movie" (6.C31); null: no menu on the page. */
+    wrong: WrongActions? = null,
 ) {
     val item = ready.item
+    // The one menu open, by its title: kept here, above what a turned phone
+    // draws anew, so that it stays open and is placed anew.
+    var menuFor by rememberSaveable { mutableStateOf<String?>(null) }
+    // A button that went takes its menu with it.
+    menuFor?.let { id -> if (wrong?.offered?.invoke(id) != true) SideEffect { menuFor = null } }
+    // The menu of the title or episode [id] of the [kind], named for [name].
+    val more: @Composable (String, String?, String) -> Unit = { id, kind, name ->
+        val words = wrongKind(kind)
+        if (words != null && wrong != null && wrong.offered(id)) {
+            WrongButton(
+                kind = words,
+                name = name,
+                shown = wrong.shown(id),
+                open = menuFor == id,
+                onOpenChange = { open -> menuFor = id.takeIf { open } },
+                onPress = { wrong.press(id) },
+            )
+        }
+    }
     val uriHandler = LocalUriHandler.current
     // The Trailer pill (null: none): a trailer this server plays, else the
     // title's link — every client's rule (trailerChoice).
@@ -576,6 +621,7 @@ internal fun ReadyContent(
                             } else {
                                 null
                             },
+                            more = { more(item.id, item.kind, item.title) },
                             onResume = { onPlay(false) },
                             onPlay = { onPlay(false) },
                             onStartOver = { onPlay(true) },
@@ -690,6 +736,7 @@ internal fun ReadyContent(
                         onToggleEpisodeWatched = onToggleEpisodeWatched,
                         onMarkEpisodeAgain = onMarkEpisodeAgain,
                         onEpisodeAddToList = { id -> onEpisodeAddToList?.invoke(id) },
+                        more = { id, name -> more(id, "episode", name) },
                     )
                 }
                 if (ready.similar.isNotEmpty()) {
@@ -943,8 +990,10 @@ private fun ActionRow(
     seriesPlay: SeriesPlayTarget? = null,
     /** The Trailer pill's choice; null: no pill. */
     trailer: TrailerChoice? = null,
-    /** The download control (ui/downloads), last; null: none. */
+    /** The download control (ui/downloads), last but the menu; null: none. */
     download: (@Composable () -> Unit)? = null,
+    /** The page's menu, last: what it draws, nothing where there is none. */
+    more: @Composable () -> Unit = {},
     /** Watchlist, lists, watched, like: false from the phone, where they
      *  would need the server. */
     serverActions: Boolean = true,
@@ -1036,6 +1085,7 @@ private fun ActionRow(
             LikedButton(liked = liked, onToggle = onToggleLike)
         }
         download?.invoke()
+        more()
     }
 }
 
@@ -1104,6 +1154,8 @@ private fun EpisodesSection(
     onToggleEpisodeWatched: (episodeId: String, currentlyWatched: Boolean) -> Unit,
     onMarkEpisodeAgain: ((episodeId: String) -> Unit)?,
     onEpisodeAddToList: (String) -> Unit,
+    /** An episode's menu, by its id and its code. */
+    more: @Composable (id: String, name: String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // EpisodesList.tsx: `h2.text-2xl font-semibold`.
@@ -1137,6 +1189,7 @@ private fun EpisodesSection(
                     onToggleEpisodeWatched = onToggleEpisodeWatched,
                     onMarkEpisodeAgain = onMarkEpisodeAgain,
                     onEpisodeAddToList = onEpisodeAddToList,
+                    more = more,
                 )
             }
         }
@@ -1162,6 +1215,7 @@ private fun SeasonRow(
     onToggleEpisodeWatched: (episodeId: String, currentlyWatched: Boolean) -> Unit,
     onMarkEpisodeAgain: ((episodeId: String) -> Unit)?,
     onEpisodeAddToList: (String) -> Unit,
+    more: @Composable (id: String, name: String) -> Unit,
 ) {
     // Saveable: back on the page from the player, the season is open as it
     // was, and the page's scroll lands where it was.
@@ -1283,6 +1337,8 @@ private fun SeasonRow(
                             inWatchlist = listState.inWatchlistOf(ep.id),
                             onToggleWatchlist = { listState.toggleWatchlist(ep.id) },
                             onAddToList = { onEpisodeAddToList(ep.id) },
+                            // One for the file: its holder's.
+                            more = more,
                         )
                     }
                 }
@@ -1334,12 +1390,17 @@ private fun EpisodeRow(
     inWatchlist: Boolean = false,
     onToggleWatchlist: () -> Unit = {},
     onAddToList: () -> Unit = {},
+    /** The row's menu, last in its actions line, by id and code. */
+    more: @Composable (id: String, name: String) -> Unit = { _, _ -> },
 ) {
     // Effective resume duration: the continue-watching feed's duration when
     // it stamped one, else the episode's catalogue runtime (durationMs).
     // Null when neither exists — then the row shows a plain "Resume" line
     // and no bar (nothing to compute a fraction against).
     val several = held.size > 1
+    // A file of several episodes is named for them all (S03E18–19), from the
+    // phone too, where only its holder is listed.
+    val epNum = episodeCode(episode.seasonNumber, episode.episodeNumber, lastEpisodeNumber.takeIf { several || (it ?: 0) > (episode.episodeNumber ?: 0) })
     // A download that waits for its check with the server does not play.
     val waitsForCheck = offline?.waitingForCheck?.contains(episode.id) == true
     // The entry's length is the file's: for a file of several, its measured
@@ -1443,9 +1504,6 @@ private fun EpisodeRow(
     }
     val details: @Composable (Modifier) -> Unit = { modifier ->
         Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = modifier) {
-            // A file of several episodes is named for them all (S03E18–19),
-            // from the phone too, where only its holder is listed.
-            val epNum = episodeCode(episode.seasonNumber, episode.episodeNumber, lastEpisodeNumber.takeIf { several || (it ?: 0) > (episode.episodeNumber ?: 0) })
             val epRuntimeMin = fileDurationMs?.let { ((it + 30_000L) / 60_000L).toInt() } ?: 0
             // What a box holds, in place of a title: so many episodes in one
             // file, each by its number and title. Text, not controls.
@@ -1596,6 +1654,7 @@ private fun EpisodeRow(
                 if (watched && onMarkAgain != null) MarkAgainButton(onClick = onMarkAgain)
             }
             EpisodeDownloadControl(episode.id, fileDurationMs)
+            more(episode.id, epNum.ifEmpty { episode.title })
         }
     }
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {

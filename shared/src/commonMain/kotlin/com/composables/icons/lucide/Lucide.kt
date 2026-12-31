@@ -126,6 +126,10 @@ private var _eyeOff: ImageVector? = null
 public val Lucide.EyeOff: ImageVector
     get() = _eyeOff ?: lucide("EyeOff", listOf("M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49", "M14.084 14.158a3 3 0 0 1-4.242-4.242", "M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143", "m2 2 20 20")).also { _eyeOff = it }
 
+private var _flag: ImageVector? = null
+public val Lucide.Flag: ImageVector
+    get() = _flag ?: lucide("Flag", listOf("M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z", "M4,22 L4,15")).also { _flag = it }
+
 private var _film: ImageVector? = null
 public val Lucide.Film: ImageVector
     get() = _film ?: lucide("Film", listOf("M5,3 h14 a2,2 0 0 1 2,2 v14 a2,2 0 0 1 -2,2 h-14 a2,2 0 0 1 -2,-2 v-14 a2,2 0 0 1 2,-2 Z", "M7 3v18", "M3 7.5h4", "M3 12h18", "M3 16.5h4", "M17 3v18", "M17 7.5h4", "M17 16.5h4")).also { _film = it }
