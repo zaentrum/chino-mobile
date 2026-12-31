@@ -354,6 +354,7 @@ actual class PlayerScreen actual constructor(
                 onEnded = closeByItself,
                 session = { play.session.value },
                 waiting = sessionState is SessionState.Busy,
+                starting = pending,
             )
         } }
         if (pending && order != null) {
@@ -598,6 +599,8 @@ private fun IosPlaybackSurface(
     session: () -> PlaySession?,
     /** The limit of streams is being asked about: it waits. */
     waiting: Boolean,
+    /** Another device's start is under way: a black page lies over it. */
+    starting: Boolean,
 ) {
     val container = LocalAppContainer.current
     val settings by container.playbackSettings.current.collectAsState(initial = AppSettings())
@@ -735,9 +738,11 @@ private fun IosPlaybackSurface(
     // An extra whose master is gone: "Trailer not available", with the
     // title's link, in place of the panel (and without a report).
     LaunchedEffect(failure) { if (failure?.notFound == true && state.extra != null) onExtraMissing() }
-    // The native AirPlay button follows the chrome's fade; it hides under the
-    // info dialog (which Compose draws, so below it).
-    val chromeAlpha by animateFloatAsState(if (chromeVisible && failure == null && openPopover != OpenPopover.INFO) 1f else 0f)
+    // The native AirPlay button follows the chrome's fade; it hides under what
+    // Compose draws over the player, which would lie below it.
+    val airPlay = airPlayShown(chromeVisible, failed = failure != null, infoOpen = openPopover == OpenPopover.INFO, starting = starting)
+    val airPlayFade by animateFloatAsState(if (airPlay) 1f else 0f)
+    val chromeAlpha = if (starting) 0f else airPlayFade
 
     // What another device asks, done by the same functions as the buttons.
     val controls = remember(c) {

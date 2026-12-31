@@ -259,6 +259,13 @@ fun controlsHideAfterMs(playing: Boolean, dragging: Boolean, menuOpen: Boolean, 
     else -> 8_000L
 }
 
+/** Whether the AirPlay button is there. The system's own view draws it, over
+ *  everything of the app's: it goes with the controls, and wherever something
+ *  of the app's lies over the player - why it stopped, the playback info, or
+ *  a title another device [starting] here. */
+fun airPlayShown(controlsVisible: Boolean, failed: Boolean, infoOpen: Boolean, starting: Boolean): Boolean =
+    controlsVisible && !failed && !infoOpen && !starting
+
 /** Whether the player hides the system bars: in fullscreen, and whenever the
  *  phone is held sideways - the picture fills the screen then, and the
  *  status bar would sit over its top. A swipe from the edge brings them
