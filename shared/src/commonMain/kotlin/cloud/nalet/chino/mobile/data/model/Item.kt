@@ -92,6 +92,9 @@ data class Item(
     /** On an episode a search found only: its series. No search asks for
      *  episodes yet ([cloud.nalet.chino.mobile.ui.search.SEARCH_TYPES]). */
     val series: SearchSeries? = null,
+    /** On a title read on its own only: the account's word that it is the
+     *  wrong one. */
+    val wrong: WrongState = WrongState.Unsaid,
 ) : FileMember
 
 /**

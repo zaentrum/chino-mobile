@@ -25,12 +25,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -657,28 +659,42 @@ internal fun CardMenu(
     if (!expanded) return
     val density = LocalDensity.current
     val position = remember(density) { with(density) { CardMenuPosition(gutter = CARD_MENU_GUTTER.roundToPx(), drop = CARD_MENU_DROP.roundToPx()) } }
+    ActionMenu(position, onDismiss) {
+        onPlay?.let { play -> ActionMenuItem(if (resumes) CARD_RESUME else CARD_PLAY, Lucide.Play, onClick = { onDismiss(); play() }) }
+        // Its state, in the words of the title page's toggle.
+        onToggleWatched?.let { toggle -> ActionMenuItem(watchedName(watched), Lucide.Check, onClick = { onDismiss(); toggle() }) }
+        onRemoveFromContinueWatching?.let { remove -> ActionMenuItem(REMOVE_FROM_CONTINUE_WATCHING, Lucide.X, onClick = { onDismiss(); remove() }) }
+    }
+}
+
+/** The app's action menu - a card's, and a title page's "more": one surface in
+ *  the app's own colour and border, square as every shape of the design
+ *  system, where [position] puts it, its items one under another. Back and a
+ *  tap outside close it ([onDismiss]). */
+@Composable
+internal fun ActionMenu(
+    position: PopupPositionProvider,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    items: @Composable ColumnScope.() -> Unit,
+) {
     Popup(popupPositionProvider = position, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
-        // The menu's own surface, square as every shape of the design system.
         Surface(
             // A window of its own: the app's root sees no tap on it.
-            modifier = Modifier.personPresses(),
+            modifier = Modifier.personPresses().then(modifier),
             shape = RectangleShape,
-            color = MenuDefaults.containerColor,
-            tonalElevation = MenuDefaults.TonalElevation,
+            color = ChinoSurface,
+            border = BorderStroke(1.dp, ChinoBorder2),
             shadowElevation = MenuDefaults.ShadowElevation,
         ) {
             Column(
                 modifier = Modifier
                     .width(IntrinsicSize.Max)
-                    .widthIn(max = CARD_MENU_MAX_WIDTH)
+                    .widthIn(max = ACTION_MENU_MAX_WIDTH)
                     .verticalScroll(rememberScrollState())
                     .padding(vertical = 8.dp),
-            ) {
-                onPlay?.let { play -> CardMenuItem(if (resumes) CARD_RESUME else CARD_PLAY, Lucide.Play) { onDismiss(); play() } }
-                // Its state, in the words of the title page's toggle.
-                onToggleWatched?.let { toggle -> CardMenuItem(watchedName(watched), Lucide.Check) { onDismiss(); toggle() } }
-                onRemoveFromContinueWatching?.let { remove -> CardMenuItem(REMOVE_FROM_CONTINUE_WATCHING, Lucide.X) { onDismiss(); remove() } }
-            }
+                content = items,
+            )
         }
     }
 }
@@ -690,7 +706,7 @@ internal val CARD_MENU_GUTTER = 16.dp
 private val CARD_MENU_DROP = 6.dp
 
 /** At most this wide, as a menu is (Material's 280 dp). */
-private val CARD_MENU_MAX_WIDTH = 280.dp
+private val ACTION_MENU_MAX_WIDTH = 280.dp
 
 /**
  * Where a card's menu opens: from the leading edge of its anchor - the card's
@@ -712,10 +728,17 @@ internal class CardMenuPosition(private val gutter: Int, private val drop: Int) 
     }
 }
 
+/** An item of [ActionMenu]: its icon, and its words in the mono face. */
 @Composable
-private fun CardMenuItem(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+internal fun ActionMenuItem(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    /** Of the words' own node. */
+    labelModifier: Modifier = Modifier,
+) {
     DropdownMenuItem(
-        text = { Text(label, style = cloud.nalet.chino.mobile.ui.theme.ChinoMono, fontSize = 14.sp) },
+        text = { Text(label, labelModifier, style = cloud.nalet.chino.mobile.ui.theme.ChinoMono, fontSize = 14.sp) },
         leadingIcon = { Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
         onClick = onClick,
     )

@@ -36,6 +36,8 @@ ICONS = {
  "MonitorSmartphone":"monitor-smartphone","Smartphone":"smartphone","Tablet":"tablet","Laptop":"laptop",
  # The full controls' stop.
  "Square":"square",
+ # A title page's "wrong movie".
+ "Flag":"flag",
 }
 BASE="https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/{}.svg"
 
