@@ -98,6 +98,7 @@ class PlayerStartsDrawnTest {
     }
 
     @Volatile private var beat: () -> MockResponse = { MockResponse().setResponseCode(204) }
+    @Volatile private var saved: () -> MockResponse = { MockResponse().setResponseCode(204) }
 
     private val web = MockWebServer().apply {
         dispatcher = object : Dispatcher() {
@@ -119,7 +120,7 @@ class PlayerStartsDrawnTest {
                     route.startsWith("/api/v1/play/sessions/") -> MockResponse().setResponseCode(204)
                     route.endsWith("/progress") && request.method == "POST" -> {
                         places += "$item ${request.body.readUtf8()}"
-                        MockResponse().setResponseCode(204)
+                        saved()
                     }
                     route.endsWith("/progress") -> json("""{"position_sec":600}""")
                     route == "/api/v1/items/$item" && (item == "one" || item == "two") ->
@@ -376,6 +377,19 @@ class PlayerStartsDrawnTest {
         waitFor("was gone") { asked.any { it.endsWith("/beat") } && nav.items.size == 1 }
         assertTrue(!shows("stopped"))
         assertEquals(1, opened.size)
+    }
+
+    /** The same said to a place it saved, before any beat of its. */
+    @Test
+    fun aPlaceRefusedAsMovedHasThePlayerLeave() {
+        saved = { json("""{"error":"session_ended","by":"self","moved":true}""", 410) }
+        playerUp()
+        val saving = CoroutineScope(Dispatchers.Default).async { container.progressSync.saveNow("one", 600, 7_200, session = "s1") }
+        waitFor("saved a place") { saving.isCompleted }
+        waitFor("was gone") { nav.items.size == 1 }
+        assertTrue(!shows("stopped"))
+        assertEquals(1, opened.size)
+        assertEquals(0, asked.count { it.startsWith("DELETE /api/v1/play/sessions") })
     }
 
     @Test

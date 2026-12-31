@@ -492,6 +492,23 @@ class DeviceStartTest {
         assertEquals(listOf("handover"), asks)
     }
 
+    /** The phone and what it casts are two devices: a stop of the one leaves
+     *  what starts on the other alone. */
+    @Test
+    fun aStopOfTheCastDoesntEndWhatStartsOnThePhone() = stage { stage ->
+        val asks = mutableListOf<String>()
+        stage.players.cast = AskedCast { ask, _, _ ->
+            asks += ask.what
+            DeviceAnswer.done(positionSec = 700)
+        }
+        val start = stage.start()
+        stage.pass(500)
+        assertEquals(DeviceAnswer.done(positionSec = 700), stage.ask("stop", cast = true))
+        assertEquals(listOf("stop"), asks)
+        assertEquals(true, stage.outcome(start)?.done)
+        assertTrue(stage.top.plays)
+    }
+
     @Test
     fun theOrderEndsOnce() = runTest {
         val order = StartOrder(StartWish("item-1"), null, 20_000, { testScheduler.currentTime }, this)

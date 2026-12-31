@@ -182,8 +182,10 @@ class PlayerAsksDrawnTest {
     /** A keyboard in use: in touch mode a button takes no key's focus. */
     private var keyboard by mutableStateOf(false)
 
+    private fun openPlayer(itemId: String = "one") = openPlayer(PlayerScreen(itemId = itemId, fromStart = true))
+
     @OptIn(ExperimentalComposeUiApi::class)
-    private fun openPlayer(itemId: String = "one") {
+    private fun openPlayer(player: PlayerScreen) {
         runBlocking {
             PlatformServerConfigStoreFactory(app).create().save(
                 ServerConfig(baseUrl = web.url("/api/").toString(), issuer = web.url("/auth").toString(), clientId = "chino"),
@@ -224,7 +226,7 @@ class PlayerAsksDrawnTest {
             }
         }
         compose.waitForIdle()
-        compose.runOnUiThread { nav.push(PlayerScreen(itemId = itemId, fromStart = true)) }
+        compose.runOnUiThread { nav.push(player) }
     }
 
     /** Waits for [done], a state: each look takes the main thread's turn, as a
@@ -491,6 +493,17 @@ class PlayerAsksDrawnTest {
         // The next player takes asks.
         waitFor("said its length") { beats.any { "\"itemId\":\"two\"" in it && "\"durationSec\":120" in it } }
         assertEquals("paused", ask("pause")?.state)
+    }
+
+    /** Asked for here though a cast is connected: its next episode is too. */
+    @Test
+    fun theNextEpisodeOfATitleAskedForHerePlaysHere() {
+        openPlayer(PlayerScreen(itemId = "one", fromStart = true).also { it.opening = PlayerOpening(playsHere = true) })
+        waitFor("said its length and track") { beats.any { "\"durationSec\":120" in it && "\"audio\":\"a1\"" in it } }
+        assertEquals(DeviceAnswer.done("loading", 0), ask("next"))
+        waitFor("opened the next episode") { asked.any { it.startsWith("GET /api/v1/items/two/play/master.m3u8") } }
+        val opening = checkNotNull((nav.lastItem as PlayerScreen).opening)
+        assertTrue(opening.playsHere && opening.order == null)
     }
 
     @Test

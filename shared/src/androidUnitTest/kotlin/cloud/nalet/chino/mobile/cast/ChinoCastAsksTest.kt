@@ -23,6 +23,7 @@ import com.google.android.gms.cast.MediaStatus
 import com.google.android.gms.cast.MediaTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -41,6 +42,7 @@ import org.robolectric.shadows.ShadowLooper
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -53,6 +55,12 @@ class ChinoCastAsksTest {
     private val app = RuntimeEnvironment.getApplication() as Application
     private val asked = CopyOnWriteArrayList<String>()
 
+    /** What each session was opened with. */
+    private val opened = CopyOnWriteArrayList<String>()
+
+    /** How many of the first links to a title are turned down. */
+    private val refusals = AtomicInteger(0)
+
     /** The details of the title another device asked for come when this opens. */
     private val details = CountDownLatch(1)
 
@@ -64,7 +72,12 @@ class ChinoCastAsksTest {
                 return when {
                     route == "/api/config" -> json("""{"product":"chino","features":{"devices":true,"device_moves":true}}""")
                     route == "/api/v1/me/stream-token" -> json("""{"stream_token":"t"}""")
-                    route == "/api/v1/play/sessions" -> json("""{"id":"s1","stream":"pass-1","beatSeconds":30}""", 201)
+                    route == "/api/v1/play/sessions" -> {
+                        val body = request.body.readUtf8()
+                        opened += body
+                        val from = if ("\"from\":\"old\"" in body) ""","from":"old"""" else ""
+                        json("""{"id":"s${opened.size}","stream":"pass-${opened.size}","beatSeconds":30$from}""", 201)
+                    }
                     route.startsWith("/api/v1/play/sessions/") -> MockResponse().setResponseCode(204)
                     route == "/api/v1/items/next" -> {
                         details.await(30, TimeUnit.SECONDS)
@@ -77,6 +90,7 @@ class ChinoCastAsksTest {
                         {"id":"two","title":"High Water"},{"id":"three","title":"Slack Water"}]}]}""",
                     )
                     route == "/api/v1/items/two/segments" -> json("""{"segments":[{"kind":"intro","start_ms":0,"end_ms":30000}]}""")
+                    route.endsWith("/play/master.m3u8") && refusals.getAndUpdate { maxOf(0, it - 1) } > 0 -> MockResponse().setResponseCode(401)
                     route.endsWith("/play/master.m3u8") -> MockResponse()
                         .setHeader("Content-Type", "application/vnd.apple.mpegurl")
                         .setBody("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nv0/index.m3u8\n")
@@ -360,17 +374,16 @@ class ChinoCastAsksTest {
         assertFalse(masters().any { "/next/" in it }, "loaded after all: ${masters()}")
     }
 
-    @Test
-    fun theTitleThePersonPickedIsTheLastLoaded() {
-        askedForNext()
+    /** The person has [itemId] cast. */
+    private fun picks(itemId: String): Deferred<CastLoadResult> {
         val base = container.config.apiBaseUrl.trimEnd('/')
-        val picked = CoroutineScope(Dispatchers.Main).async(start = CoroutineStart.UNDISPATCHED) {
+        return CoroutineScope(Dispatchers.Main).async(start = CoroutineStart.UNDISPATCHED) {
             ChinoCast.load(
                 CastMediaInput(
                     apiBase = base,
-                    itemId = "picked",
-                    phoneMasterUrl = "$base/v1/items/picked/play/master.m3u8",
-                    item = Item(id = "picked", title = "Harbour Lights", kind = "movie"),
+                    itemId = itemId,
+                    phoneMasterUrl = "$base/v1/items/$itemId/play/master.m3u8",
+                    item = Item(id = itemId, title = "Harbour Lights", kind = "movie"),
                     seriesTitle = null,
                     durationMs = 120_000,
                     startMs = 0,
@@ -384,6 +397,12 @@ class ChinoCastAsksTest {
                 ),
             )
         }
+    }
+
+    @Test
+    fun theTitleThePersonPickedIsTheLastLoaded() {
+        askedForNext()
+        val picked = picks("picked")
         // Ended by the picking itself, not by what comes of the pick.
         assertFalse(ChinoCast.controls.coming("next"))
         await("loaded what was picked") { picked.isCompleted }
@@ -433,6 +452,38 @@ class ChinoCastAsksTest {
         await("said no more") { !ChinoCast.keepAliveNow() }
         assertEquals(1, asked.count { it == "POST /api/v1/items/two/progress" })
         assertEquals(0, asked.count { it.startsWith("DELETE /api/v1/play/sessions") })
+    }
+
+    /** The server ends the session as it moves: the phone says no end of it. */
+    @Test
+    fun handedOverTheCastsSessionIsNotEndedFromHere() {
+        val tv = onTheTv()
+        tv.says(ChinoCast.castOwner, "l1")
+        val picked = picks("two")
+        await("loaded it") { picked.isCompleted }
+        assertEquals(1, opened.size)
+        assertEquals(0, asked.count { it.startsWith("DELETE /api/v1/play/sessions") })
+
+        assertEquals(DeviceAnswer.done("playing", 10), ask("handover", itemId = "two"))
+        ChinoCast.detachSession(0)
+        await("said no more") { !ChinoCast.keepAliveNow() }
+        repeat(20) {
+            ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+            Thread.sleep(10)
+        }
+        assertEquals(0, asked.count { it.startsWith("DELETE /api/v1/play/sessions") })
+    }
+
+    /** The first link of a start is turned down: the session opened in its
+     *  place is to take the same one over. */
+    @Test
+    fun aStartWhoseFirstLinkIsRefusedStillTakesTheOtherDevicesTitle() {
+        runBlocking { container.serverReach.check() }
+        container.devicesInFront.value = true
+        refusals.set(1)
+        ask("start", itemId = "two", session = "old")
+        assertEquals(2, opened.size, "$opened")
+        assertTrue(opened.all { "\"from\":\"old\"" in it }, "$opened")
     }
 
     /** With no TV behind the framework the load ends at once: the start says
