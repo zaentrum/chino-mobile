@@ -7,7 +7,6 @@ import cloud.nalet.chino.mobile.cast.TvTrackType
 import cloud.nalet.chino.mobile.ui.devices.ControlsView
 import cloud.nalet.chino.mobile.ui.devices.MenuLanguages
 import cloud.nalet.chino.mobile.ui.devices.RemoteTitle
-import cloud.nalet.chino.mobile.ui.devices.STOP
 import cloud.nalet.chino.mobile.ui.devices.STOP_CASTING
 import cloud.nalet.chino.mobile.ui.devices.controlsView
 import cloud.nalet.chino.mobile.ui.devices.ofCast
@@ -146,11 +145,15 @@ class CastBarTest {
     }
 
     @Test
-    fun aTitleThatIsNotThisPhonesReadsStop() = app { app ->
-        app.says(casting(), shownBy(casting(), ours = false))
+    fun mediaWithoutTheTagCanBePlayedPausedAndStopped() = app { app ->
+        val tracks = listOf(TvTrack(2, TvTrackType.Audio, "en", "English"), TvTrack(5, TvTrackType.Text, "en", "English"))
+        app.says(casting(), shownBy(casting(), tracks = tracks, tagged = false))
         app.bar.openControls(CAST_ROW)
         runCurrent()
-        assertEquals(STOP, app.view().stopWord)
+        val view = app.view()
+        assertTrue(view.stop && view.canToggle)
+        assertEquals(STOP_CASTING, view.stopWord)
+        assertEquals(List(7) { false }, listOf(view.seeks, view.back, view.forward, view.previous, view.next, view.tracks, view.volume))
     }
 
     @Test

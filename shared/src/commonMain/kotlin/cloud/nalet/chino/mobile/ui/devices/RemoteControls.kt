@@ -139,12 +139,10 @@ internal fun deviceControlsOpen(): Boolean = controlsShown() != null
 
 /** The full controls of one of the person's devices, or of this phone's cast,
  *  over the page that has the bar (figures 14.15 and 14.16); nothing while
- *  they are closed. Over this app's player, those of the cast alone, asked
- *  for from outside it. */
+ *  they are closed. */
 @Composable
-internal fun RemoteControlsOverlay(onPlayer: Boolean = false) {
-    val shown = controlsShown() ?: return
-    if (onPlayer && shown != CAST_ROW) return
+internal fun RemoteControlsOverlay() {
+    if (controlsShown() == null) return
     val container = LocalAppContainer.current
     val of by container.deviceBar.controls.collectAsState()
     val open = of ?: return

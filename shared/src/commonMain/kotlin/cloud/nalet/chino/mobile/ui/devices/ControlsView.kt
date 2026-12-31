@@ -103,7 +103,7 @@ internal fun controlsView(of: ControlsOf, title: RemoteTitle, nowMs: Long): Cont
         forward = "forward" in can,
         next = "next" in can && title.hasNext,
         stop = "stop" in can,
-        stopWord = if (of.cast?.ours == true) STOP_CASTING else STOP,
+        stopWord = if (of.cast != null) STOP_CASTING else STOP,
         skip = part.takeIf { "skip" in can },
         tracks = ("audio" in can || "subtitles" in can) && title.hasTracks,
         tracksRead = ("audio" in can && title.audio.isNotEmpty()) || ("subtitles" in can && title.hasSubtitles),

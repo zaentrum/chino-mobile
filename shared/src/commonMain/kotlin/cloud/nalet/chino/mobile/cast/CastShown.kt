@@ -16,12 +16,16 @@ import kotlin.math.roundToInt
  *  added where it has them. */
 private val CAST_CAN = listOf("play", "pause", "seek", "back", "forward", "skip", "next", "previous", "stop")
 
+/** And where the TV's media has none of the app's tag, which something else
+ *  put there: its place, its tracks and its level are not this app's. */
+private val UNTAGGED_CAN = listOf("play", "pause", "stop")
+
 /**
  * This phone's cast as its full controls show it: [here], what the bar shows
  * of it, with the title and the series as the TV's media names them, its
  * [tracks] and those [active], its level from 0 to 1, the [part] that plays,
  * and whether there is an episode before and after it. [word] counts what the
- * TV has said.
+ * TV has said. [tagged]: the media has the app's tag.
  */
 internal fun castPlays(
     here: CastHere,
@@ -36,15 +40,15 @@ internal fun castPlays(
     part: String?,
     hasPrevious: Boolean,
     hasNext: Boolean,
-    ours: Boolean,
     word: Long,
+    tagged: Boolean = true,
 ): CastPlays {
     val code = castCode(title, series)
     val level = volume?.let { (it * 100).roundToInt() }
     // The parts in another language are in no menu, and never marked.
     val audio = tracks.filter { it.type == TvTrackType.Audio }
     val text = tracks.filter { it.type == TvTrackType.Text && !it.forced }
-    val can = CAST_CAN +
+    val can = if (!tagged) UNTAGGED_CAN else CAST_CAN +
         listOfNotNull("audio".takeIf { audio.isNotEmpty() }, "subtitles".takeIf { text.isNotEmpty() }, "volume".takeIf { level != null })
     val playing = DevicePlaying(
         session = here.session.orEmpty(),
@@ -72,7 +76,6 @@ internal fun castPlays(
             heardAtMs = here.heardAtMs,
             word = word,
         ),
-        ours = ours,
         audio = audio.map { CastTrack(tvTrackName(it), it.language, it.name) },
         subtitles = text.map {
             CastTrack(tvTrackName(it), it.language, it.name, it.sdh, own = it.sidecarId?.startsWith(EMBEDDED_SUBTITLE_PREFIX) == true)

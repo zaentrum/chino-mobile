@@ -1,5 +1,6 @@
 package cloud.nalet.chino.mobile.ui.devices
 
+import android.app.ActivityManager
 import android.app.Application
 import android.app.PendingIntent
 import android.content.ComponentName
@@ -37,10 +38,14 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowAppTask
 import org.robolectric.shadows.ShadowLooper
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -227,25 +232,60 @@ class CastControlsDrawnTest {
         await("paused on Bedroom")
     }
 
-    /** Google's bar, its notification, the lock screen and the app's own
-     *  notification all start this activity. */
-    @Test
-    fun theWayFromOutsideBringsTheAppToTheFrontWithTheControls() {
+    /** What the app's icon starts, which a test's package has none of. */
+    private fun anIcon(): ComponentName {
         val front = ComponentName(app.packageName, "cloud.nalet.chino.mobile.Front")
         shadowOf(app.packageManager).addActivityIfNotPresent(front)
         shadowOf(app.packageManager).addIntentFilterForActivity(
             front,
             IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) },
         )
-        val c = open()
+        return front
+    }
+
+    /** Google's bar, its notification, the lock screen and the app's own
+     *  notification all start this activity. */
+    private fun comeInFromOutside() {
         shadowOf(app).clearNextStartedActivities()
-        val way = Robolectric.buildActivity(CastControlsActivity::class.java).create().get()
-        assertTrue(way.isFinishing)
+        assertTrue(Robolectric.buildActivity(CastControlsActivity::class.java).create().get().isFinishing)
+    }
+
+    private fun aTaskOf(root: ComponentName): Pair<ActivityManager.AppTask, ShadowAppTask> {
+        val task = ShadowAppTask.newInstance()
+        val stand = Shadow.extract<ShadowAppTask>(task)
+        stand.setTaskInfo(ActivityManager.RecentTaskInfo().apply { baseIntent = Intent().setComponent(root) })
+        return task to stand
+    }
+
+    @Test
+    fun theWayFromOutsideStartsAClosedAppAsItsIconDoesWithTheControls() {
+        val front = anIcon()
+        val c = open()
+        comeInFromOutside()
         val started = shadowOf(app).nextStartedActivity
-        assertEquals(front, started.component)
+        val icon = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(front)
+        assertTrue(started.filterEquals(icon), "$started")
         assertTrue(started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
         // After the app was closed the cast is found a little later.
         c.casts()
+        compose.waitUntil(10_000) { count(hasContentDescription("stop casting")) > 0 }
+    }
+
+    /** Nothing is started on a task that is there: no second page, and back
+     *  goes where it went. */
+    @Test
+    fun theWayFromOutsideBringsTheAppsTaskForwardAsItStands() {
+        val front = anIcon()
+        val c = open()
+        // The way's own task is listed as well.
+        val (own, ownStand) = aTaskOf(ComponentName(app, CastControlsActivity::class.java))
+        val (task, stand) = aTaskOf(front)
+        shadowOf(app.getSystemService(ActivityManager::class.java)).setAppTasks(listOf(own, task))
+        c.casts()
+        comeInFromOutside()
+        assertTrue(stand.hasMovedToFront())
+        assertFalse(ownStand.hasMovedToFront())
+        assertNull(shadowOf(app).nextStartedActivity)
         compose.waitUntil(10_000) { count(hasContentDescription("stop casting")) > 0 }
     }
 

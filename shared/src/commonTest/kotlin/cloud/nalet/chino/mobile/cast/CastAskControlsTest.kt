@@ -2,7 +2,11 @@
 
 package cloud.nalet.chino.mobile.cast
 
+import cloud.nalet.chino.mobile.data.devices.Ask
+import cloud.nalet.chino.mobile.data.devices.Control
 import cloud.nalet.chino.mobile.data.devices.DeviceAnswer
+import cloud.nalet.chino.mobile.data.devices.Outcome
+import cloud.nalet.chino.mobile.data.devices.askOwnCast
 import cloud.nalet.chino.mobile.data.devices.asked
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -85,7 +89,7 @@ class CastAskControlsTest {
         val tv = Tv()
         val phone = Phone()
         val controls = CastAskControls({ tv }, phone)
-        private val asks = CastAsked(controls) { test.testScheduler.currentTime }
+        val asks = CastAsked(controls) { test.testScheduler.currentTime }
 
         suspend fun take(what: String, level: Double? = null, muted: Boolean? = null) =
             asks.take(asked(what, level = level, muted = muted, cast = true)) { 4_000L }
@@ -139,6 +143,35 @@ class CastAskControlsTest {
         assertTrue(own.casting())
         assertEquals("item-1", own.now()?.itemId)
         assertNull(c.controls.now())
+    }
+
+    /** Media with none of the app's tag: another device is refused; the
+     *  phone's own controls play, pause and stop it. */
+    @Test
+    fun mediaWithoutTheTagObeysThePhonesControlsAlone() = cast { c ->
+        c.phone.casts = false
+        c.tv.shows = playingOf("anna-1").copy(tag = null)
+        for (what in listOf("play", "pause", "stop")) assertEquals(DeviceAnswer.notNow, c.take(what))
+        assertEquals(emptyList(), c.tv.told + c.phone.told)
+        for ((control, does) in listOf(Control.Toggle to "pause", Control.Toggle to "play", Control.Stop to "stop")) {
+            assertEquals(Outcome.Done, askOwnCast(c.asks, Ask(control, does), testScheduler.currentTime).outcome, does)
+        }
+        assertEquals(listOf("pause", "play"), c.tv.told)
+        assertEquals(listOf("stop"), c.phone.told)
+    }
+
+    /** A TV whose level is fixed takes the word and never says it moved: that
+     *  is a refusal to the phone's controls too, not a silent TV. */
+    @Test
+    fun aLevelThatStaysPutIsRefusedToThePhonesControls() = cast { c ->
+        c.tv.hears = { null }
+        c.tv.hearsMute = false
+        for (ask in listOf(Ask(Control.Volume, "volume", level = 20), Ask(Control.Mute, "volume", muted = true))) {
+            val before = testScheduler.currentTime
+            assertEquals(Outcome.Refused, askOwnCast(c.asks, ask, before).outcome, "$ask")
+            assertEquals(TV_ANSWER_MS, testScheduler.currentTime - before)
+        }
+        assertEquals(listOf("level 0.2", "mute true"), c.tv.told)
     }
 
     @Test

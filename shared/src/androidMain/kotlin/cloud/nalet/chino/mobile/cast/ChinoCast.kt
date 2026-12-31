@@ -363,7 +363,7 @@ internal object ChinoCast {
             return
         }
         val status = bridge.playback?.status()
-        val media = client()?.mediaInfo
+        val media = tvMedia()
         val state = when (status?.state) {
             RemotePlayerState.Playing -> PlayState.Playing
             RemotePlayerState.Paused -> PlayState.Paused
@@ -401,7 +401,7 @@ internal object ChinoCast {
             show = series,
         )
         val tag = status.tag
-        val of = tag?.let { t -> found?.takeIf { it.isOf(t) } }?.title
+        val of = kept(tag)?.title
         val tv = connectedSession()
         partShown = partAt(of, status.positionMs)
         c.castHere.value = here
@@ -418,8 +418,8 @@ internal object ChinoCast {
             part = partShown,
             hasPrevious = of?.previousId != null,
             hasNext = of?.nextId != null,
-            ours = tag != null && tag.owner == castOwner,
             word = ++words,
+            tagged = tag != null,
         )
     }
 
@@ -678,8 +678,8 @@ internal object ChinoCast {
         val tag = status?.tag?.takeIf { it.owner == writer.value?.owner }
         play.at(positionSec, if (status != null && tag != null && devices()) showsOf(status, tag) else null)
         // The controls' skip button comes and goes with the part.
-        val of = tag?.let { t -> found?.takeIf { it.isOf(t) } }?.title
-        if (of != null && partAt(of, status.positionMs) != partShown) publishHere()
+        val of = kept(tag)?.title
+        if (status != null && of != null && partAt(of, status.positionMs) != partShown) publishHere()
     }
 
     private fun statusSeen(status: RemoteMediaStatus) {
@@ -722,7 +722,7 @@ internal object ChinoCast {
                 positionMs = status.positionMs,
                 playing = meant ?: (status.state == RemotePlayerState.Playing),
                 activeTrackIds = Tv.activeTrackIds(),
-                media = client?.mediaInfo,
+                media = tvMedia(),
             )
             // The title's first status in this session, or it is meant to
             // play again after a pause: its links are signed anew where they
@@ -1132,8 +1132,14 @@ internal object ChinoCast {
         )
     }
 
+    /** What is kept of the title [tag] names, where its cast is one of the
+     *  account signed in here; nothing for another's, though this phone read
+     *  the same title before. */
+    private fun kept(tag: CastTag?): CastLookUp? =
+        tag?.takeIf { it.owner == castOwner }?.let { t -> found?.takeIf { it.isOf(t) } }
+
     private fun seenTracks(tag: CastTag): CastTracksSeen {
-        val of = found?.takeIf { it.isOf(tag) }
+        val of = kept(tag)
         return CastTracksSeen(tvTracks(), Tv.activeTrackIds(), of?.master, of?.masterUrl, of?.sidecars)
     }
 
@@ -1195,6 +1201,15 @@ internal object ChinoCast {
     /** The TV, as another device's asks work it; a test has one of its own. */
     internal var askedTv: AskedTv = SdkAskedTv
 
+    /** The media the TV plays; a test says its own. */
+    internal var tvMedia: () -> MediaInfo? = { client()?.mediaInfo }
+
+    /** A test's TV, called [name], heard as the player of a session is. */
+    internal fun hearFrom(tv: RemotePlayback, name: String) {
+        _state.update { it.copy(connected = true, device = name) }
+        bridge.attach(tv)
+    }
+
     /** This phone's owner id of the account signed in. */
     internal val castOwner: String? get() = writer.value?.owner
 
@@ -1208,11 +1223,12 @@ internal object ChinoCast {
 
         override fun meantToPlay(status: RemoteMediaStatus) = meantOf(status)
 
-        override fun title(itemId: String): CastTitle? = found?.takeIf { it.itemId == itemId }?.title
+        override fun title(itemId: String): CastTitle? =
+            kept(bridge.playback?.status()?.tag)?.takeIf { it.itemId == itemId }?.title
 
         override fun tracks(tag: CastTag) = seenTracks(tag)
 
-        override fun namesRead(tag: CastTag) = found?.takeIf { it.isOf(tag) }?.namesRead == true
+        override fun namesRead(tag: CastTag) = kept(tag)?.namesRead == true
 
         override fun coming(itemId: String) = opening.coming(itemId)
 
@@ -1283,7 +1299,7 @@ internal object ChinoCast {
         override fun contentUrl(): String? =
             client()?.mediaInfo?.takeIf { castTagOf(it.customData) != null }?.contentUrl ?: lastOurs?.media?.contentUrl
 
-        override fun tracks(): List<TvTrack> = client()?.mediaInfo?.mediaTracks.orEmpty().map { it.toTvTrack() }
+        override fun tracks(): List<TvTrack> = tvMedia()?.mediaTracks.orEmpty().map { it.toTvTrack() }
 
         override fun activeTrackIds(): List<Long> = client()?.mediaStatus?.activeTrackIds?.toList().orEmpty()
 

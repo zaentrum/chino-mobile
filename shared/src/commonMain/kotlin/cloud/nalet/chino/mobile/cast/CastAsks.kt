@@ -103,7 +103,9 @@ internal class CastAsked(private val cast: CastControls, private val now: () -> 
 
     /** [own]: the phone's controls ask. No answer crosses a network then, so
      *  the TV has the whole of the time, and one that says nothing is no
-     *  answer rather than "not now". */
+     *  answer rather than "not now". Its level is the exception: a TV takes
+     *  the word and, where the level is fixed, never says it moved, so that is
+     *  "not now" and says nothing of whether the TV answers. */
     private suspend fun take(cast: CastControls, ask: DeviceAsked, own: Boolean, leftMs: () -> Long): DeviceAnswer? {
         if (ask.what == "stop") {
             if (!cast.casting()) return DeviceAnswer.notNow
@@ -120,10 +122,14 @@ internal class CastAsked(private val cast: CastControls, private val now: () -> 
             opening = null
         }
 
-        suspend fun tv(atMs: Long? = null, command: suspend () -> Boolean): DeviceAnswer? {
-            val within = if (own) leftMs() else minOf(leftMs() - ANSWER_MARGIN_MS, TV_ANSWER_MS)
+        suspend fun tv(atMs: Long? = null, level: Boolean = false, command: suspend () -> Boolean): DeviceAnswer? {
+            // A command the TV says nothing to is a TV that doesn't answer.
+            // A level that doesn't move may be one that can't, so that wait
+            // ends before the ask does and is a refusal.
+            val silence = own && !level
+            val within = if (silence) leftMs() else minOf(leftMs() - ANSWER_MARGIN_MS, TV_ANSWER_MS)
             if (within <= 0) return null
-            val did = withTimeoutOrNull(within) { command() } ?: return if (own) null else DeviceAnswer.notNow
+            val did = withTimeoutOrNull(within) { command() } ?: return if (silence) null else DeviceAnswer.notNow
             if (!did) return DeviceAnswer.notNow
             val after = cast.now() ?: playing
             return DeviceAnswer.done(after.state, ((atMs ?: after.positionMs) / 1000).toInt())
@@ -169,7 +175,7 @@ internal class CastAsked(private val cast: CastControls, private val now: () -> 
             "volume" -> if (ask.level == null && ask.muted == null) {
                 DeviceAnswer.cannotPlay
             } else {
-                tv { cast.volume(ask.level?.roundToInt()?.coerceIn(0, 100), ask.muted) }
+                tv(level = true) { cast.volume(ask.level?.roundToInt()?.coerceIn(0, 100), ask.muted) }
             }
             else -> DeviceAnswer.cannotPlay
         }

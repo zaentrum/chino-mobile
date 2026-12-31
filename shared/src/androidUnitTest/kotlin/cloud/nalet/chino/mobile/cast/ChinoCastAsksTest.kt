@@ -9,9 +9,18 @@ import cloud.nalet.chino.mobile.data.ServerConfig
 import cloud.nalet.chino.mobile.data.auth.Account
 import cloud.nalet.chino.mobile.data.auth.PlatformAccountStoreFactory
 import cloud.nalet.chino.mobile.data.auth.PlatformTokenStoreFactory
+import cloud.nalet.chino.mobile.data.devices.Ask
+import cloud.nalet.chino.mobile.data.devices.Control
 import cloud.nalet.chino.mobile.data.devices.DeviceAnswer
 import cloud.nalet.chino.mobile.data.devices.DeviceAsked
+import cloud.nalet.chino.mobile.data.devices.Outcome
+import cloud.nalet.chino.mobile.data.devices.askOwnCast
 import cloud.nalet.chino.mobile.data.model.Item
+import cloud.nalet.chino.mobile.sinceBootMillis
+import com.google.android.gms.cast.MediaInfo
+import com.google.android.gms.cast.MediaMetadata
+import com.google.android.gms.cast.MediaStatus
+import com.google.android.gms.cast.MediaTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +71,12 @@ class ChinoCastAsksTest {
                         json("""{"id":"next","title":"High Water","type":"episode"}""")
                     }
                     route.endsWith("/subtitles") -> json("""{"subtitles":[]}""")
+                    route == "/api/v1/items/two" -> json("""{"id":"two","title":"High Water","type":"episode","parent_id":"pier"}""")
+                    route == "/api/v1/series/pier/episodes" -> json(
+                        """{"seasons":[{"season":1,"episodes":[{"id":"one","title":"Low Tide"},
+                        {"id":"two","title":"High Water"},{"id":"three","title":"Slack Water"}]}]}""",
+                    )
+                    route == "/api/v1/items/two/segments" -> json("""{"segments":[{"kind":"intro","start_ms":0,"end_ms":30000}]}""")
                     route.endsWith("/play/master.m3u8") -> MockResponse()
                         .setHeader("Content-Type", "application/vnd.apple.mpegurl")
                         .setBody("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nv0/index.m3u8\n")
@@ -72,12 +87,92 @@ class ChinoCastAsksTest {
         start()
     }
 
+    /** The TV's player as the phone hears it, saying what a test has it say:
+     *  the second of three episodes, in its intro. */
+    private inner class Heard : RemotePlayback {
+        var media: MediaInfo? = null
+        private var listener: RemotePlaybackListener? = null
+        override val playerState = MediaStatus.PLAYER_STATE_PLAYING
+        override val idleReason = MediaStatus.IDLE_REASON_NONE
+        override val approximatePositionMs = 10_000L
+        override val streamDurationMs = 120_000L
+        override val customData get() = media?.customData
+        override val hasMediaSession = true
+
+        override fun listen(listener: RemotePlaybackListener) {
+            this.listener = listener
+        }
+
+        override fun stopListening(listener: RemotePlaybackListener) {
+            this.listener = null
+        }
+
+        /** It plays what [owner]'s account put there; null: media with none of
+         *  the app's tag. */
+        fun says(owner: String?, load: String) {
+            val url = "${container.config.apiBaseUrl.trimEnd('/')}/v1/items/two/play/master.m3u8"
+            media = MediaInfo.Builder(url)
+                .setContentUrl(url)
+                .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
+                .setMetadata(
+                    MediaMetadata(MediaMetadata.MEDIA_TYPE_TV_SHOW).apply {
+                        putString(MediaMetadata.KEY_TITLE, "High Water")
+                        putString(MediaMetadata.KEY_SERIES_TITLE, "The Long Pier")
+                    },
+                )
+                .setMediaTracks(listOf(MediaTrack.Builder(2, MediaTrack.TYPE_AUDIO).setLanguage("en").setName("English").build()))
+                .apply {
+                    owner?.let {
+                        val until = System.currentTimeMillis() + 86_400_000
+                        setCustomData(castTagJson(CastTag("two", null, it, writesProgress = true, load = load, linksExpireAtMs = until)))
+                    }
+                }
+                .build()
+            listener?.onStatus()
+        }
+    }
+
+    /** A TV of the phone's session: what it says reaches the casting, and the
+     *  asks find it connected. */
+    private fun onTheTv(): Heard {
+        val tv = Heard()
+        ChinoCast.tvMedia = { tv.media }
+        ChinoCast.askedTv = object : AskedTv {
+            override fun connected() = true
+            override fun status() = tv.status()
+            override suspend fun play() = true
+            override suspend fun pause() = true
+            override suspend fun seek(ms: Long) = true
+            override suspend fun tracks(ids: List<Long>) = true
+            override fun level(): Double? = null
+            override fun muted(): Boolean? = null
+            override fun turn(level: Double) = Unit
+            override fun mute(quiet: Boolean) = Unit
+            override fun onVolume(heard: () -> Unit): () -> Unit = {}
+        }
+        ChinoCast.hearFrom(tv, "Bedroom")
+        return tv
+    }
+
+    /** What the phone's own controls get for [ask]. */
+    private fun askOwn(ask: Ask): Outcome {
+        val answer = CoroutineScope(Dispatchers.Default).async {
+            askOwnCast(container.askedPlayers.cast, ask, sinceBootMillis()).outcome
+        }
+        await("answered ${ask.does}") { answer.isCompleted }
+        return runBlocking { answer.await() }
+    }
+
+    /** The requests that are about the title on the TV. */
+    private fun aboutIt() = asked.filter { "/items/two" in it || "/series/" in it || "/play/sessions" in it || "/progress" in it }
+
     private fun json(body: String, status: Int = 200) =
         MockResponse().setResponseCode(status).setHeader("Content-Type", "application/json").setBody(body)
 
     private lateinit var container: AppContainer
     private val sdkTv = ChinoCast.askedTv
     private val sdkSession = ChinoCast.hasSession
+    private val sdkMedia = ChinoCast.tvMedia
 
     private fun account(id: String) = Account(
         id = id, displayName = id, email = "$id@example.com", accessToken = "access", refreshToken = null,
@@ -115,7 +210,8 @@ class ChinoCastAsksTest {
     fun tearDown() {
         details.countDown()
         ChinoCast.stopCasting()
-        ChinoCast.connectionBack()
+        ChinoCast.detachSession(0)
+        ChinoCast.tvMedia = sdkMedia
         ChinoCast.askedTv = sdkTv
         ChinoCast.hasSession = sdkSession
         web.shutdown()
@@ -171,6 +267,68 @@ class ChinoCastAsksTest {
         ChinoCast.connectionCut()
         assertEquals(DeviceAnswer.notNow, ask("pause"))
         assertEquals(listOf("pause"), told)
+    }
+
+    /** The same title on the TV, first this account's cast, then another's:
+     *  what this phone read of it counts for the first alone, and "next" loads
+     *  nothing in place of the other's. */
+    @Test
+    fun whatIsKeptOfATitleDoesNotCountOnAnotherAccountsCast() {
+        val tv = onTheTv()
+        tv.says(ChinoCast.castOwner, "l1")
+        await("read what it needs") { container.castPlays.value?.hasNext == true && ChinoCast.controls.own().namesRead() }
+        val ours = checkNotNull(container.castPlays.value)
+        assertTrue(ours.hasPrevious)
+        assertEquals("intro", ours.device.told.playing?.part)
+        assertEquals("three", ChinoCast.controls.own().title("two")?.nextId)
+
+        tv.says("someone-else", "l2")
+        val theirs = checkNotNull(container.castPlays.value)
+        // The TV's own word stays: the title and its tracks.
+        assertEquals("High Water", theirs.device.told.playing?.title)
+        assertEquals(ours.audio, theirs.audio)
+        assertEquals(ours.device.told.can, theirs.device.told.can)
+        assertFalse(theirs.hasPrevious || theirs.hasNext)
+        assertEquals(null, theirs.device.told.playing?.part)
+        assertEquals(null, ChinoCast.controls.own().title("two"))
+        assertFalse(ChinoCast.controls.own().namesRead())
+        assertEquals(Outcome.Refused, askOwn(Ask(Control.Next, "next")))
+        assertEquals(Outcome.Refused, askOwn(Ask(Control.Previous, "previous")))
+        assertFalse(ChinoCast.controls.coming("three") || ChinoCast.controls.coming("one"))
+        // It does what the TV does by itself.
+        assertEquals(Outcome.Done, askOwn(Ask(Control.Toggle, "pause")))
+        // Another device's asks are not for it.
+        assertEquals(DeviceAnswer.notNow, ask("pause"))
+    }
+
+    /** Nothing is read of another account's cast, no position of it written
+     *  and no stream of it taken up. */
+    @Test
+    fun nothingOfAnotherAccountsCastIsReadOrKept() {
+        val tv = onTheTv()
+        tv.says("someone-else", "l1")
+        // Time for anything that would be read or written to be asked.
+        repeat(20) {
+            ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+            Thread.sleep(20)
+        }
+        assertEquals(emptyList(), aboutIt())
+        assertFalse(ChinoCast.keepAliveNow())
+        // The same of this account's cast is.
+        tv.says(ChinoCast.castOwner, "l2")
+        await("read the title") { container.castPlays.value?.hasNext == true }
+        assertTrue(aboutIt().isNotEmpty())
+        assertTrue(ChinoCast.keepAliveNow())
+    }
+
+    /** What something without the app's tag put there: play, pause, stop. */
+    @Test
+    fun mediaWithoutTheTagIsOfferedPlayPauseAndStop() {
+        val tv = onTheTv()
+        tv.says(null, "l1")
+        assertEquals(listOf("play", "pause", "stop"), container.castPlays.value?.device?.told?.can)
+        assertEquals(DeviceAnswer.notNow, ask("pause"))
+        assertEquals(Outcome.Done, askOwn(Ask(Control.Toggle, "pause")))
     }
 
     /** Waits for [done] with the clock standing: what a title's details are

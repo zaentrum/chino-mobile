@@ -32,11 +32,22 @@ import cloud.nalet.chino.mobile.data.auth.PlatformAccountStoreFactory
 import cloud.nalet.chino.mobile.data.auth.PlatformTokenStoreFactory
 import cloud.nalet.chino.mobile.data.auth.SignInLauncher
 import cloud.nalet.chino.mobile.data.auth.SignInResult
+import cloud.nalet.chino.mobile.data.devices.CAST_ROW
+import cloud.nalet.chino.mobile.data.devices.CastHere
+import cloud.nalet.chino.mobile.data.devices.PlayState
+import cloud.nalet.chino.mobile.data.devices.shownBy
 import cloud.nalet.chino.mobile.data.downloads.Reach
 import cloud.nalet.chino.mobile.drawnActivityRule
+import cloud.nalet.chino.mobile.sinceBootMillis
 import cloud.nalet.chino.mobile.ui.player.AutoCloseGuard
 import cloud.nalet.chino.mobile.ui.player.LocalAutoCloseGuard
 import cloud.nalet.chino.mobile.ui.theme.ChinoTheme
+import cloud.nalet.chino.mobile.waitUntilIdle
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -50,6 +61,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -233,6 +245,35 @@ class ZapTabDrawnTest {
         shell()
         compose.waitUntil(20_000) { shows("see details") }
         compose.onAllNodes(hasText("zap") and hasClickAction()).assertCountEquals(0)
+    }
+
+    /** The ways in from outside the app's pages open the cast's controls
+     *  wherever the app stands (14.C21); over zap, which plays here, they are
+     *  closed at once. */
+    @Test
+    fun change14_C21_theCastsControlsAreNotOpenOverZap() {
+        val c = shell()
+        val now = sinceBootMillis()
+        val here = CastHere("Bedroom", "s-cast", "item-cast", "Big Buck Bunny", PlayState.Playing, 60_000, 600_000, now, now)
+        compose.runOnUiThread {
+            c.castPlays.value = shownBy(here)
+            c.castHere.value = here
+        }
+        val opened = CopyOnWriteArrayList<String>()
+        val watch = CoroutineScope(Dispatchers.Unconfined).launch {
+            c.deviceBar.controls.map { it?.key }.distinctUntilChanged().collect { key -> key?.let { opened += it } }
+        }
+        fun open() = compose.runOnUiThread { c.deviceBar.openCastControls() }
+        open()
+        compose.waitUntilIdle(10_000) { opened.size == 1 }
+        assertEquals(CAST_ROW, c.deviceBar.controls.value?.key)
+        // They close as zap opens.
+        tab("zap").performClick()
+        compose.waitUntilIdle(10_000) { zapShows() && c.deviceBar.controls.value == null }
+        // And those asked for while it shows: opened, and closed again.
+        open()
+        compose.waitUntilIdle(10_000) { opened.size == 2 && c.deviceBar.controls.value == null }
+        watch.cancel()
     }
 
     @Test

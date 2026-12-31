@@ -18,12 +18,10 @@ data class CastTrack(
     val own: Boolean = false,
 )
 
-/** [device]: the TV and what it plays, its ref [CAST_ROW]. [ours]: the title
- *  is one the account signed in put there; another's cast is stopped, not
- *  "stop casting". [subtitles]: without the foreign-language parts. */
+/** [device]: the TV and what it plays, its ref [CAST_ROW]. [subtitles]:
+ *  without the foreign-language parts. */
 data class CastPlays(
     val device: KnownDevice,
-    val ours: Boolean,
     val audio: List<CastTrack> = emptyList(),
     val subtitles: List<CastTrack> = emptyList(),
     val hasPrevious: Boolean = false,

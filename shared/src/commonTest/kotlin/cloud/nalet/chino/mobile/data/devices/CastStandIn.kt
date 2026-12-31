@@ -12,8 +12,8 @@ internal fun shownBy(
     word: Long = 1,
     tracks: List<TvTrack> = emptyList(),
     active: List<Long> = emptyList(),
-    ours: Boolean = true,
     title: String? = here.title,
+    tagged: Boolean = true,
 ): CastPlays = castPlays(
     here = here,
     extraId = null,
@@ -27,8 +27,8 @@ internal fun shownBy(
     part = null,
     hasPrevious = false,
     hasNext = false,
-    ours = ours,
     word = word,
+    tagged = tagged,
 )
 
 /** The TV of a cast, as this phone's own controls reach it: it answers with

@@ -89,9 +89,10 @@ internal class CastAskControls(
     override fun now(): CastNow? {
         if (phone.cut() || !tv().connected()) return null
         val status = tv().status() ?: return null
-        // What another account put there is not this one's to work, for
-        // another device.
-        val tag = status.tag?.takeIf { anyOwner || it.owner == phone.owner() } ?: return null
+        // What another account put there, or something that leaves no tag,
+        // is not this one's to work, for another device.
+        val tag = status.tag
+        if (!anyOwner && (tag == null || tag.owner != phone.owner())) return null
         val ended = status.state == RemotePlayerState.Idle && status.idleReason == RemoteIdleReason.Finished
         val state = when (status.state) {
             RemotePlayerState.Playing -> "playing"
@@ -100,7 +101,7 @@ internal class CastAskControls(
             RemotePlayerState.Buffering -> if (phone.meantToPlay(status) == false) "paused" else "loading"
             else -> if (ended) "paused" else return null
         }
-        return CastNow(tag.itemId, tag.extraId, state, ended, status.positionMs, status.durationMs.takeIf { it > 0 })
+        return CastNow(tag?.itemId.orEmpty(), tag?.extraId, state, ended, status.positionMs, status.durationMs.takeIf { it > 0 })
     }
 
     override fun title(itemId: String): CastTitle? = phone.title(itemId)

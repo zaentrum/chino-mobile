@@ -150,12 +150,15 @@ internal fun closeDeviceList(): () -> Unit {
     return container.deviceBar::closeList
 }
 
-/** The controls close as this app's player shows ([playsHere]). Zap needs no
- *  such line: it has no bar to open them from, and open they cover its tab. */
+/** The full controls are not open while this app plays something itself - its
+ *  player or zap shows ([playsHere]): they close as it opens, and those asked
+ *  for from outside the app's pages close at once. */
 @Composable
 internal fun CloseControlsWhere(playsHere: Boolean) {
-    val container = LocalAppContainer.current
-    LaunchedEffect(playsHere) { if (playsHere) container.deviceBar.closeControls() }
+    val bar = LocalAppContainer.current.deviceBar
+    LaunchedEffect(bar, playsHere) {
+        if (playsHere) bar.controls.collect { if (it != null) bar.closeControls() }
+    }
 }
 
 /**

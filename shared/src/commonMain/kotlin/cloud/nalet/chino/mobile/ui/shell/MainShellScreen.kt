@@ -96,6 +96,7 @@ import cafe.adriel.voyager.core.screen.uniqueScreenKey
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cloud.nalet.chino.mobile.LocalAppContainer
+import cloud.nalet.chino.mobile.ui.devices.CloseControlsWhere
 import cloud.nalet.chino.mobile.ui.devices.DevicesList
 import cloud.nalet.chino.mobile.ui.devices.FootBar
 import cloud.nalet.chino.mobile.ui.devices.closeDeviceList
@@ -561,6 +562,9 @@ internal fun FrameLayout(
     // list, not what is under it.
     val covered = deviceListOpen()
     val closeList = closeDeviceList()
+    // Zap plays here: asked for from outside the app's pages, the controls
+    // can be opened over it too.
+    CloseControlsWhere(playsHere = zapShows)
     // A tab pressed beside the list closes it.
     val change: (Section) -> Unit = {
         closeList()
