@@ -285,11 +285,15 @@ class PlayerStartsDrawnTest {
         assertTrue(!shows("Harbour Lights") && !shows("from Alex's phone"))
         waitFor("asked for its media") { asked.any { it.endsWith("/items/two/play/v0/index.m3u8") } }
 
-        // A press of the person's here ends it, and nothing else.
+        // A press of the person's here ends it, and nothing else: at once,
+        // not as its time runs out.
+        val order = checkNotNull((nav.lastItem as PlayerScreen).opening?.order)
+        assertEquals(null, order.over)
         compose.onRoot().performTouchInput {
             down(center)
             up()
         }
+        assertEquals(DeviceAnswer.notNow, order.over)
         assertEquals(DeviceAnswer.notNow, answer("answered", start))
         waitFor("had the first title back") { (nav.lastItem as? PlayerScreen)?.let { it.opening?.again?.itemId == "one" } == true }
         assertEquals(2, nav.items.size)
@@ -306,8 +310,11 @@ class PlayerStartsDrawnTest {
         val start = asks("start", "two", session = "old")
         waitFor("opened to take over") { opened.any { "\"from\":\"old\"" in it } }
         assertEquals(1, compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size)
+        val order = checkNotNull((nav.lastItem as PlayerScreen).opening?.order)
+        assertEquals(null, order.over)
         compose.onNode(hasContentDescription("loading") and hasClickAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion))
             .performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(DeviceAnswer.notNow, order.over)
         assertEquals(DeviceAnswer.notNow, answer("answered", start))
         waitFor("was gone") { nav.items.size == 1 }
         assertEquals(0, asked.count { it.endsWith("/take") })
