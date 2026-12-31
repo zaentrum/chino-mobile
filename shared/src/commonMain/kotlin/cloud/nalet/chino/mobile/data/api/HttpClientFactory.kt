@@ -145,6 +145,9 @@ internal fun HttpClientConfig<*>.requestLog(beta: Boolean, sink: Logger = Logger
             override fun log(message: String) = sink.log(withoutPasses(message))
         }
         level = if (beta) LogLevel.INFO else LogLevel.NONE
+        // A press on "wrong movie" is logged nowhere: its link names the
+        // title (6.C31).
+        filter { it.url.pathSegments.lastOrNull() != "wrong" }
     }
 }
 

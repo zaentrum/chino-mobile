@@ -58,6 +58,10 @@ data class ServerFeatures(
     /** A title can be started on another of the person's devices, and moved
      *  there (change 14.C24). Off where the server doesn't say. */
     @SerialName("device_moves") val deviceMoves: Boolean = false,
+    /** A person can say that a title is the wrong one (change 6.C31): without
+     *  it no title's page has the menu. The server writes this one in camel
+     *  case. */
+    val wrongTitle: Boolean = false,
 )
 
 @Serializable

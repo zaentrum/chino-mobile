@@ -7,6 +7,7 @@ import cloud.nalet.chino.mobile.data.model.Me
 import cloud.nalet.chino.mobile.data.model.TitleViewings
 import cloud.nalet.chino.mobile.data.model.ViewingMonths
 import cloud.nalet.chino.mobile.data.model.ViewingsPage
+import cloud.nalet.chino.mobile.data.model.WrongState
 import cloud.nalet.chino.mobile.data.play.OpenPlaySession
 import cloud.nalet.chino.mobile.data.play.OpenedPlaySession
 import cloud.nalet.chino.mobile.data.play.PlayBeat
@@ -25,6 +26,7 @@ import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.Headers
@@ -42,9 +44,14 @@ import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.floatOrNull
+
+/** How long a press on "wrong movie" waits for its answer before it counts
+ *  as not sent. */
+internal const val WRONG_ANSWER_MS = 15_000L
 
 /**
  * Mirrors chino-api/internal/http/router.go and chino-androidtv's ChinoApi
@@ -94,6 +101,28 @@ class ChinoApi(private val http: HttpClient) {
     suspend fun listGenres(): GenresResponse = http.get("v1/genres").body()
 
     suspend fun getItem(id: String, bearer: String? = null): Item = http.get("v1/items/$id") { bearer?.let { asAccount(it) } }.body()
+
+    /** PUT /v1/items/{id}/wrong: the account's word that the title is the
+     *  wrong one (6.C31). The state the server answers; null for an answer
+     *  that isn't a 200 with `reported` or `null` in it. Any other status
+     *  throws, as with every call. */
+    suspend fun putWrong(id: String): WrongState? =
+        wrongAnswer(http.put("v1/items/$id/wrong") { timeout { socketTimeoutMillis = WRONG_ANSWER_MS } })
+
+    /** DELETE /v1/items/{id}/wrong: takes that word back; as [putWrong]. */
+    suspend fun deleteWrong(id: String): WrongState? =
+        wrongAnswer(http.delete("v1/items/$id/wrong") { timeout { socketTimeoutMillis = WRONG_ANSWER_MS } })
+
+    private suspend fun wrongAnswer(response: HttpResponse): WrongState? {
+        if (response.status != HttpStatusCode.OK) return null
+        val text = response.bodyAsText()
+        val state = runCatching { ChinoJson.parseToJsonElement(text) as? JsonObject }.getOrNull()?.get("state")
+        return when {
+            state == JsonNull -> WrongState.None
+            state is JsonPrimitive && state.isString && state.content == WrongState.Reported.word -> WrongState.Reported
+            else -> null
+        }
+    }
 
     /** GET /v1/search?q=&types=&limit=&people=: one search of the catalogue,
      *  in the order to show it. The titles of [types] (sent comma separated)
@@ -707,6 +736,8 @@ data class Episode(
     /** On a holder: how long its file is, as measured — the length of the
      *  one thing that plays, not of any one episode it holds. */
     @SerialName("file_duration_ms") val fileDurationMs: Long? = null,
+    /** The account's word that the episode is the wrong one. */
+    val wrong: WrongState = WrongState.Unsaid,
 ) : FileMember
 
 @Serializable
