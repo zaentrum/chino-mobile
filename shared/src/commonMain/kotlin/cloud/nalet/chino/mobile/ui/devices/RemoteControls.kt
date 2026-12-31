@@ -232,7 +232,7 @@ private fun RemoteControls(of: ControlsOf) {
                 // Under the page, over none of its buttons.
                 of.notice?.let { notice ->
                     ErrorBanner(
-                        text = noticeSentence(notice),
+                        text = noticeSentence(notice, tablet = LocalDeviceKind.current == DeviceKind.Tablet),
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         onDismiss = bar::dismissNotice,
                     )

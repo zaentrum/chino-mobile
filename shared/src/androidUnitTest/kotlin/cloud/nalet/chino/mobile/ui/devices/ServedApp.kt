@@ -71,6 +71,7 @@ internal class ServedApp(private val app: Application) {
     @Volatile var features = """{"devices":true}"""
     @Volatile var devices = HOUSEHOLD
     @Volatile var askCode = 200
+    @Volatile var askBody = "{}"
     /** An ask is answered once this opens; null answers it at once. */
     @Volatile var askHeld: CountDownLatch? = null
     @Volatile var configCode = 200
@@ -101,7 +102,7 @@ internal class ServedApp(private val app: Application) {
                     path.endsWith("/ask") -> {
                         asks += "$path ${request.body.readUtf8()}"
                         askHeld?.await(30, TimeUnit.SECONDS)
-                        MockResponse().setResponseCode(askCode).setBody("{}")
+                        MockResponse().setResponseCode(askCode).setBody(askBody)
                     }
                     else -> more(path) ?: MockResponse().setResponseCode(404)
                 }

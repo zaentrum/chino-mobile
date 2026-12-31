@@ -42,6 +42,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
@@ -62,8 +63,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import cloud.nalet.chino.mobile.LocalAppContainer
 import cloud.nalet.chino.mobile.cast.CastBar
 import cloud.nalet.chino.mobile.cast.CastButton
+import cloud.nalet.chino.mobile.data.devices.BY_NAME
+import cloud.nalet.chino.mobile.data.devices.DeviceBarState
 import cloud.nalet.chino.mobile.data.devices.DeviceRow
 import cloud.nalet.chino.mobile.data.devices.PlayState
+import cloud.nalet.chino.mobile.data.devices.RowMeans
+import cloud.nalet.chino.mobile.data.devices.rowMeans
 import cloud.nalet.chino.mobile.sinceBootMillis
 import cloud.nalet.chino.mobile.ui.auth.CLOSE
 import cloud.nalet.chino.mobile.ui.components.ErrorBanner
@@ -136,14 +141,17 @@ internal fun deviceListOpen(): Boolean {
     return open.collectAsState(container.deviceBar.state.value.listOpen).value
 }
 
-/** Whether the devices' bar is at the foot of the page now. */
+/** Whether the devices' bar, or what it says of a press, is at the foot of the
+ *  page now. */
 @Composable
 internal fun devicesBarThere(): Boolean {
     if (!devicesShown()) return false
     val container = LocalAppContainer.current
-    val there = remember(container) { container.deviceBar.state.map { it.bar != null }.distinctUntilChanged() }
-    return there.collectAsState(container.deviceBar.state.value.bar != null).value
+    val there = remember(container) { container.deviceBar.state.map(::footThere).distinctUntilChanged() }
+    return there.collectAsState(footThere(container.deviceBar.state.value)).value
 }
+
+private fun footThere(state: DeviceBarState) = state.bar != null || state.notice != null
 
 /** What closes the list, as another page or tab is opened beside it. */
 @Composable
@@ -167,8 +175,10 @@ internal fun CloseControlsWhere(playsHere: Boolean) {
 /**
  * The bar's place at the foot of a page, part of its layout, so that no row
  * lies under it: where the server has devices, what one of them plays - this
- * phone's cast as any of them - else Google's bar while this phone casts.
- * [onZap]: Zap has no bar; a title the TV couldn't play is said all the same.
+ * phone's cast as any of them -, what is on its way to one, or the chosen one
+ * that plays nothing; else Google's bar while this phone casts. A press that
+ * came to nothing is said over it, also where it is not there. [onZap]: Zap has
+ * no bar; what came to nothing is said all the same.
  */
 @Composable
 internal fun FootBar(padNavigationBar: Boolean, onZap: Boolean = false) {
@@ -180,25 +190,28 @@ internal fun FootBar(padNavigationBar: Boolean, onZap: Boolean = false) {
     val state by container.deviceBar.state.collectAsState()
     val row = state.bar?.takeUnless { onZap }
     Column(modifier = Modifier.fillMaxWidth()) {
-        CastBar(padNavigationBar = padNavigationBar && row == null, controller = false)
-        if (row != null) {
-            state.notice?.let { notice ->
-                Column(modifier = Modifier.fillMaxWidth().background(ChinoSurface)) {
-                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(ChinoBorder))
-                    ErrorBanner(
-                        text = noticeSentence(notice),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        onDismiss = container.deviceBar::dismissNotice,
-                    )
-                }
+        CastBar(padNavigationBar = padNavigationBar && row == null && state.notice == null, controller = false)
+        state.notice?.let { notice ->
+            val inset = if (padNavigationBar && row == null) Modifier.windowInsetsPadding(WindowInsets.navigationBars) else Modifier
+            Column(modifier = Modifier.fillMaxWidth().background(ChinoSurface).then(inset)) {
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(ChinoBorder))
+                ErrorBanner(
+                    text = noticeSentence(notice, tablet = LocalDeviceKind.current == DeviceKind.Tablet),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    onDismiss = container.deviceBar::dismissNotice,
+                )
             }
+        }
+        if (row != null) {
             DevicesBar(
                 row = row,
+                acts = state.acts,
+                loads = state.starting != null,
                 pressing = state.pressing,
                 onDevices = container.deviceBar::openList,
-                onPress = { container.deviceBar.press(row) },
-                // The full controls of what it shows.
-                onOpen = { container.deviceBar.openControls(row.key) },
+                onPress = container.deviceBar::press,
+                // The full controls of what plays.
+                onOpen = { container.deviceBar.openControls(it.key) },
                 padNavigationBar = padNavigationBar,
             )
         }
@@ -207,21 +220,25 @@ internal fun FootBar(padNavigationBar: Boolean, onZap: Boolean = false) {
 
 /** The bar (figures 14.9 and 14.10): how far the title is along its upper
  *  edge, the poster, the title over what the device does, then devices and
- *  play or pause. */
+ *  play or pause. [acts]: the device that plays, which the button and the full
+ *  controls are about; without one there is neither. [loads]: [row] is the
+ *  title on its way to another device; the button waits for it. */
 @Composable
 private fun DevicesBar(
     row: DeviceRow,
+    acts: DeviceRow?,
+    loads: Boolean,
     pressing: Boolean,
     onDevices: () -> Unit,
-    onPress: () -> Unit,
-    onOpen: () -> Unit,
+    onPress: (DeviceRow) -> Unit,
+    onOpen: (DeviceRow) -> Unit,
     padNavigationBar: Boolean,
 ) {
-    val playing = row.playing ?: return
+    val playing = row.playing
     val container = LocalAppContainer.current
     val now by produceState(sinceBootMillis(), playing) {
         value = sinceBootMillis()
-        while (playing.state == PlayState.Playing) {
+        while (playing?.state == PlayState.Playing) {
             delay(PROGRESS_TICK_MS)
             value = sinceBootMillis()
         }
@@ -229,18 +246,18 @@ private fun DevicesBar(
     val inset = if (padNavigationBar) Modifier.windowInsetsPadding(WindowInsets.navigationBars) else Modifier
     Column(modifier = Modifier.fillMaxWidth().background(ChinoSurface).then(inset)) {
         Box(modifier = Modifier.fillMaxWidth().height(LINE).background(ChinoBorder2)) {
-            playing.progress(now)?.let {
+            playing?.progress(now)?.let {
                 Box(modifier = Modifier.fillMaxWidth(it).fillMaxHeight().background(ChinoCloudBlue).testTag(DEVICES_LINE_TAG))
             }
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onOpen)
+                .then(if (acts != null) Modifier.clickable { onOpen(acts) } else Modifier)
                 .heightIn(min = BAR_HEIGHT),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            playing.itemId?.let { item ->
+            playing?.itemId?.let { item ->
                 val base = container.config.apiBaseUrl.trimEnd('/')
                 PosterImage(
                     model = "$base/v1/items/$item/poster?stream=$SIGNED_AS_FETCHED",
@@ -252,8 +269,8 @@ private fun DevicesBar(
                 )
             }
             // Read as one, with the bar: the button that opens the controls.
-            Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp)) {
-                playing.title?.let {
+            Column(modifier = Modifier.weight(1f).padding(horizontal = if (playing == null) 16.dp else 12.dp, vertical = 6.dp)) {
+                playing?.title?.let {
                     Text(text = it, color = ChinoFg, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Text(text = barLine(row), color = ChinoMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -261,11 +278,11 @@ private fun DevicesBar(
             BarButton(name = DEVICES, onClick = onDevices) {
                 Icon(Lucide.MonitorSmartphone, contentDescription = null, tint = ChinoCloudBlue, modifier = Modifier.size(22.dp))
             }
-            val press = if (row.press == "play") PLAY else PAUSE
             // A button of this device for this press alone: a tap begun on
             // it asks nothing of another the bar turned to meanwhile.
-            key(row.key, row.press) {
-                BarButton(name = press, onClick = onPress, enabled = row.pressable && !pressing) {
+            if (acts != null) key(acts.key, acts.press) {
+                val press = if (acts.press == "play") PLAY else PAUSE
+                BarButton(name = press, onClick = { onPress(acts) }, enabled = acts.pressable && !pressing && !loads) {
                     if (pressing) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp), color = ChinoCloudBlue, strokeWidth = 2.dp)
                     } else {
@@ -273,7 +290,7 @@ private fun DevicesBar(
                             if (press == PLAY) Lucide.PlayFilled else Lucide.PauseFilled,
                             contentDescription = null,
                             tint = ChinoFg,
-                            modifier = Modifier.size(22.dp).alpha(if (row.pressable) 1f else OFF_ALPHA),
+                            modifier = Modifier.size(22.dp).alpha(if (acts.pressable && !loads) 1f else OFF_ALPHA),
                         )
                     }
                 }
@@ -298,17 +315,23 @@ private fun BarButton(name: String, onClick: () -> Unit, enabled: Boolean = true
 
 /**
  * The list of devices (figures 14.12 and 14.13), a sheet at the foot of what
- * it lies over: this device first, then the bar's, then the others by name. A row that plays
- * another title turns the bar to it; no other row is a button (moving and
- * starting are 14.C25). Nothing while it is closed.
+ * it lies over: this device first, then the bar's, then the others by name. A
+ * row is a button where choosing it does something ([rowMeans]). [inPlayer]:
+ * over this phone's player, whose title a row takes away; no row is marked.
+ * Nothing while it is closed.
  */
 @Composable
-internal fun DevicesList(padNavigationBar: Boolean, overControls: Boolean = false) {
+internal fun DevicesList(
+    padNavigationBar: Boolean,
+    overControls: Boolean = false,
+    inPlayer: Boolean = false,
+    onPick: (RowMeans) -> Unit = LocalAppContainer.current.deviceBar::pick,
+) {
     if (!devicesShown()) return
     val container = LocalAppContainer.current
     val state by container.deviceBar.state.collectAsState()
     // Over the open controls the list is theirs, not the page's.
-    if (!state.listOpen || !overControls && deviceControlsOpen()) return
+    if (!state.listOpen || !overControls && !inPlayer && deviceControlsOpen()) return
     val close = container.deviceBar::closeList
     SystemBackHandler(enabled = true, onBack = close)
     val inset = if (padNavigationBar) Modifier.windowInsetsPadding(WindowInsets.navigationBars) else Modifier
@@ -318,6 +341,8 @@ internal fun DevicesList(padNavigationBar: Boolean, overControls: Boolean = fals
         val rowHeight = if (low) LOW_ROW_HEIGHT else ROW_HEIGHT
         // What a device does wraps before it takes the device's name's room.
         val stateWidth = maxWidth / 2
+        // Where the text is large for the screen it stands under the name.
+        val stacked = maxWidth / LocalDensity.current.fontScale < STACKED_BELOW
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -355,17 +380,25 @@ internal fun DevicesList(padNavigationBar: Boolean, overControls: Boolean = fals
             Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(ChinoBorder))
             Column(modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 val tablet = LocalDeviceKind.current == DeviceKind.Tablet
-                DeviceLine(
-                    icon = if (tablet) Lucide.Tablet else Lucide.Smartphone,
-                    name = if (tablet) THIS_TABLET else THIS_PHONE,
-                    height = rowHeight,
-                    stateWidth = stateWidth,
-                )
-                state.rows.forEach { row ->
-                    val inBar = row.key == state.marked
-                    // The bar's row moves up as the bar turns: a tap begun on
-                    // a row chooses no other.
-                    key(row.key) {
+                val list = state.list(inPlayer)
+                val here = rowMeans(null, list, state.moves)
+                key(here) {
+                    DeviceLine(
+                        icon = if (tablet) Lucide.Tablet else Lucide.Smartphone,
+                        name = if (tablet) THIS_TABLET else THIS_PHONE,
+                        height = rowHeight,
+                        stateWidth = stateWidth,
+                        onClick = here?.let { { onPick(it) } },
+                    )
+                }
+                val rows = if (inPlayer) state.rows.sortedWith(BY_NAME) else state.rows
+                rows.forEach { row ->
+                    val inBar = !inPlayer && row.key == state.marked
+                    val means = rowMeans(row, list, state.moves)
+                    // The bar's row moves up as the bar turns, and what a row
+                    // does changes with what plays: a tap begun on a row does
+                    // what it meant then, or nothing.
+                    key(row.key, means) {
                         DeviceLine(
                             icon = iconOf(row.kind),
                             name = deviceName(row.name),
@@ -374,7 +407,8 @@ internal fun DevicesList(padNavigationBar: Boolean, overControls: Boolean = fals
                             title = row.playing?.title,
                             state = stateWord(row),
                             inBar = inBar,
-                            onClick = if (row.playing != null && !inBar) ({ container.deviceBar.choose(row.key) }) else null,
+                            stacked = stacked,
+                            onClick = means?.let { { onPick(it) } },
                         )
                     }
                 }
@@ -392,8 +426,14 @@ private fun DeviceLine(
     title: String? = null,
     state: String? = null,
     inBar: Boolean = false,
+    stacked: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
+    val word: @Composable (Modifier, TextAlign) -> Unit = { modifier, align ->
+        state?.let {
+            Text(text = it, color = if (inBar) ChinoCloudBlue else ChinoMuted, fontSize = 13.sp, style = ChinoMono, textAlign = align, modifier = modifier)
+        }
+    }
     val mark = if (inBar) ChinoCloudBlue else Color.Unspecified
     Row(
         modifier = Modifier
@@ -413,19 +453,12 @@ private fun DeviceLine(
     ) {
         Icon(icon, contentDescription = null, tint = if (inBar) ChinoCloudBlue else ChinoFg2, modifier = Modifier.size(24.dp))
         Column(modifier = Modifier.weight(1f).padding(start = 14.dp, end = 8.dp)) {
-            Text(text = name, color = if (inBar) ChinoCloudBlue else ChinoFg, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // A name goes on in the next line: the bar alone cuts one.
+            Text(text = name, color = if (inBar) ChinoCloudBlue else ChinoFg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             title?.let { Text(text = it, color = ChinoMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            if (stacked) word(Modifier, TextAlign.Start)
         }
-        state?.let {
-            Text(
-                text = it,
-                color = if (inBar) ChinoCloudBlue else ChinoMuted,
-                fontSize = 13.sp,
-                style = ChinoMono,
-                textAlign = TextAlign.End,
-                modifier = Modifier.widthIn(max = stateWidth),
-            )
-        }
+        if (!stacked) word(Modifier.widthIn(max = stateWidth), TextAlign.End)
     }
 }
 
@@ -455,5 +488,6 @@ private val HEADING_HEIGHT = 56.dp
 private val ROW_HEIGHT = 60.dp
 private val LOW_ROW_HEIGHT = 50.dp
 private val MARK = 3.dp
+private val STACKED_BELOW = 280.dp
 private val LOW = 400.dp
 private val SCRIM = Color(0x99000000)

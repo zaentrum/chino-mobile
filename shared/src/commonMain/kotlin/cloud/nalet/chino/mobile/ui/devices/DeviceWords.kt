@@ -17,6 +17,7 @@ internal const val SHOW_ON_MY_OTHER_DEVICES = "Show on my other devices"
 private const val PLAYING = "playing"
 private const val PAUSED = "paused"
 private const val LOADING = "loading"
+private const val READY = "ready"
 private const val NO_CONNECTION = "no connection"
 
 /** A device that names itself nothing, in a line and at a sentence's start. */
@@ -37,11 +38,15 @@ internal fun stateWord(row: DeviceRow): String? {
     }
 }
 
-/** The bar's line under the title: "playing on Living Room TV". */
+/** The bar's line under the title: "playing on Living Room TV"; "ready on" of
+ *  the chosen device while nothing plays. */
 internal fun barLine(row: DeviceRow): String {
-    val state = stateWord(row) ?: return deviceName(row.name)
+    val state = stateWord(row) ?: return line(READY, connected = true, row.name)
     return line(state, row.connected, row.name)
 }
+
+/** A title on its way to the device [name], as a player says it. */
+internal fun loadingLine(name: String): String = line(LOADING, connected = true, name)
 
 /** What a device does and where, as the full controls say it under the title,
  *  in the bar's words. [state]: the device's `playing`, `paused` or
@@ -81,10 +86,15 @@ internal const val SUBTITLES_HEADING = "subtitles"
 internal const val SUBTITLES_NONE = "off"
 internal const val MORE_LANGUAGES = "more languages"
 
-/** What the bar says of a press that did not do what it asked. */
-internal fun noticeSentence(notice: DeviceNotice): String {
-    val name = notice.name.ifBlank { THE_DEVICE_FIRST }
+/** What is said of a press that did not do what it asked. [tablet]: what this
+ *  device is. */
+internal fun noticeSentence(notice: DeviceNotice, tablet: Boolean): String {
+    val name = when {
+        notice.thisDevice -> if (tablet) "This tablet" else "This phone"
+        else -> notice.name.ifBlank { THE_DEVICE_FIRST }
+    }
     return when (notice.outcome) {
+        AskOutcome.TooManyStreams -> "This account already plays on as many devices as it may."
         AskOutcome.CannotPlay -> "$name can't play this title."
         AskOutcome.NeedsClick -> "$name needs a click first."
         else -> "$name doesn't answer."
