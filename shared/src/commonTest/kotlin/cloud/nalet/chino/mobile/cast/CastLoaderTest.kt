@@ -498,7 +498,27 @@ class CastLoaderTest {
         tv.content = "https://media.example.com/api/v1/items/m1/play/master.m3u8?stream=t1&caps=avc:1080,aac"
         loader.recover(tv, CastStoppedAt("m1", 1_234_000, playing = true, activeTrackIds = emptyList(), extraId = "x1"), CastErrorReport(detailedCode = 315))
         assertEquals(
-            listOf(CastAsk("m1", null, fresh = false, byViewer = true), CastAsk("m1", "x1", fresh = false, byViewer = false)),
+            listOf(CastAsk("m1", null, fresh = false, byViewer = true), CastAsk("m1", "x1", fresh = false, byViewer = false, again = true)),
+            asks,
+        )
+    }
+
+    /** The session the load is in goes on, or is opened as it was before. */
+    @Test
+    fun aLoadThatAsksOnceMoreSaysSo() = runTest {
+        server = { url -> if ("stream=t1" in url) MasterFetch.Answered(401, "") else MasterFetch.Answered(200, MASTER) }
+        loader.load(tv, input())
+        assertEquals(
+            listOf(CastAsk("m1", null, fresh = false, byViewer = true), CastAsk("m1", null, fresh = true, byViewer = true, again = true)),
+            asks,
+        )
+
+        asks.clear()
+        tv.status = null
+        tv.answers += CastAnswer.Failed(CastErrorReport(detailedCode = 315))
+        loader.load(tv, input())
+        assertEquals(
+            listOf(CastAsk("m1", null, fresh = false, byViewer = true), CastAsk("m1", null, fresh = false, byViewer = true, again = true)),
             asks,
         )
     }

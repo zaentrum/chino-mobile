@@ -453,6 +453,45 @@ class CastPlayTest {
         assertEquals(1, calls.count { it.startsWith("open") && "from" !in it })
     }
 
+    /** The TV's first link is turned down: the session asked for in its place
+     *  takes the other device's title over just the same. */
+    @Test
+    fun aStartWhoseLinkIsRefusedStillTakesTheOtherOver() = runTest {
+        val cast = cast()
+        cast.opensNext(from = "old", takesOver = false)
+        cast.pass(viewer(), "TV")
+        assertEquals("pass-2", cast.pass(viewer(fresh = true).copy(again = true), "TV")?.token)
+        runCurrent()
+        assertEquals(2, calls.count { it == "open m1 on TV from old" }, "$calls")
+        assertTrue(cast.session.value!!.takes)
+
+        // Asked for once more by the phone itself, too.
+        cast.pass(byItself(fresh = true), "TV")
+        assertEquals(3, calls.count { it == "open m1 on TV from old" }, "$calls")
+        assertEquals(3, calls.count { it.startsWith("open") }, "$calls")
+    }
+
+    @Test
+    fun aStartTheTvIsGivenOnceMoreGoesOnInItsSession() = runTest {
+        val cast = cast()
+        cast.opensNext(from = "old", takesOver = false)
+        cast.pass(viewer(), "TV")
+        assertEquals("pass-1", cast.pass(viewer().copy(again = true), "TV")?.token)
+        assertEquals(1, calls.count { it.startsWith("open") }, "$calls")
+    }
+
+    /** Nothing says any more what the other device plays: the start fails, and
+     *  it plays on there. */
+    @Test
+    fun aStartThatCantTakeOverAnyMoreLoadsNothing() = runTest {
+        val cast = cast()
+        cast.opensNext(from = "old", takesOver = false)
+        cast.pass(viewer(), "TV")
+        openRefused = ApiStatusException(410, "/api/v1/play/sessions", "session_ended", body = """{"error":"session_ended","by":"viewer"}""")
+        assertFailsWith<CastGivenUp> { cast.pass(viewer(fresh = true).copy(again = true), "TV") }
+        assertTrue(cast.session.value!!.cannotTake)
+    }
+
     @Test
     fun takenOverByAnotherDeviceNothingIsOpenedAnewForTheCast() = runTest {
         val cast = cast()
