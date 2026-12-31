@@ -444,7 +444,8 @@ internal data class Mark(val from: Float, val to: Float, val color: Color)
  *  where it is ([onDrag]) and, as it lifts, where it was let go and where it
  *  began ([onEnd]; `to` null where the gesture was taken over). One that goes
  *  down the page before it goes along the bar is the page's. A gesture ends
- *  with its [gesture]: another one takes over. */
+ *  with its [gesture]: another one takes over. It runs from left to right in
+ *  every language, drawn and touched: a title's time and a volume alike. */
 @Composable
 internal fun Slide(
     fraction: Float?,
@@ -502,19 +503,16 @@ internal fun Slide(
                 val line = track.toPx()
                 val top = (size.height - line) / 2
                 val span = size.width - 2 * half
-                val right = layoutDirection == LayoutDirection.Rtl
-                // A part from [from] to [to] of the line, from its start.
+                // A part from [from] to [to] of the line, from its left end.
                 fun part(from: Float, to: Float, color: Color) {
                     val width = (to - from).coerceAtLeast(0f) * span
-                    val left = if (right) size.width - half - from * span - width else half + from * span
-                    drawRect(color, topLeft = Offset(left, top), size = Size(width, line))
+                    drawRect(color, topLeft = Offset(half + from * span, top), size = Size(width, line))
                 }
                 part(0f, 1f, ChinoBorder2)
                 fraction?.let { part(0f, it.coerceIn(0f, 1f), ChinoCloudBlue) }
                 marks.forEach { part(it.from.coerceIn(0f, 1f), it.to.coerceIn(0f, 1f), it.color.copy(alpha = 0.85f)) }
                 if (thumb > 0.dp && fraction != null) {
-                    val x = fraction.coerceIn(0f, 1f) * span
-                    val left = if (right) size.width - x - thumb.toPx() else x
+                    val left = fraction.coerceIn(0f, 1f) * span
                     drawRect(ChinoFg, topLeft = Offset(left, (size.height - thumb.toPx()) / 2), size = Size(thumb.toPx(), thumb.toPx()))
                 }
             },

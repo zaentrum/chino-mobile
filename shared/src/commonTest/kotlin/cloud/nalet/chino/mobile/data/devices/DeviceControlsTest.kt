@@ -151,6 +151,23 @@ class DeviceControlsTest {
         assertTrue(app.closed)
     }
 
+    /** One TV in the list of both accounts: what the first asked of it is
+     *  neither shown nor waited for under the second. */
+    @Test
+    fun anAskOfTheAccountBeforeHoldsNothingBackForTheNext() = controls { app ->
+        app.server.silentAsk()
+        app.bar.press(app.bar.state.value.bar!!)
+        runCurrent()
+        app.phone.open("ben")
+        app.phone.last.hello(tv())
+        runCurrent()
+        assertFalse(app.bar.state.value.pressing)
+        app.server.asked = { respondJson(DONE) }
+        app.bar.press(app.bar.state.value.bar!!)
+        runCurrent()
+        assertEquals(listOf("pause", "pause"), app.asked)
+    }
+
     // ---- one queue, over the bar and the controls ------------------------
 
     @Test
@@ -369,6 +386,21 @@ class DeviceControlsTest {
         assertFalse(view.devicesOff)
         app.ask(view.toggle())
         assertEquals(emptyList(), app.asked)
+    }
+
+    @Test
+    fun whatWaitedIsNotAskedOnceTheDeviceIsConnectedAgain() = controls { app ->
+        app.server.asked = {
+            delay(1_000)
+            respondJson(DONE)
+        }
+        app.ask(app.view().forward())
+        app.ask(app.view().forward())
+        says(app, tv(connected = false))
+        app.pass(1_000)
+        says(app, tv())
+        app.pass(5_000)
+        assertEquals(listOf("forward"), app.asked)
     }
 
     @Test

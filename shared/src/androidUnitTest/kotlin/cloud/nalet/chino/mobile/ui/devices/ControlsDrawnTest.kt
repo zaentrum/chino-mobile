@@ -1,8 +1,11 @@
 package cloud.nalet.chino.mobile.ui.devices
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -26,6 +29,8 @@ import cloud.nalet.chino.mobile.data.devices.TV
 import cloud.nalet.chino.mobile.data.devices.deviceData
 import cloud.nalet.chino.mobile.data.devices.playingData
 import cloud.nalet.chino.mobile.drawnActivityRule
+import cloud.nalet.chino.mobile.ui.theme.ChinoBorder2
+import cloud.nalet.chino.mobile.ui.theme.ChinoCloudBlue
 import cloud.nalet.chino.mobile.waitUntilIdle
 import okhttp3.mockwebserver.MockResponse
 import org.junit.After
@@ -213,6 +218,40 @@ class ControlsDrawnTest {
         press("stop", "\"do\":\"stop\"")
         press("pause", "\"do\":\"pause\"")
         assertTrue(served.asks.all { it.startsWith("/api/v1/me/devices/$TV/ask ") }, served.asks.toString())
+    }
+
+    /** The level as it is drawn and touched: filled from its left end to the
+     *  TV's 80 %, and a finger asks for what lies under it. */
+    private fun theLevelRunsFromLeftToRight() {
+        val c = controls()
+        val level = compose.onNodeWithTag(LEVEL_TAG).fetchSemanticsNode().boundsInWindow
+        val root = compose.activity.window.decorView
+        val picture = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+        compose.runOnUiThread { root.draw(Canvas(picture)) }
+        fun drawnAt(share: Float) = picture.getPixel((level.left + level.width * share).toInt(), level.center.y.toInt())
+        for (share in listOf(0.05f, 0.5f, 0.75f)) {
+            assertEquals(ChinoCloudBlue.toArgb(), drawnAt(share), "filled at $share")
+        }
+        assertEquals(ChinoBorder2.toArgb(), drawnAt(0.95f), "empty at its right end")
+
+        compose.onNodeWithTag(LEVEL_TAG).performTouchInput {
+            down(Offset(width * 0.25f, centerY))
+            up()
+        }
+        compose.waitUntilIdle(20_000) { asked("volume") && c.deviceBar.controls.value?.pending == null }
+        val to = Regex("\"level\":(\\d+)").find(served.asks.single())!!.groupValues[1].toInt()
+        assertTrue(to in 23..27, "$to")
+    }
+
+    @Test
+    fun theVolumeRunsFromLeftToRightAsItIsDrawnAndTouched() {
+        theLevelRunsFromLeftToRight()
+    }
+
+    @Test
+    fun inALayoutFromRightToLeftTheVolumeStillRunsFromLeftToRight() {
+        served.rightToLeft = true
+        theLevelRunsFromLeftToRight()
     }
 
     private fun seekBar() = compose.onNodeWithTag(SEEK_TAG)
