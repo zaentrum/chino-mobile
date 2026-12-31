@@ -55,6 +55,9 @@ data class ServerFeatures(
      *  without it the app connects to nothing, and shows no bar, list or
      *  switch of it. Off where the server doesn't say. */
     val devices: Boolean = false,
+    /** A title can be started on another of the person's devices, and moved
+     *  there (change 14.C24). Off where the server doesn't say. */
+    @SerialName("device_moves") val deviceMoves: Boolean = false,
 )
 
 @Serializable

@@ -10,6 +10,8 @@ import cloud.nalet.chino.mobile.data.model.ViewingsPage
 import cloud.nalet.chino.mobile.data.play.OpenPlaySession
 import cloud.nalet.chino.mobile.data.play.OpenedPlaySession
 import cloud.nalet.chino.mobile.data.play.PlayBeat
+import cloud.nalet.chino.mobile.data.play.TakePlaySession
+import cloud.nalet.chino.mobile.data.play.TookPlaySession
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.timeout
@@ -343,6 +345,16 @@ class ChinoApi(private val http: HttpClient) {
     suspend fun endPlaySession(id: String, bearer: String? = null) {
         http.delete("v1/play/sessions/$id") { bearer?.let { asAccount(it) } }
     }
+
+    /** POST /v1/play/sessions/{old}/take: [session], opened to do so, takes
+     *  [old] over. The server asks the device that plays it first, so the
+     *  answer may take seconds. */
+    suspend fun takePlaySession(old: String, session: String, bearer: String? = null): TookPlaySession =
+        http.post("v1/play/sessions/$old/take") {
+            contentType(ContentType.Application.Json)
+            setBody(TakePlaySession(session))
+            bearer?.let { asAccount(it) }
+        }.body()
 
     /** Returns `{ position_sec }`, 0 if never watched. */
     suspend fun getProgress(id: String): ProgressResponse =
@@ -1079,6 +1091,9 @@ data class ProgressBody(
      *  it was played, as the phone sends it. chino-api writes it only over
      *  an older one. Left out for a position played now. */
     @SerialName("played_ms_ago") val playedMsAgo: Long? = null,
+    /** The play session it was played in: the server writes no place of one
+     *  another device took over (410, moved). */
+    val session: String? = null,
 )
 
 /** POST /v1/me/available's body and answer: `{"ids": [...]}`; an answer

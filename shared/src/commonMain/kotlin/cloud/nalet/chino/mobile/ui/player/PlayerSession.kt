@@ -71,14 +71,19 @@ internal class PlayerSession(
      *  told of the title; else a new one. One lost and asked for again is kept
      *  for its own title alone: another title is opened, and the limit asked
      *  about. */
-    fun of(itemId: String, extraId: String?): PlaySession {
+    fun of(
+        itemId: String,
+        extraId: String?,
+        /** Opens it otherwise than [open]: to take another device's over. */
+        opens: (hidden: Boolean) -> PlaySession = { open(itemId, extraId, it) },
+    ): PlaySession {
         val held = _session.value
         if (held != null && held.lasts(itemId, extraId)) {
             held.show(itemId, extraId)
             return held
         }
         held?.close()
-        return open(itemId, extraId, away).also { _session.value = it }
+        return opens(away).also { _session.value = it }
     }
 
     private fun PlaySession.lasts(itemId: String, extraId: String?): Boolean =
@@ -94,6 +99,11 @@ internal class PlayerSession(
     /** The player is left, goes to a TV or plays from the phone: ends the
      *  session. The job is done once the server was told; null with none. */
     fun end(): Job? = _session.getAndUpdate { null }?.close()?.also { ending = it }
+
+    /** Another device takes it over: let go of, for the server to end. */
+    fun letGo() {
+        _session.getAndUpdate { null }?.drop()
+    }
 
     /** The app left the front, or is back ([PlaySession.away]). */
     fun away(isAway: Boolean) {
