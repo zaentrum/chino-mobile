@@ -237,6 +237,27 @@ class DeviceStartTest {
         }
     }
 
+    /** Still loading it says no place, and saves none. */
+    @Test
+    fun aTitleThatWasStillLoadingIsBackUnlessItWasStopped() = stage { _ ->
+        for ((why, stops) in listOf(null to false, null to true, "session_ended" to false)) {
+            val stage = Stage(this)
+            val here = PhonePlayer(stage, "item-9")
+            here.knowsPlace = false
+            here.why = why
+            stage.show(here)
+            stage.loadsInMs = null
+            val start = stage.start()
+            stage.pass(500)
+            assertEquals("item-1", stage.top.itemId)
+            if (stops) stage.ask("stop")
+            assertEquals(notNow, stage.outcome(start))
+            val back = if (why == null && !stops) listOf("item-9") else emptyList()
+            assertEquals(back, stage.screens.map { it.itemId }, "$why $stops")
+            assertEquals(emptyList(), stage.server.saves)
+        }
+    }
+
     @Test
     fun aPausedTitleHereIsBackPaused() = stage { stage ->
         stage.show(PhonePlayer(stage, "item-9", atMs = 50_000, plays = false))

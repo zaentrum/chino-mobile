@@ -41,6 +41,9 @@ expect class PlayerScreen(
      *  system restores without its order closes, and starts nothing. */
     internal var ordered: Boolean
 
+    /** The same title once more, opened as this one was. */
+    internal fun anew(): PlayerScreen
+
     /** The player, each platform's ([Screen.Content]): declared here, as a
      *  class that is not abstract has to - Kotlin's common metadata compile
      *  refuses an expect Screen without it. */

@@ -72,7 +72,7 @@ private fun playerAt(itemId: String, extraId: String?, positionSec: Int?, openin
  *  of the one that is there, and where nothing comes of it that one is there
  *  again. No screen but the ordered player is ever taken away. */
 internal class NavigatorStartPages(private val navigator: Navigator) : StartPages {
-    override fun open(order: StartOrder, stands: Stands?): (() -> Unit)? {
+    override fun open(order: StartOrder, stands: Stands?, ended: Boolean): (() -> Unit)? {
         val top = navigator.lastItem
         if (top is AuthScreen || top is AccountPickerScreen || top is AddServerScreen) return null
         val left = top as? PlayerScreen
@@ -81,13 +81,15 @@ internal class NavigatorStartPages(private val navigator: Navigator) : StartPage
         if (left != null) navigator.replace(player) else navigator.push(player)
         return {
             if (navigator.lastItem === player) {
-                val again = stands?.takeIf { left != null && !order.stopped }
-                if (again != null) {
-                    val sec = (again.positionMs / 1000).toInt()
-                    val here = left?.opening?.playsHere == true
-                    navigator.replace(playerAt(again.itemId, again.extraId, sec, PlayerOpening(again = again, playsHere = here)))
-                } else {
+                if (left == null || ended || order.stopped) {
                     navigator.pop()
+                } else {
+                    val here = left.opening?.playsHere == true
+                    // One that was still loading had no place yet: it is
+                    // opened as it was.
+                    val former = stands?.let { playerAt(it.itemId, it.extraId, (it.positionMs / 1000).toInt(), PlayerOpening(again = it, playsHere = here)) }
+                        ?: left.anew().also { it.opening = PlayerOpening(again = left.opening?.again, playsHere = here) }
+                    navigator.replace(former)
                 }
             }
         }

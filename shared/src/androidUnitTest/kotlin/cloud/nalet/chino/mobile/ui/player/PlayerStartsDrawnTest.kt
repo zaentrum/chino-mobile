@@ -118,6 +118,7 @@ class PlayerStartsDrawnTest {
                     route.endsWith("/progress") -> json("""{"position_sec":600}""")
                     route == "/api/v1/items/$item" && (item == "one" || item == "two") ->
                         json("""{"id":"$item","title":"Harbour Lights","type":"movie","duration_ms":7200000}""")
+                    item == "slow" -> MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)
                     route.endsWith("/play/master.m3u8") -> playlist("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,CODECS=\"avc1.640028\"\nv0/index.m3u8\n")
                     route.endsWith("/index.m3u8") -> playlist(
                         "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:3600\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MAP:URI=\"init.mp4\"\n" +
@@ -288,6 +289,39 @@ class PlayerStartsDrawnTest {
         assertEquals(600_000, (nav.lastItem as PlayerScreen).opening?.again?.positionMs)
         assertEquals(0, asked.count { it.endsWith("/take") })
         assertEquals(emptyList(), places.filter { it.startsWith("two") })
+    }
+
+    @Test
+    fun aPlayerThatWasStillLoadingIsOpenedAgainAsItWas() {
+        openApp()
+        compose.runOnUiThread { nav.push(PlayerScreen(itemId = "slow", resumeSec = 90).also { it.opening = PlayerOpening(playsHere = true) }) }
+        waitFor("began to load") { asked.any { "/items/slow" in it } }
+        val before = nav.lastItem
+        val start = asks("start", "two", session = "old")
+        waitFor("opened to take over") { opened.any { "\"from\":\"old\"" in it } }
+        val looks = asked.count { "/items/slow" in it }
+        compose.runOnUiThread { container.askedPlayers.putAway() }
+        assertEquals(DeviceAnswer.notNow, answer("answered", start))
+        waitFor("loaded the first title again") { asked.count { "/items/slow" in it } > looks }
+        assertEquals(2, nav.items.size)
+        assertNotSame(before, nav.lastItem)
+        val opening = checkNotNull((nav.lastItem as PlayerScreen).opening)
+        assertTrue(opening.playsHere && opening.order == null && opening.again == null)
+        assertEquals(emptyList(), places)
+    }
+
+    /** Someone stopped its stream: a start that came to nothing is no reason
+     *  to play it again. */
+    @Test
+    fun aPlayerWhoseStreamWasStoppedIsNotOpenedAgain() {
+        beat = { json("""{"error":"session_ended","by":"admin"}""", 410) }
+        openApp()
+        compose.runOnUiThread { nav.push(PlayerScreen(itemId = "one")) }
+        waitFor("was stopped") { answer("answered", asks("pause", "one")) == DeviceAnswer.refused("session_ended") }
+        opening = { json("""{"error":"too_many_streams","maxStreams":1,"sessions":[]}""", 409) }
+        assertEquals(DeviceAnswer.refused("too_many_streams"), answer("answered", asks("start", "two")))
+        waitFor("was gone") { nav.items.size == 1 }
+        assertEquals(2, opened.size)
     }
 
     @Test

@@ -254,6 +254,8 @@ actual class PlayerScreen actual constructor(
 
     internal actual var ordered: Boolean = false
 
+    internal actual fun anew() = PlayerScreen(itemId, fromStart, resumeSec, extraId)
+
     @Composable
     actual override fun Content() {
         val container = LocalAppContainer.current

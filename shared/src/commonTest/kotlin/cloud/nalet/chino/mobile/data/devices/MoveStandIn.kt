@@ -246,7 +246,7 @@ internal class Stage(val test: TestScope) {
 
     init {
         players.pages = object : StartPages {
-            override fun open(order: StartOrder, stands: Stands?): (() -> Unit)? {
+            override fun open(order: StartOrder, stands: Stands?, ended: Boolean): (() -> Unit)? {
                 val left = screens.removeLastOrNull()
                 left?.let(::put)
                 val player = PhonePlayer(this@Stage, order.wish.itemId, order.wish.extraId, order, loadsInMs, atMs = 300_000)
@@ -256,8 +256,11 @@ internal class Stage(val test: TestScope) {
                 return {
                     if (screens.lastOrNull() === player) {
                         close(player)
-                        if (left != null && stands != null && !order.stopped) {
-                            show(PhonePlayer(this@Stage, stands.itemId, stands.extraId, atMs = stands.positionMs, plays = !stands.paused))
+                        if (left != null && !order.stopped && !ended) {
+                            show(
+                                stands?.let { PhonePlayer(this@Stage, it.itemId, it.extraId, atMs = it.positionMs, plays = !it.paused) }
+                                    ?: PhonePlayer(this@Stage, left.itemId, left.extraId),
+                            )
                         }
                     }
                 }
