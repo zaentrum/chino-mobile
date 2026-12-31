@@ -7,6 +7,7 @@ import cloud.nalet.chino.mobile.data.play.OpenedPlaySession
 import cloud.nalet.chino.mobile.data.play.TookPlaySession
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -487,6 +488,22 @@ class DeviceStartTest {
         sleptMs = 16_000
         assertEquals(false, order.inTime())
         order.stop()
+    }
+
+    @Test
+    fun nothingPlaysAfterASleepPastTheEnd() = stage { stage ->
+        // The phone slept while the title loaded: the order's own timer is
+        // behind, and nobody waits for the title any more.
+        var sleptMs = 0L
+        val order = StartOrder(StartWish("item-1"), null, 20_000, { stage.server.now() + sleptMs }, backgroundScope)
+        val player = PhonePlayer(stage, "item-1", order = order)
+        backgroundScope.launch { carryOut(order, player) { null } }
+        stage.pass(500)
+        sleptMs = 16_000
+        stage.pass(1_000)
+        assertEquals(notNow, order.over)
+        assertEquals(false, player.plays)
+        assertEquals(emptyList(), stage.server.saves)
     }
 
     @Test
