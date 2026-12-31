@@ -135,6 +135,9 @@ import cloud.nalet.chino.mobile.cast.CastFailureStrip
 import cloud.nalet.chino.mobile.cast.CastHandoff
 import cloud.nalet.chino.mobile.cast.CastLoadResult
 import cloud.nalet.chino.mobile.data.devices.AskedBy
+import cloud.nalet.chino.mobile.data.downloads.DeviceKind
+import cloud.nalet.chino.mobile.data.play.PLAY_OPEN_LIMIT_MS
+import cloud.nalet.chino.mobile.ui.downloads.LocalDeviceKind
 import cloud.nalet.chino.mobile.data.devices.AskedControls
 import cloud.nalet.chino.mobile.data.devices.AskedPlayer
 import cloud.nalet.chino.mobile.data.devices.SAVE_WAIT_MS
@@ -180,6 +183,7 @@ import com.composables.icons.lucide.Info
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Maximize
 import com.composables.icons.lucide.Minimize
+import com.composables.icons.lucide.MonitorSmartphone
 import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.RotateCcw
@@ -796,6 +800,40 @@ actual class PlayerScreen actual constructor(
             play.letGo()
             closeByItself()
         }
+        // The title moves to another device from here. A download has no
+        // session to take over: one is opened at the press, and ends again
+        // where nothing came of it.
+        val left = remember { booleanArrayOf(false) }
+        DisposableEffect(left) { onDispose { left[0] = true } }
+        val forMove = remember { arrayOfNulls<PlaySession>(1) }
+        val devices = playerDevices(
+            itemId = itemId,
+            extraId = extraId,
+            title = { surface.leaving() },
+            session = session@{
+                val now = play.session.value
+                if (now != null || ready?.local == null) return@session (now?.state?.value as? SessionState.Open)?.id
+                val opened = container.playSessions.play(itemId, extraId, takesOver = true)
+                val state = withTimeoutOrNull(PLAY_OPEN_LIMIT_MS) { opened.settled() } as? SessionState.Open
+                if (state == null || left[0] || play.session.value != null) {
+                    opened.close()
+                    return@session null
+                }
+                forMove[0] = opened
+                play.of(itemId, extraId) { opened }
+                state.id
+            },
+            movedNot = {
+                forMove[0]?.let { if (play.session.value === it) play.end() }
+                forMove[0] = null
+            },
+            moved = {
+                surface.giveUp()
+                play.letGo()
+                closeByItself()
+            },
+            quiet = { order != null && order.over?.done != true },
+        )
         DisposableEffect(asked) {
             val leave = container.askedPlayers.register(asked)
             onDispose { leave() }
@@ -902,6 +940,7 @@ actual class PlayerScreen actual constructor(
                 openedFor = openedFor,
                 stand = stand,
                 asked = surface,
+                devices = devices,
                 fromDevice = fromDevice,
                 // In the background the screen doesn't change: no other title
                 // can be opened there.
@@ -1490,6 +1529,9 @@ private class AskedSurface {
 
     /** Pauses for good: another device plays it on, and saves its places. */
     var giveUp: () -> Unit = {}
+
+    /** The title as it stands, for a move to another device. */
+    var leaving: () -> LeavingTitle? = { null }
 }
 
 @Composable
@@ -1510,6 +1552,8 @@ private fun PlaybackSurface(
     stand: PlayerStandHold,
     /** Where its controls are put for another device's asks. */
     asked: AskedSurface,
+    /** The person's other devices, where the title can go to one. */
+    devices: PlayerDevices,
     /** Who asked for what it shows, for as long as the controls show. */
     fromDevice: MutableState<AskedBy?>,
     /** Whether another title can be opened now. */
@@ -2254,12 +2298,12 @@ private fun PlaybackSurface(
     val screenReaderOnControls = screenReaderFocus != ScreenReaderFocus.None
     // Playing, for the controls: also while a double tap's seek settles.
     val playingForControls = isPlaying || skipSettling
-    LaunchedEffect(lastInteraction, playingForControls, scrubbing, volumeDragging, openPopover, screenReaderOnControls) {
+    LaunchedEffect(lastInteraction, playingForControls, scrubbing, volumeDragging, openPopover, screenReaderOnControls, devices.shown.holdsControls) {
         chromeVisible = true
         val grace = controlsHideAfterMs(
             playing = playingForControls,
             dragging = scrubbing || volumeDragging,
-            menuOpen = openPopover != OpenPopover.NONE,
+            menuOpen = openPopover != OpenPopover.NONE || devices.shown.holdsControls,
             screenReaderOnThem = screenReaderOnControls,
         ) ?: return@LaunchedEffect
         delay(grace)
@@ -2604,6 +2648,18 @@ private fun PlaybackSurface(
             givenUp[0] = true
             player.pause()
         }
+        asked.leaving = {
+            LeavingTitle(
+                itemId = itemId,
+                extraId = state.extraId,
+                title = state.title,
+                positionMs = player.currentPosition.coerceAtLeast(0L),
+                durationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: state.info?.durationMs,
+                paused = !player.playWhenReady || player.playbackState == Player.STATE_ENDED,
+                audio = audioTracks.firstOrNull { it.selected }?.let { audioName(it) },
+                subtitle = subtitleShown(),
+            )
+        }
         onDispose {
             asked.controls = null
             asked.halt = {}
@@ -2611,6 +2667,7 @@ private fun PlaybackSurface(
             asked.loaded = { false }
             asked.save = { null }
             asked.giveUp = {}
+            asked.leaving = { null }
             onPlays(false)
         }
     }
@@ -2639,7 +2696,7 @@ private fun PlaybackSurface(
                     offered = doubleTapOffered(
                         oneFingerAlone = oneFinger,
                         screenReaderOn = accessibility?.isTouchExplorationEnabled == true,
-                        menuOpen = openPopover != OpenPopover.NONE && openPopover != OpenPopover.VOLUME,
+                        menuOpen = openPopover != OpenPopover.NONE && openPopover != OpenPopover.VOLUME || devices.shown.listOpen,
                         cardShown = state.nextEpisodeId != null && (activePreviewSegment != null || autoNextSec != null),
                     ),
                     onSingleTap = wakeControls,
@@ -2763,7 +2820,13 @@ private fun PlaybackSurface(
         )
         // A double tap's mark, in the middle of the half that was tapped.
         SkipMarkOverlay(mark = pictureTaps.mark)
-        AnimatedVisibility(visible = chromeVisible, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(
+            visible = chromeVisible,
+            // Under the list of devices a screen reader reads nothing.
+            modifier = if (devices.shown.listOpen) Modifier.clearAndSetSemantics {} else Modifier,
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
             Chrome(
                 state = state,
                 // The scrub pictures are asked for by their own addresses:
@@ -2889,6 +2952,12 @@ private fun PlaybackSurface(
                     }
                 },
                 from = fromDevice.value,
+                devices = devices.shown,
+                onDevices = {
+                    openPopover = OpenPopover.NONE
+                    devices.open()
+                    personActed()
+                },
                 onBack = onBack,
                 onHome = onHome,
                 onControlsTop = { top -> subtitleClearancePx = subtitles[0]?.clearance(top) ?: 0f },
@@ -2984,6 +3053,7 @@ private fun PlaybackSurface(
                 )
             }
         }
+        PlayerDevicesList(devices)
     }
 }
 
@@ -3157,6 +3227,8 @@ private fun Chrome(
     onNextEpisode: (() -> Unit)?,
     /** Who asked for what is on the screen, another device of the account's. */
     from: AskedBy?,
+    devices: DevicesShown,
+    onDevices: () -> Unit,
     onBack: () -> Unit,
     onHome: () -> Unit,
     /** Where the controls start, in window pixels, each time they are laid
@@ -3175,12 +3247,17 @@ private fun Chrome(
     // The top bar and the bottom strip each take theirs (ownTaps); between
     // the two the picture's taps are the picture's, while the controls show
     // too.
+    // devices: at the top right of a phone's, before playback info on a
+    // tablet.
+    val devicesBelow = LocalDeviceKind.current == DeviceKind.Tablet
     Box(modifier = Modifier.fillMaxSize()) {
         TopBar(
             title = state.title,
             onBack = onBack,
             onHome = onHome,
             from = from,
+            moving = devices.line,
+            onDevices = onDevices.takeIf { devices.offered && !devicesBelow },
         )
         Box(
             modifier = Modifier
@@ -3328,6 +3405,7 @@ private fun Chrome(
                     onToggleFullscreen = onToggleFullscreen,
                     onPrevEpisode = onPrevEpisode,
                     onNextEpisode = onNextEpisode,
+                    onDevices = onDevices.takeIf { devices.offered && devicesBelow },
                 )
             }
         }
@@ -3351,7 +3429,16 @@ private fun Chrome(
 }
 
 @Composable
-private fun TopBar(title: String, onBack: () -> Unit, onHome: () -> Unit, from: AskedBy? = null) {
+private fun TopBar(
+    title: String,
+    onBack: () -> Unit,
+    onHome: () -> Unit,
+    from: AskedBy? = null,
+    /** "loading on Living Room TV", while the title moves there. */
+    moving: String? = null,
+    /** Opens the list of devices; null: no button. */
+    onDevices: (() -> Unit)? = null,
+) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth().ownTaps()) {
         val barWidth = maxWidth
         Box(
@@ -3398,17 +3485,20 @@ private fun TopBar(title: String, onBack: () -> Unit, onHome: () -> Unit, from: 
             // info dialog (Info button).
             // Who asked, at the title's right or under it (14.C15).
             TitleAndFrom(barWidth, from) { place ->
-                Text(
-                    text = title,
-                    color = Color.White,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = ChinoHeading,
-                    modifier = place,
-                )
+                OverLine(moving, place) { inPlace ->
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = ChinoHeading,
+                        modifier = inPlace,
+                    )
+                }
             }
+            onDevices?.let { ChromeButton(icon = Lucide.MonitorSmartphone, onClick = it, name = PlayerButtons.devices) }
             // The Cast button, on the right: Google's icon in the chrome's
             // circle, there while a device is on the network.
             CastButton(
@@ -3827,6 +3917,8 @@ internal fun BottomControls(
     onToggleFullscreen: () -> Unit,
     onPrevEpisode: (() -> Unit)?,
     onNextEpisode: (() -> Unit)?,
+    /** Opens the list of devices, on a tablet; null: no button. */
+    onDevices: (() -> Unit)? = null,
 ) {
     Box(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -3941,6 +4033,7 @@ internal fun BottomControls(
                     variant = ChromeBtnVariant.Neutral,
                 )
             }
+            onDevices?.let { ChromeButton(icon = Lucide.MonitorSmartphone, onClick = it, name = PlayerButtons.devices) }
             // Info button — the dialog itself is rendered at the Chrome
             // root (above the bottom strip) so it can fill the screen
             // and stack above everything else. No popover anchored here.

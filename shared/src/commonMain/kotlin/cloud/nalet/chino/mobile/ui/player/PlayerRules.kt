@@ -162,6 +162,7 @@ data class PlayerButtonName(val name: String, val state: String? = null)
 object PlayerButtons {
     val back = PlayerButtonName("back")
     val home = PlayerButtonName("home")
+    val devices = PlayerButtonName("devices")
 
     /** What pressing it does: "pause" while it plays, "play" while it doesn't. */
     fun playPause(playing: Boolean) = PlayerButtonName(if (playing) "pause" else "play")

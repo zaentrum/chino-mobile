@@ -306,6 +306,20 @@ actual class PlayerScreen actual constructor(
             play.letGo()
             closeByItself()
         }
+        // The title moves to another device from here.
+        val devices = playerDevices(
+            itemId = itemId,
+            extraId = extraId,
+            title = { surface.leaving() },
+            session = { (play.session.value?.state?.value as? SessionState.Open)?.id },
+            movedNot = {},
+            moved = {
+                surface.giveUp()
+                play.letGo()
+                closeByItself()
+            },
+            quiet = { order != null && order.over?.done != true },
+        )
         DisposableEffect(asked) {
             val leave = container.askedPlayers.register(asked)
             onDispose { leave() }
@@ -337,6 +351,7 @@ actual class PlayerScreen actual constructor(
                 held = { opening?.held == true },
                 openedFor = openedFor,
                 asked = surface,
+                devices = devices,
                 fromDevice = fromDevice,
                 onPlays = { container.askedPlayers.says(asked, it) },
                 onBack = close,
@@ -568,6 +583,9 @@ private class AskedSurface {
 
     /** Pauses for good: another device plays it on, and saves its places. */
     var giveUp: () -> Unit = {}
+
+    /** The title as it stands, for a move to another device. */
+    var leaving: () -> LeavingTitle? = { null }
 }
 
 @OptIn(ExperimentalForeignApi::class)
@@ -581,6 +599,8 @@ private fun IosPlaybackSurface(
     /** The account the player opened for ([IosPlaybackController]). */
     openedFor: String?,
     asked: AskedSurface,
+    /** The person's other devices, where the title can go to one. */
+    devices: PlayerDevices,
     /** Who asked for what it shows, for as long as the controls show. */
     fromDevice: MutableState<AskedBy?>,
     /** Whether it plays, as often as it looks. */
@@ -667,9 +687,9 @@ private fun IosPlaybackSurface(
     var lastInteraction by remember { mutableStateOf(currentTimeMillis()) }
     val noteInteraction: () -> Unit = { lastInteraction = currentTimeMillis() }
     val playing = c.isPlaying
-    LaunchedEffect(lastInteraction, playing, scrubbing, volumeDragging, openPopover) {
+    LaunchedEffect(lastInteraction, playing, scrubbing, volumeDragging, openPopover, devices.shown.holdsControls) {
         chromeVisible = true
-        if (scrubbing || volumeDragging || openPopover != OpenPopover.NONE) return@LaunchedEffect
+        if (scrubbing || volumeDragging || openPopover != OpenPopover.NONE || devices.shown.holdsControls) return@LaunchedEffect
         delay(if (playing) 4_000L else 8_000L)
         chromeVisible = false
         // Who asked is said for as long as the controls show.
@@ -734,8 +754,8 @@ private fun IosPlaybackSurface(
     // title's link, in place of the panel (and without a report).
     LaunchedEffect(failure) { if (failure?.notFound == true && state.extra != null) onExtraMissing() }
     // The native AirPlay button follows the chrome's fade; it hides under the
-    // info dialog (which Compose draws, so below it).
-    val chromeAlpha by animateFloatAsState(if (chromeVisible && failure == null && openPopover != OpenPopover.INFO) 1f else 0f)
+    // info dialog and the list of devices (which Compose draws, so below it).
+    val chromeAlpha by animateFloatAsState(if (chromeVisible && failure == null && openPopover != OpenPopover.INFO && !devices.shown.listOpen) 1f else 0f)
 
     // What another device asks, done by the same functions as the buttons.
     val controls = remember(c) {
@@ -806,6 +826,7 @@ private fun IosPlaybackSurface(
         asked.loaded = { c.started && !c.snapshot.waiting }
         asked.save = { ms -> if (state.mode.progress && state.writable) c.savePlace((ms / 1000).toInt()) else null }
         asked.giveUp = { c.giveAway() }
+        asked.leaving = { c.leaving() }
     }
     DisposableEffect(asked) {
         onDispose {
@@ -818,6 +839,7 @@ private fun IosPlaybackSurface(
             asked.loaded = { false }
             asked.save = { null }
             asked.giveUp = {}
+            asked.leaving = { null }
         }
     }
 
@@ -895,7 +917,13 @@ private fun IosPlaybackSurface(
             fromDevice.value = null
             noteInteraction()
         }
-        AnimatedVisibility(visible = chromeVisible && failure == null, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(
+            visible = chromeVisible && failure == null,
+            // Under the list of devices a screen reader reads nothing.
+            modifier = if (devices.shown.listOpen) Modifier.clearAndSetSemantics {} else Modifier,
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
             PlayerChrome(
                 m = ChromeModel(
                     title = state.title,
@@ -925,10 +953,16 @@ private fun IosPlaybackSurface(
                     info = state.info,
                     chromeAlpha = chromeAlpha,
                     from = fromDevice.value,
+                    devices = devices.shown,
                 ),
                 a = ChromeActions(
                     onBack = onBack,
                     onHome = onHome,
+                    onDevices = {
+                        openPopover = OpenPopover.NONE
+                        devices.open()
+                        personActed()
+                    },
                     onPlayPause = {
                         c.togglePlayPause()
                         personActed()
@@ -1007,6 +1041,8 @@ private fun IosPlaybackSurface(
                 ),
             )
         }
+
+        PlayerDevicesList(devices)
 
         // An extra's missing master is "Trailer not available" (above),
         // not this panel.

@@ -44,6 +44,21 @@ import cloud.nalet.chino.mobile.drawnActivityRule
 import cloud.nalet.chino.mobile.sinceBootMillis
 import cloud.nalet.chino.mobile.ui.theme.ChinoTheme
 import cloud.nalet.chino.mobile.ui.zap.ZapSection
+import cloud.nalet.chino.mobile.data.devices.TV
+import cloud.nalet.chino.mobile.data.devices.deviceData
+import cloud.nalet.chino.mobile.data.devices.helloData
+import cloud.nalet.chino.mobile.data.devices.playingData
+import cloud.nalet.chino.mobile.data.devices.rowMeans
+import cloud.nalet.chino.mobile.ui.devices.DevicesConnection
+import cloud.nalet.chino.mobile.ui.downloads.ProvideDeviceKind
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.performClick
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.test.assertNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -93,6 +108,18 @@ class PlayerStartsDrawnTest {
 
     @Volatile private var beat: () -> MockResponse = { MockResponse().setResponseCode(204) }
 
+    /** The account's other devices; null: the test doesn't look at them. */
+    @Volatile private var household: List<String>? = null
+
+    /** The bodies of what was asked of them; each is answered once [askHeld]
+     *  opens. */
+    private val moved = CopyOnWriteArrayList<String>()
+    private val askHeld = CountDownLatch(1)
+    @Volatile private var askAnswer: () -> MockResponse = { MockResponse().setBody("{}") }
+
+    /** What the app's messages said. */
+    private val said = CopyOnWriteArrayList<String>()
+
     private val web = MockWebServer().apply {
         dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -101,6 +128,12 @@ class PlayerStartsDrawnTest {
                 val item = route.removePrefix("/api/v1/items/").substringBefore('/')
                 return when {
                     route == "/api/config" -> json("""{"product":"chino","features":{"devices":true,"device_moves":true}}""")
+                    route == "/api/v1/me/devices/connect" -> household?.let(::stream) ?: MockResponse().setResponseCode(404)
+                    route.endsWith("/ask") -> {
+                        moved += request.body.readUtf8()
+                        askHeld.await(30, TimeUnit.SECONDS)
+                        askAnswer()
+                    }
                     route == "/api/v1/me/stream-token" -> json("""{"stream_token":"t"}""")
                     route == "/api/v1/play/packaged-ids" -> json("""{"ids":["film"]}""")
                     route == "/api/v1/items" -> json("""{"items":[{"id":"film","title":"A Film","type":"movie","duration_ms":5400000}]}""")
@@ -133,6 +166,15 @@ class PlayerStartsDrawnTest {
 
     private fun json(body: String, status: Int = 200) =
         MockResponse().setResponseCode(status).setHeader("Content-Type", "application/json").setBody(body)
+
+    /** The devices at once, then nothing but heartbeats. */
+    private fun stream(devices: List<String>): MockResponse {
+        val hello = "event: hello\ndata: ${helloData(*devices.toTypedArray(), arrived = System.currentTimeMillis())}\n\n"
+        return MockResponse()
+            .setHeader("Content-Type", "text/event-stream")
+            .setBody(hello + ": hb\n\n".repeat(30_000))
+            .throttleBody(hello.toByteArray().size.toLong(), 2, TimeUnit.SECONDS)
+    }
 
     private fun playlist(body: String) = MockResponse().setHeader("Content-Type", "application/vnd.apple.mpegurl").setBody(body)
 
@@ -168,12 +210,15 @@ class PlayerStartsDrawnTest {
         }
     }
 
+    private var listening: Job? = null
     private lateinit var nav: Navigator
     private lateinit var container: AppContainer
     private lateinit var players: AskedPlayers
 
     @After
     fun tearDown() {
+        askHeld.countDown()
+        listening?.cancel()
         DownloadEngine::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
         if (::container.isInitialized) container.close()
         web.shutdown()
@@ -213,6 +258,7 @@ class PlayerStartsDrawnTest {
             c.serverReach.check()
         }
         c.devicesInFront.value = true
+        listening = CoroutineScope(Dispatchers.Default).launch { c.toasts.collect { said += it.text } }
         if (downloads) onThePhone(c)
         compose.setContent {
             CompositionLocalProvider(
@@ -221,10 +267,13 @@ class PlayerStartsDrawnTest {
                 LocalAutoCloseGuard provides remember { AutoCloseGuard() },
             ) {
                 ChinoTheme {
-                    Navigator(root) {
-                        nav = it
-                        StartsHere(it)
-                        CurrentScreen()
+                    ProvideDeviceKind {
+                        Navigator(root) {
+                            nav = it
+                            if (household != null) DevicesConnection(signedInScreen = true)
+                            StartsHere(it)
+                            CurrentScreen()
+                        }
                     }
                 }
             }
@@ -367,6 +416,137 @@ class PlayerStartsDrawnTest {
         waitFor("was gone") { nav.items.size == 1 }
         waitFor("saved its place") { places.isNotEmpty() }
         assertTrue("\"position_sec\":700" in places.single(), "$places")
+    }
+
+    private val idleTv = deviceData(TV, "Living Room TV", "tv", can = """["play","pause","stop","start"]""")
+
+    private val devicesButton = hasContentDescription("devices") and hasClickAction()
+
+    private fun has(matcher: androidx.compose.ui.test.SemanticsMatcher) = compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
+
+    private fun toTheTv() {
+        waitFor("offered the devices") { has(devicesButton) }
+        compose.onNode(devicesButton).performClick()
+        waitFor("opened the list") { shows("this phone") || shows("this tablet") }
+        compose.onNode(hasText("Living Room TV") and hasClickAction()).performClick()
+        waitFor("asked the TV") { moved.isNotEmpty() }
+    }
+
+    @Test
+    fun aRowOfThePlayersListTakesItsTitleAwayOnceTheServerAsksForIt() {
+        household = listOf(idleTv)
+        playerUp()
+        toTheTv()
+        val body = moved.single()
+        for (part in listOf("\"do\":\"start\"", "\"itemId\":\"one\"", "\"positionSec\":600", "\"session\":\"s1\"")) assertTrue(part in body, body)
+        // The player stays as it is, and says where its title goes.
+        waitFor("said where it loads") { shows("loading on Living Room TV") }
+        assertTrue(!shows("this phone"))
+        assertEquals(2, nav.items.size)
+        assertEquals(0, asked.count { it.startsWith("DELETE /api/v1/play/sessions") })
+
+        assertEquals(DeviceAnswer.done("playing", 600), answer("answered", asks("handover", "one", session = "s1")))
+        waitFor("was gone") { nav.items.size == 1 }
+        assertTrue(shows("under the player"))
+        waitFor("chose the TV") { container.deviceBar.state.value.chosen == TV }
+        askHeld.countDown()
+        waitFor("had the answer") { container.deviceBar.state.value.starting == null }
+        assertEquals(emptyList(), said)
+        assertEquals(0, asked.count { it.startsWith("DELETE /api/v1/play/sessions") })
+        assertEquals(1, opened.size)
+    }
+
+    @Test
+    fun whereTheTvTakesNothingThePlayerSaysSoAndGoesOn() {
+        household = listOf(idleTv)
+        askAnswer = { json("""{"error":"device_refused","reason":"cannot_play"}""", 409) }
+        playerUp()
+        toTheTv()
+        askHeld.countDown()
+        waitFor("said why") { said.isNotEmpty() }
+        assertEquals(listOf("Living Room TV can't play this title."), said)
+        waitFor("said it once") { container.deviceBar.state.value.notice == null && !shows("loading on") }
+        assertEquals(2, nav.items.size)
+        assertNull(container.deviceBar.state.value.chosen)
+        assertEquals(0, asked.count { it.startsWith("DELETE /api/v1/play/sessions") })
+        assertTrue(has(devicesButton))
+    }
+
+    @Test
+    fun aPlayerWithoutADeviceToGoToHasNoButton() {
+        household = listOf(deviceData(TV, "Living Room TV", "tv"))
+        playerUp()
+        waitFor("knew the devices") { container.deviceBar.state.value.rows.isNotEmpty() }
+        waitFor("drew") { true }
+        assertTrue(!has(devicesButton))
+    }
+
+    @Test
+    fun aDeviceThatPlaysSomethingElseIsNoButtonInThePlayer() {
+        household = listOf(deviceData(TV, "Living Room TV", "tv", can = """["play","start"]""", playing = playingData()))
+        playerUp()
+        waitFor("offered the devices") { has(devicesButton) }
+        compose.onNode(devicesButton).performClick()
+        waitFor("opened the list") { shows("this phone") }
+        assertTrue(shows("Pioneer One — S01E03"))
+        assertTrue(!has(hasText("Living Room TV") and hasClickAction()))
+        assertTrue(!has(hasText("this phone") and hasClickAction()))
+    }
+
+    private fun buttonsTop(): Float = compose.onNode(devicesButton).fetchSemanticsNode().boundsInRoot.top / compose.onRoot().fetchSemanticsNode().boundsInRoot.height
+
+    @Test
+    fun onAPhoneTheButtonIsAtTheTop() {
+        household = listOf(idleTv)
+        playerUp()
+        waitFor("offered the devices") { has(devicesButton) }
+        assertTrue(buttonsTop() < 0.2f)
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-hdpi")
+    fun onATabletItIsBelowBesidePlaybackInfo() {
+        household = listOf(idleTv)
+        playerUp()
+        waitFor("offered the devices") { has(devicesButton) }
+        assertTrue(buttonsTop() > 0.8f)
+        val info = compose.onNode(hasContentDescription("playback info") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        val devices = compose.onNode(devicesButton).fetchSemanticsNode().boundsInRoot
+        assertTrue(devices.right <= info.left && info.left - devices.right < devices.width, "$devices $info")
+    }
+
+    @Test
+    @Config(application = DownloadKeepsItsAccountTest.Host::class)
+    fun aDownloadGoesWithASessionOpenedAtThePressAndEndedWhereItStays() {
+        household = listOf(idleTv)
+        askAnswer = { json("""{"error":"device_refused","reason":"needs_click"}""", 409) }
+        openApp(downloads = true)
+        compose.runOnUiThread { nav.push(PlayerScreen(itemId = "one", resumeSec = 700)) }
+        toTheTv()
+        assertEquals(1, opened.size)
+        assertTrue("\"session\":\"s1\"" in moved.single() && "\"positionSec\":700" in moved.single(), moved.single())
+        askHeld.countDown()
+        waitFor("said why") { said.isNotEmpty() }
+        assertEquals(listOf("Living Room TV needs a click first."), said)
+        waitFor("ended the session") { "DELETE /api/v1/play/sessions/s1" in asked }
+        assertEquals(2, nav.items.size)
+    }
+
+    @Test
+    fun aTitleTakenHereWhileZapPlaysEndsZapAndSaysNothingWhereThePersonLeaves() {
+        household = listOf(deviceData(TV, "Living Room TV", "tv", can = """["play","start"]""", playing = playingData(session = "old", itemId = "two")))
+        openApp(ZapPage())
+        waitFor("zapped") { opened.any { "\"kind\":\"zap\"" in it } }
+        val bar = container.deviceBar
+        waitFor("knew the devices") { bar.state.value.bar != null }
+        compose.runOnUiThread { bar.pick(rowMeans(null, bar.state.value.list(inPlayer = false), moves = true)!!) }
+        waitFor("opened to take over") { opened.any { "\"from\":\"old\"" in it } }
+        waitFor("ended zap's stream") { "DELETE /api/v1/play/sessions/s1" in asked }
+        compose.runOnUiThread { container.askedPlayers.putAway() }
+        waitFor("zapped again") { nav.items.size == 1 && opened.count { "\"kind\":\"zap\"" in it } == 2 }
+        assertEquals(0, asked.count { it.endsWith("/take") })
+        assertNull(bar.state.value.notice)
+        assertEquals(emptyList(), moved)
     }
 
     /** The system restores the pages of a process it ended: a player a start

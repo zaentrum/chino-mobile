@@ -367,6 +367,18 @@ internal class IosPlaybackController(
         }
     }
 
+    /** The title as it stands, for a move to another device. */
+    fun leaving() = LeavingTitle(
+        itemId = itemId,
+        extraId = state.extraId,
+        title = state.title,
+        positionMs = snapshot.positionMs.coerceAtLeast(0L),
+        durationMs = durationMs.takeIf { it > 0 },
+        paused = !engine.wantsPlay || snapshot.ended,
+        audio = audioChoices.firstOrNull { it.selected }?.track,
+        subtitle = subtitleShown(),
+    )
+
     /** What a beat says beside playing or paused and where. */
     private fun shows() = PlayerShows(
         loading = failure == null && (snapshot.waiting || !started),

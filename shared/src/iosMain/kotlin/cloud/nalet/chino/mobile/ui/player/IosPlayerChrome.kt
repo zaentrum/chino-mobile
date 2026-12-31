@@ -79,6 +79,8 @@ import androidx.compose.ui.interop.LocalUIViewController
 import cloud.nalet.chino.mobile.data.api.PlayInfo
 import cloud.nalet.chino.mobile.data.api.Segment
 import cloud.nalet.chino.mobile.data.devices.AskedBy
+import cloud.nalet.chino.mobile.data.downloads.DeviceKind
+import cloud.nalet.chino.mobile.ui.downloads.LocalDeviceKind
 import cloud.nalet.chino.mobile.ui.components.asPress
 import cloud.nalet.chino.mobile.ui.theme.ChinoHeading
 import cloud.nalet.chino.mobile.ui.theme.ChinoOnFill
@@ -94,6 +96,7 @@ import com.composables.icons.lucide.Info
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Maximize
 import com.composables.icons.lucide.Minimize
+import com.composables.icons.lucide.MonitorSmartphone
 import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.PictureInPicture2
 import com.composables.icons.lucide.Play
@@ -223,11 +226,14 @@ internal class ChromeModel(
     val chromeAlpha: Float = 1f,
     /** Who asked for what is on the screen, another device of the account's. */
     val from: AskedBy? = null,
+    /** The person's other devices, where the title can go to one. */
+    val devices: DevicesShown = DevicesShown(),
 )
 
 internal class ChromeActions(
     val onBack: () -> Unit,
     val onHome: () -> Unit,
+    val onDevices: () -> Unit,
     val onPlayPause: () -> Unit,
     val onScrubStart: (Long) -> Unit,
     val onScrubUpdate: (Long) -> Unit,
@@ -257,7 +263,16 @@ internal fun PlayerChrome(m: ChromeModel, a: ChromeActions) {
     // menu covers them; only its bars take taps, the skip pill and the up-next
     // card between them stay tappable.
     Box(modifier = Modifier.fillMaxSize()) {
-        TopBar(title = m.title, from = m.from, onBack = a.onBack, onHome = a.onHome)
+        // devices: at the top right of a phone's, before playback info on a
+        // tablet.
+        TopBar(
+            title = m.title,
+            from = m.from,
+            moving = m.devices.line,
+            onBack = a.onBack,
+            onHome = a.onHome,
+            onDevices = a.onDevices.takeIf { m.devices.offered && LocalDeviceKind.current != DeviceKind.Tablet },
+        )
         Box(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().absorbStrayTaps()) {
             Box(
                 modifier = Modifier
@@ -414,11 +429,20 @@ private fun MediaCluster(m: ChromeModel, a: ChromeActions) {
         )
     }
     AirPlayButton(alpha = m.chromeAlpha)
+    if (m.devices.offered && LocalDeviceKind.current == DeviceKind.Tablet) DevicesButton(a.onDevices)
     ChromeButton(
         icon = Lucide.Info,
         onClick = { a.onTogglePopover(OpenPopover.INFO) },
         variant = if (m.openPopover == OpenPopover.INFO) ChromeBtnVariant.Accent else ChromeBtnVariant.Neutral,
     )
+}
+
+/** Opens the list of the person's devices. */
+@Composable
+private fun DevicesButton(onClick: () -> Unit) {
+    Box(modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = PlayerButtons.devices.name }) {
+        ChromeButton(icon = Lucide.MonitorSmartphone, onClick = onClick)
+    }
 }
 
 @Composable
@@ -476,7 +500,16 @@ private fun AirPlayButton(alpha: Float) {
 private const val AIRPLAY_GLYPH_INSET_PT = 4.0
 
 @Composable
-private fun TopBar(title: String, from: AskedBy?, onBack: () -> Unit, onHome: () -> Unit) {
+private fun TopBar(
+    title: String,
+    from: AskedBy?,
+    /** "loading on Living Room TV", while the title moves there. */
+    moving: String?,
+    onBack: () -> Unit,
+    onHome: () -> Unit,
+    /** Opens the list of devices; null: no button. */
+    onDevices: (() -> Unit)?,
+) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth().absorbStrayTaps()) {
         val barWidth = maxWidth
         Box(
@@ -498,17 +531,20 @@ private fun TopBar(title: String, from: AskedBy?, onBack: () -> Unit, onHome: ()
             // needs it on a phone held upright). The web player's h1, in the
             // heading face. Who asked, at its right or under it (14.C15).
             TitleAndFrom(barWidth, from) { place ->
-                Text(
-                    text = title,
-                    color = Color.White,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = ChinoHeading,
-                    modifier = place,
-                )
+                OverLine(moving, place) { inPlace ->
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = ChinoHeading,
+                        modifier = inPlace,
+                    )
+                }
             }
+            onDevices?.let { DevicesButton(it) }
         }
     }
 }
