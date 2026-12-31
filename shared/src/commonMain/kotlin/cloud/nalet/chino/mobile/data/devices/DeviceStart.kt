@@ -107,7 +107,8 @@ class StartOrder internal constructor(
 
     private val timer: Job = scope.launch {
         delay((untilMs - TAKE_ROOM_MS - now()).coerceAtLeast(0))
-        if (!sending && !taken) fail("not_now")
+        // A title that began is not closed again while its place is saved.
+        if (!sending && !taken && !going) fail("not_now")
     }
 
     /** Whether there is time to begin a take, or to go on loading for one. */

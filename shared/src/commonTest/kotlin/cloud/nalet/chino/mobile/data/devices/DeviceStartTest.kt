@@ -82,6 +82,17 @@ class DeviceStartTest {
     }
 
     @Test
+    fun aTitleThatBeganIsNotClosedWhileItsPlaceIsSaved() = stage { stage ->
+        // Ready just before the sixteenth second, its place saved just after.
+        stage.loadsInMs = 15_800
+        stage.saveMs = 500
+        val answer = stage.outcome(stage.start(itemId = "item-2", session = null))
+        assertEquals(DeviceAnswer.done("playing", 300), answer)
+        assertEquals("item-2", stage.top.itemId)
+        assertTrue(stage.top.plays)
+    }
+
+    @Test
     fun aTakeThatIsOutIsFinishedPastThatPoint() = stage { stage ->
         stage.loadsInMs = 15_500
         stage.server.takes += { stage.server.handOver(tookMs = 3_000) }
