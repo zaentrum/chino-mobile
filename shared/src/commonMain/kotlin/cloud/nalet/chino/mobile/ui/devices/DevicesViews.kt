@@ -112,6 +112,7 @@ internal fun DevicesConnection(signedInScreen: Boolean) {
             if (event == Lifecycle.Event.ON_STOP) {
                 container.devicesInFront.value = false
                 container.askedPlayers.putAway()
+                container.deviceBar.stopWaiting()
             }
         }
         lifecycle.addObserver(observer)

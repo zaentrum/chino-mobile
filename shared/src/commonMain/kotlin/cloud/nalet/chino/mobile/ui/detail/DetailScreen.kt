@@ -90,6 +90,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -301,11 +302,12 @@ class DetailScreen(private val itemId: String) : Screen {
                     // on the chosen device, else here. From the phone, and a
                     // trailer, always here.
                     val waiting by container.deviceBar.waiting.collectAsState()
+                    // A press that waits for the server's list ends with the page.
+                    DisposableEffect(container) { onDispose { container.deviceBar.stopWaiting() } }
                     val start: (button: String, id: String, fromStart: Boolean) -> Unit = { button, id, fromStart ->
                         val press = pagePress(s.item, s.seasons.flatMap { it.episodes }, button, id, over = button == START_OVER, resumeSec = s.resumesAt(id))
-                        if (s.offline != null || !container.deviceBar.startsOnChosen(press) { ownTracks(container, it) }) {
-                            nav.push(PlayerScreen(itemId = id, fromStart = fromStart))
-                        }
+                        val here = { nav.push(PlayerScreen(itemId = id, fromStart = fromStart)) }
+                        if (s.offline != null || !container.deviceBar.startsOnChosen(press, { ownTracks(container, it) }, here)) here()
                     }
                     ReadyContent(
                         ready = s.offline?.let { o -> s.copy(offline = o.copy(waitingForCheck = waitingForCheck)) } ?: s,
@@ -320,7 +322,12 @@ class DetailScreen(private val itemId: String) : Screen {
                         // the press was meant for it. A tap or a TalkBack
                         // action then is held off before it gets here
                         // (AutoCloseGuard); this is for one from a keyboard.
-                        onBack = { if (!closeGuard.holdsInput()) nav.pop() },
+                        onBack = {
+                            if (!closeGuard.holdsInput()) {
+                                container.deviceBar.stopWaiting()
+                                nav.pop()
+                            }
+                        },
                         // Home: reset the stack to the signed-in shell root — the
                         // same idiom the auth/profile flows use. Lands on Home no
                         // matter how deep the detail stack is.

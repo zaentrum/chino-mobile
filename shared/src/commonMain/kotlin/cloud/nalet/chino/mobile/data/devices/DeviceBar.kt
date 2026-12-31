@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -130,8 +131,12 @@ class DeviceBar internal constructor(
 
     private val _waiting = MutableStateFlow<PagePress?>(null)
 
-    /** The button of a title's page that waits for the chosen device. */
+    /** The button of a title's page that waits for the chosen device, or for
+     *  the server's list. */
     val waiting: StateFlow<PagePress?> = _waiting.asStateFlow()
+
+    /** A press that waits for the server's list. */
+    private var listWait: Job? = null
 
     /** The list is open, for the account it was opened under. */
     private val list = MutableStateFlow<Mine?>(null)
@@ -161,6 +166,7 @@ class DeviceBar internal constructor(
                 val (seen, here, played) = heard
                 if (seen.account != null && seen.account != account) {
                     if (account != null) {
+                        stopWaiting()
                         opened.value = null
                         asks.reset()
                         starts.reset()
@@ -255,6 +261,7 @@ class DeviceBar internal constructor(
     }
 
     fun openList() {
+        stopWaiting()
         list.value = Mine(devices.seen.value.account, "")
     }
 
@@ -266,6 +273,7 @@ class DeviceBar internal constructor(
      *  meant [meant]: nothing is done where it means something else by now, or
      *  while a start is out. */
     fun pick(meant: RowMeans) {
+        stopWaiting()
         val shown = state.value
         val list = shown.list(inPlayer = false)
         val row = meant.key?.let { key -> shown.rows.firstOrNull { it.key == key } ?: return }
@@ -322,10 +330,43 @@ class DeviceBar internal constructor(
 
     /** A press on a title's page. False: no other device is chosen, or it can't
      *  do it, and the title starts here. True: it is the chosen device's, or
-     *  one before is not answered yet. [tracks]: those this phone would take,
-     *  as far as they can be read. */
-    fun startsOnChosen(press: PagePress, tracks: suspend (itemId: String) -> ChosenTracks): Boolean {
-        val shown = state.value
+     *  one before is not answered yet; or the server's list is not there, after
+     *  the app was put away or the connection was lost, and the press waits for
+     *  it, [LIST_WAIT_MS] at most. The list then decides; where it says no, or
+     *  doesn't come, [here] starts the title on this phone. [tracks]: those
+     *  this phone would take, as far as they can be read. */
+    fun startsOnChosen(press: PagePress, tracks: suspend (itemId: String) -> ChosenTracks, here: () -> Unit = {}): Boolean {
+        // The last press counts.
+        stopWaiting()
+        val choice = chosen.value?.takeIf { moves.value && it.key != CAST_ROW } ?: return false
+        val seen = devices.seen.value
+        // Told, or another account's by now: there is nothing to wait for.
+        if (seen.ref != null || (seen.account != null && seen.account != choice.account)) return startsThere(press, tracks)
+        if (starts.out || _waiting.value != null) return true
+        _waiting.value = press
+        starts.dismiss()
+        listWait = scope.launch {
+            val told = withTimeoutOrNull(LIST_WAIT_MS) { devices.seen.first { it.account == choice.account && it.ref != null } }
+            listWait = null
+            _waiting.value = null
+            if (told == null || !startsThere(press, tracks)) here()
+        }
+        return true
+    }
+
+    /** Back, another press, the page left or the app put away: nothing comes
+     *  of a press that waits for the server's list. */
+    fun stopWaiting() {
+        val wait = listWait ?: return
+        listWait = null
+        wait.cancel()
+        _waiting.value = null
+    }
+
+    /** [press] on the chosen device, as the server's list has it now. */
+    private fun startsThere(press: PagePress, tracks: suspend (itemId: String) -> ChosenTracks): Boolean {
+        // Read anew: [state] may be a step behind a list that just came.
+        val shown = shown(heardNow(), chosen.value, asks.state.value, starts.state.value, opened.value?.key)
         // What this phone casts takes a title as it ever did.
         val key = shown.chosen?.takeIf { shown.moves && it != CAST_ROW } ?: return false
         val row = shown.rows.firstOrNull { it.key == key }?.takeIf { it.connected } ?: return false
@@ -376,6 +417,7 @@ class DeviceBar internal constructor(
      *  it, the controls too where they are open, and the list closes. The same
      *  for one that plays nothing: the next title starts there. */
     fun choose(key: String) {
+        stopWaiting()
         chosen.value = Mine(devices.seen.value.account, key)
         closeList()
         if (opened.value != null) openControls(key)
@@ -383,6 +425,7 @@ class DeviceBar internal constructor(
 
     /** The full controls of the device [key], where it plays. */
     fun openControls(key: String) {
+        stopWaiting()
         val device = heard(key)?.takeIf { it.told.playing != null } ?: return
         forgetAwaited()
         closeList()
@@ -427,6 +470,7 @@ class DeviceBar internal constructor(
     /** The bar's button: pause what [row] plays, or play it on. One ask at a
      *  time for a device, and none is sent again. */
     fun press(row: DeviceRow) {
+        stopWaiting()
         if (!row.pressable || starts.state.value.starting != null) return
         asks.dismiss()
         starts.dismiss()
@@ -438,6 +482,9 @@ class DeviceBar internal constructor(
         starts.dismiss()
     }
 }
+
+/** How long a press on a title's page waits for the server's list. */
+internal const val LIST_WAIT_MS = 2_000L
 
 /** How long the cast's controls wait for a cast to be found again. */
 internal const val CAST_FOUND_MS = 10_000L

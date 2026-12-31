@@ -402,7 +402,7 @@ class DeviceMoveTest {
         app.bar.choose(TV)
         runCurrent()
         app.server.silentAsk()
-        assertTrue(app.bar.startsOnChosen(film.copy(positionSec = 700)) { ChosenTracks("a1", "s2", subtitleSaid = true) })
+        assertTrue(app.bar.startsOnChosen(film.copy(positionSec = 700), { ChosenTracks("a1", "s2", subtitleSaid = true) }))
         runCurrent()
         val body = app.bodies.single()
         for (said in listOf("\"itemId\":\"film-1\"", "\"positionSec\":700", "\"audio\":\"a1\"", "\"subtitle\":\"s2\"")) assertTrue(said in body, body)
@@ -423,7 +423,7 @@ class DeviceMoveTest {
     fun tracksThatCannotBeReadAreLeftToTheOtherDevice() = app(tv()) { app ->
         app.bar.choose(TV)
         runCurrent()
-        app.bar.startsOnChosen(film) { error("no answer") }
+        app.bar.startsOnChosen(film, { error("no answer") })
         runCurrent()
         val body = app.bodies.single()
         for (unsaid in listOf("audio", "subtitle", "positionSec")) assertFalse(unsaid in body, body)
@@ -463,7 +463,7 @@ class DeviceMoveTest {
             app.bar.choose(TV)
             runCurrent()
             val read = CompletableDeferred<ChosenTracks>()
-            assertTrue(app.bar.startsOnChosen(film) { read.await() })
+            assertTrue(app.bar.startsOnChosen(film, { read.await() }))
             runCurrent()
             change()
             runCurrent()
@@ -484,6 +484,156 @@ class DeviceMoveTest {
         runCurrent()
         assertFalse(app.bar.startsOnChosen(film, noTracks))
         assertEquals(emptyList(), app.bodies)
+    }
+
+    @Test
+    fun aPressBeforeTheListIsThereAgainIsNotStartedHereAtOnce() = app(tv()) { app ->
+        app.bar.choose(TV)
+        runCurrent()
+        app.phone.put(away = true)
+        app.phone.put(away = false)
+        assertTrue(app.bar.startsOnChosen(film, noTracks))
+    }
+
+    /** The TV is chosen, and the app was put away and is back: the list is not
+     *  there again yet. */
+    private fun TestScope.backWithoutTheList(app: App) {
+        app.bar.choose(TV)
+        runCurrent()
+        app.phone.put(away = true)
+        app.phone.put(away = false)
+    }
+
+    @Test
+    fun aPressWaitsForTheListTwoSecondsAtMost() = app(tv()) { app ->
+        for (afterMs in listOf(0L, 1_900L, 2_100L)) {
+            backWithoutTheList(app)
+            var here = 0
+            val before = app.server.asks.size
+            assertTrue(app.bar.startsOnChosen(film, noTracks) { here++ }, "$afterMs")
+            assertEquals(film, app.bar.waiting.value, "$afterMs")
+            app.phone.pass(afterMs)
+            app.phone.last.hello(tv())
+            runCurrent()
+            val there = if (afterMs < 2_000) 1 else 0
+            assertEquals(there, app.server.asks.size - before, "$afterMs")
+            assertEquals(1 - there, here, "$afterMs")
+            assertNull(app.bar.waiting.value, "$afterMs")
+        }
+    }
+
+    @Test
+    fun withoutAListTheTitleStartsHereAtTwoSeconds() = app(tv()) { app ->
+        backWithoutTheList(app)
+        var here = 0
+        app.bar.startsOnChosen(film, noTracks) { here++ }
+        app.phone.pass(1_999)
+        assertEquals(0, here)
+        app.phone.pass(1)
+        assertEquals(1, here)
+        assertNull(app.bar.waiting.value)
+    }
+
+    @Test
+    fun theListThatSaysNoStartsTheTitleHere() = app(tv()) { app ->
+        val lists = listOf(
+            emptyArray(),
+            arrayOf(tablet()),
+            arrayOf(tv(can = """["play"]""")),
+            arrayOf(deviceData(connected = false, can = ALL)),
+        )
+        for ((i, list) in lists.withIndex()) {
+            app.phone.last.device(tv())
+            backWithoutTheList(app)
+            // The choice is made of the list before.
+            var here = 0
+            assertTrue(app.bar.startsOnChosen(film, noTracks) { here++ }, "list $i")
+            app.phone.last.hello(*list)
+            runCurrent()
+            assertEquals(1, here, "list $i")
+            assertNull(app.bar.waiting.value, "list $i")
+            app.phone.last.hello(tv())
+            runCurrent()
+        }
+        assertEquals(emptyList(), app.bodies)
+    }
+
+    @Test
+    fun afterTheConnectionWasLostThePressWaitsForTheListToo() = app(tv()) { app ->
+        app.bar.choose(TV)
+        runCurrent()
+        app.phone.last.cut()
+        app.phone.pass(11_000)
+        assertNull(app.phone.seen.ref)
+        var here = 0
+        assertTrue(app.bar.startsOnChosen(film, noTracks) { here++ })
+        app.phone.last.hello(tv())
+        runCurrent()
+        assertEquals(1, app.bodies.size)
+        assertEquals(0, here)
+    }
+
+    @Test
+    fun nothingStartsOnceTheWaitingWasEnded() = app(tv(), tablet()) { app ->
+        val ends = listOf<Pair<String, () -> Unit>>(
+            "back" to { app.bar.stopWaiting() },
+            "another row" to { app.bar.choose(TABLET) },
+            "the list" to { app.bar.openList() },
+        )
+        for ((name, end) in ends) {
+            app.phone.last.hello(tv(), tablet())
+            runCurrent()
+            backWithoutTheList(app)
+            var here = 0
+            app.bar.startsOnChosen(film, noTracks) { here++ }
+            app.phone.pass(500)
+            end()
+            assertNull(app.bar.waiting.value, name)
+            app.phone.pass(5_000)
+            app.phone.last.hello(tv(), tablet())
+            runCurrent()
+            assertEquals(0, here, name)
+            assertEquals(emptyList(), app.bodies, name)
+        }
+    }
+
+    @Test
+    fun ofTwoPressesOnlyTheSecondCounts() = app(tv()) { app ->
+        backWithoutTheList(app)
+        var first = 0
+        var second = 0
+        app.bar.startsOnChosen(film, noTracks) { first++ }
+        app.phone.pass(1_500)
+        assertTrue(app.bar.startsOnChosen(film.copy(itemId = "film-2"), noTracks) { second++ })
+        assertEquals("film-2", app.bar.waiting.value?.itemId)
+        app.phone.pass(1_999)
+        assertEquals(0 to 0, first to second)
+        app.phone.pass(1)
+        assertEquals(0 to 1, first to second)
+    }
+
+    @Test
+    fun anotherAccountEndsTheWaiting() = app(tv()) { app ->
+        backWithoutTheList(app)
+        var here = 0
+        app.bar.startsOnChosen(film, noTracks) { here++ }
+        app.server.signedIn = "ben"
+        app.phone.devices.want(DevicesWanted("ben", true))
+        runCurrent()
+        assertNull(app.bar.waiting.value)
+        app.phone.last.hello(tv())
+        app.phone.pass(5_000)
+        assertEquals(0, here)
+        assertEquals(emptyList(), app.bodies)
+    }
+
+    @Test
+    fun aServerThatMovesNothingIsNotWaitedFor() = app(tv()) { app ->
+        backWithoutTheList(app)
+        app.moves.value = false
+        runCurrent()
+        assertFalse(app.bar.startsOnChosen(film, noTracks))
+        assertNull(app.bar.waiting.value)
     }
 
     // ---- this phone's cast
