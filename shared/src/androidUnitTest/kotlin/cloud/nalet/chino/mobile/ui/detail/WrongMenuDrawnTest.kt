@@ -349,8 +349,12 @@ class WrongMenuDrawnTest {
         waitForText("wrong movie · reported")
         compose.waitUntil(30_000) { presses.size == 1 }
 
-        press("wrong movie · reported")
-        waitForText("wrong movie")
+        // The item says "reported" from the press on, the answer may still be
+        // out, and a press does nothing until it is in: pressed until it takes.
+        compose.waitUntil(30_000) {
+            if (shown("wrong movie · reported")) press("wrong movie · reported")
+            shown("wrong movie")
+        }
         compose.waitUntil(30_000) { presses.size == 2 }
         assertEquals(listOf("PUT /api/v1/items/film/wrong", "DELETE /api/v1/items/film/wrong"), presses.toList())
     }
