@@ -41,6 +41,10 @@ expect class PlayerScreen(
      *  system restores without its order closes, and starts nothing. */
     internal var ordered: Boolean
 
+    /** Neither resumed nor started over - the episode a player goes on to, a
+     *  preview expanded: it follows the settings (change 11.C56). */
+    internal var followsSettings: Boolean
+
     /** The same title once more, opened as this one was. */
     internal fun anew(): PlayerScreen
 

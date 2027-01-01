@@ -1,5 +1,7 @@
 package cloud.nalet.chino.mobile.cast
 
+import cloud.nalet.chino.mobile.data.api.AudioPick
+import cloud.nalet.chino.mobile.data.api.SubtitlePick
 import cloud.nalet.chino.mobile.data.devices.StartOrder
 import kotlin.coroutines.resume
 import kotlin.math.abs
@@ -79,6 +81,9 @@ internal interface AskedPhone {
 
     /** [CastControls.askSoon]. */
     fun askSoon() = Unit
+
+    /** The viewer picked a track of the title [itemId] on the TV. */
+    fun picked(itemId: String, audio: AudioPick? = null, subtitle: SubtitlePick? = null) = Unit
 }
 
 /** The cast as another device's asks work it ([CastAsked]): the TV [tv], and
@@ -138,6 +143,17 @@ internal class CastAskControls(
     }
 
     override suspend fun tracks(ids: List<Long>) = tv().tracks(ids)
+
+    // Of a title only: an extra keeps nothing.
+    override fun pickedAudio(track: String) {
+        val tag = tv().status()?.tag?.takeIf { it.extraId == null } ?: return
+        castAudioPick(phone.tracks(tag), track)?.let { phone.picked(tag.itemId, audio = it) }
+    }
+
+    override fun pickedSubtitle(track: String?) {
+        val tag = tv().status()?.tag?.takeIf { it.extraId == null } ?: return
+        castSubtitlePick(phone.tracks(tag), track)?.let { phone.picked(tag.itemId, subtitle = it) }
+    }
 
     override suspend fun volume(level: Int?, muted: Boolean?): Boolean {
         val set = tv()

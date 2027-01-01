@@ -50,11 +50,12 @@ fun claim(
     now: Long,
     savedPositionSec: Int?,
     replace: Boolean = false,
+    savedTracks: cloud.nalet.chino.mobile.data.api.TrackPicks? = null,
 ): BookChange {
     require(title.server == owner.server) { "a title of another server" }
     val existing = titles[title.key]
     val base = if (existing == null || replace) title.copy(owners = existing?.owners.orEmpty()) else existing
-    val mine = base.claimOf(owner.subject) ?: OwnerClaim(owner.subject, addedAtMs = now, savedPositionSec = savedPositionSec, checkedAtMs = now)
+    val mine = base.claimOf(owner.subject) ?: OwnerClaim(owner.subject, addedAtMs = now, savedPositionSec = savedPositionSec, savedTracks = savedTracks, checkedAtMs = now)
     val claimed = base.copy(owners = base.owners.filterNot { it.subject == owner.subject } + mine)
     return BookChange(titles + (claimed.key to claimed))
 }

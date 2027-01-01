@@ -30,6 +30,8 @@ data class OwnerClaim(
     /** Where the server had the account as it asked: where it resumes
      *  without the server before it is played on this phone. */
     @SerialName("saved_position_sec") val savedPositionSec: Int? = null,
+    /** The picks the server had with that place (change 11.C56). */
+    @SerialName("saved_tracks") val savedTracks: cloud.nalet.chino.mobile.data.api.TrackPicks? = null,
     /** When the server last said the account may watch it
      *  (POST /me/available), or when it was asked for. */
     @SerialName("checked_at") val checkedAtMs: Long,
@@ -456,4 +458,6 @@ data class DownloadPlan(
     /** The viewer's saved position, as the server had it (0: none, or
      *  finished); null where it could not be read. */
     val savedPositionSec: Int? = null,
+    /** The picks it had with that place; null for none. */
+    val savedTracks: cloud.nalet.chino.mobile.data.api.TrackPicks? = null,
 )

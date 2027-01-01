@@ -25,6 +25,9 @@ internal data class AudioTrack(
     val playable: Boolean,
     val group: Tracks.Group,
     val trackIndex: Int,
+    /** Its kind, as /play/info says it. */
+    val commentary: Boolean = false,
+    val described: Boolean = false,
 )
 
 /**
@@ -68,6 +71,8 @@ internal fun collectAudioTracks(tracks: Tracks, listed: List<TrackInfo>): List<A
             playable = g.isTrackSupported(i, /* allowExceedsCapabilities = */ true),
             group = g,
             trackIndex = i,
+            commentary = infos[k]?.commentary == true,
+            described = infos[k]?.described == true,
         )
     }
 }

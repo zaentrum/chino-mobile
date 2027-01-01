@@ -2,6 +2,9 @@ package cloud.nalet.chino.mobile.data.downloads
 
 import cloud.nalet.chino.mobile.data.MarkOrder
 import cloud.nalet.chino.mobile.data.api.ApiStatusException
+import cloud.nalet.chino.mobile.data.api.AudioPick
+import cloud.nalet.chino.mobile.data.api.SubtitlePick
+import cloud.nalet.chino.mobile.data.api.TrackPicks
 import cloud.nalet.chino.mobile.data.api.FakeServer
 import cloud.nalet.chino.mobile.data.api.ProgressBody
 import cloud.nalet.chino.mobile.data.api.respondJson
@@ -80,6 +83,61 @@ class ProgressQueueTest {
         // A new process: a new queue over the same file.
         val again = ProgressQueue(store)
         assertEquals(listOf(600), again.pending(SERVER, "anna").map { it.positionSec })
+    }
+
+    @Test
+    fun aPickMadeWithoutAConnectionIsSentWithItsPlace11C56() = runTest {
+        val store = JsonBookStore()
+        val bodies = mutableListOf<ProgressBody>()
+        var online = false
+        val sync = ProgressSync(
+            queue = ProgressQueue(store),
+            post = { _, body, _ -> if (online) bodies += body else throw IOException("no connection") },
+            account = { "anna" },
+            server = { SERVER },
+            scope = this,
+            bearerOf = { "token" },
+        )
+        val picks = TrackPicks(AudioPick("de"), SubtitlePick("off"))
+        sync.saveNow("film", 600, 5_400, tracks = picks)
+        // A later place of a play that holds none leaves them with it.
+        sync.saveNow("film", 700, 5_400)
+        assertEquals(picks, sync.lastPlayedPicks("film"))
+        online = true
+        sync.flush()
+        assertEquals(listOf(700 to picks), bodies.map { it.positionSec to it.tracks })
+    }
+
+    @Test
+    fun aPlaceBarelyStartedTakesNoEarlierPickAlong11C56() = runTest {
+        val q = ProgressQueue(JsonBookStore())
+        val earlier = played("film", 600, at = 1).copy(tracks = TrackPicks(AudioPick("de")))
+        q.enqueue(earlier)
+        q.remember(earlier)
+        assertNull(q.carried(played("film", 20, at = 2)).tracks)
+        q.remember(played("film", 20, at = 2))
+        assertNull(q.lastPlayed(SERVER, "anna", "film")?.tracks)
+    }
+
+    @Test
+    fun picksForgottenWithAFinishedOrBarelyStartedPlaceDoNotComeBack11C56() = runTest {
+        for (gone in listOf(5_390, 20)) {
+            val q = ProgressQueue(JsonBookStore())
+            val earlier = played("film", gone, at = 1).copy(tracks = TrackPicks(AudioPick("de")))
+            q.enqueue(earlier)
+            q.remember(earlier)
+            // Played again, without a connection.
+            assertNull(q.carried(played("film", 600, at = 2)).tracks, "queued, after $gone")
+            q.remember(played("film", 600, at = 2))
+            assertNull(q.lastPlayed(SERVER, "anna", "film")?.tracks, "remembered, after $gone")
+        }
+    }
+
+    @Test
+    fun aBookKeptBeforePicksStillReads11C56() = runTest {
+        val store = JsonBookStore()
+        store.text = """{"queue":[{"server":"$SERVER","account_id":"anna","item_id":"film","position_sec":600,"duration_sec":5400,"at":1}]}"""
+        assertNull(ProgressQueue(store).pending(SERVER, "anna").single().tracks)
     }
 
     @Test

@@ -277,7 +277,7 @@ internal class AndroidDownloads(
         // now, and on its way for it (the stop reasons let it run).
         val existing = engine.downloads.value[key]
         if (engine.titles[key] != null && existing != null && existing.state != Download.STATE_FAILED && existing.state != Download.STATE_REMOVING) {
-            engine.titles.change { claim(it, fresh, owner, now, plan.savedPositionSec) }
+            engine.titles.change { claim(it, fresh, owner, now, plan.savedPositionSec, savedTracks = plan.savedTracks) }
             applyStopReasons()
             return@withContext
         }
@@ -285,17 +285,17 @@ internal class AndroidDownloads(
         // before it still take - and a margin: a season that does not fit
         // says so for the episodes that do not, at once, not halfway.
         if (engine.freeBytes() < (plan.estimatedBytes ?: 0L) + pendingBytes(except = key) + SPACE_MARGIN_BYTES) {
-            engine.titles.change { claim(it, fresh.copy(failure = DownloadFailure.NoSpace), owner, now, plan.savedPositionSec, replace = true) }
+            engine.titles.change { claim(it, fresh.copy(failure = DownloadFailure.NoSpace), owner, now, plan.savedPositionSec, replace = true, savedTracks = plan.savedTracks) }
             fetchArtwork(key)
             return@withContext
         }
         val keys = streamKeysFor(plan)
         if (keys == null) {
-            engine.titles.change { claim(it, fresh.copy(failure = DownloadFailure.Stopped), owner, now, plan.savedPositionSec, replace = true) }
+            engine.titles.change { claim(it, fresh.copy(failure = DownloadFailure.Stopped), owner, now, plan.savedPositionSec, replace = true, savedTracks = plan.savedTracks) }
             fetchArtwork(key)
             return@withContext
         }
-        engine.titles.change { claim(it, fresh, owner, now, plan.savedPositionSec, replace = true) }
+        engine.titles.change { claim(it, fresh, owner, now, plan.savedPositionSec, replace = true, savedTracks = plan.savedTracks) }
         engine.starting.value = engine.starting.value + key
         val request = DownloadRequest.Builder(key, Uri.parse(plan.masterUrl))
             .setMimeType(MimeTypes.APPLICATION_M3U8)

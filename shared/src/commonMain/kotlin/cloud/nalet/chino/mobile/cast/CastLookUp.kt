@@ -66,6 +66,9 @@ internal class CastLookUp(val itemId: String, val extraId: String?, private val 
             listed.value.orEmpty() + info.value?.let(source::embedded).orEmpty()
         }
 
+    /** The title's audio tracks, empty until they are read. */
+    val audioTracks get() = info.value?.audioTracks.orEmpty()
+
     /** What is known for next, previous and skip; null before any of it. */
     val title: CastTitle?
         get() {

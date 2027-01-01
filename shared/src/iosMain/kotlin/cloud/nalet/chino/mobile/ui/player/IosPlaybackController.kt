@@ -8,6 +8,8 @@ import cloud.nalet.chino.mobile.IosSystemChrome
 import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.api.ApiStatusException
+import cloud.nalet.chino.mobile.data.api.AudioPick
+import cloud.nalet.chino.mobile.data.api.SubtitlePick
 import cloud.nalet.chino.mobile.data.api.ProgressBody
 import cloud.nalet.chino.mobile.data.auth.streamTokenOf
 import cloud.nalet.chino.mobile.data.auth.withStreamToken
@@ -69,6 +71,8 @@ internal class IosPlaybackController(
     /** Whether it may not play yet, whoever asks: a start of another device
      *  loads it. */
     private val held: () -> Boolean = { false },
+    /** The picks this play holds, which each save carries (change 11.C56). */
+    private val picks: HeldPicks = HeldPicks(),
 ) {
     val engine = IosVideoPlayer()
 
@@ -141,8 +145,9 @@ internal class IosPlaybackController(
     var audioChoices by mutableStateOf<List<AudioChoice>>(emptyList())
         private set
 
-    /** A manual audio pick holds across a rebuilt item; Settings until then. */
-    private var pickedAudioLang: String? = null
+    /** The audio chosen holds across a rebuilt item; until one is, the
+     *  title's kept pick, else Settings. */
+    private var chosenAudio: AudioPick? = null
 
     /** The captions menu: a title's sidecar and embedded tracks, an extra's
      *  master renditions once the item knows them. */
@@ -197,13 +202,36 @@ internal class IosPlaybackController(
     val isPlaying: Boolean get() = snapshot.playing || (engine.wantsPlay && snapshot.waiting)
 
     init {
+        // The title's kept subtitle, or its Off, is the viewer's (change
+        // 11.C56).
+        picks.held?.subtitle?.let { pick ->
+            subtitleSession.restorePick(
+                pick,
+                listedSubtitles(state.subtitles).filter { it.available },
+                id = { it.id },
+                tag = { it.tag },
+                sdh = { it.sdh },
+                forced = { it.forced },
+                commentary = { it.commentary },
+            )
+            if (subtitleSession.viewerPicked) showSubtitle(picks.held?.audio?.language ?: state.preferredAudio?.language)
+        }
         // The audio renditions are known once the item has its playlist: play
         // the viewer's pick, else the Settings language (chino-web's pick).
         engine.onAudioGroupLoaded = {
             val renditions = engine.audioRenditions()
-            val want = normalizeLang(pickedAudioLang ?: state.preferredAudio?.language)
-            val match = (if (want.isEmpty()) null else renditions.firstOrNull { normalizeLang(it.language) == want })
-                ?: state.preferredAudio?.displayName?.takeIf { pickedAudioLang == null }
+            // By its language and kind; which of a track's 5.1 and stereo
+            // versions plays is AVPlayer's pick. Gone from the title: as
+            // Settings have it.
+            val kept = (chosenAudio ?: picks.held?.audio)?.let { pick ->
+                val rows = audioChoicesFor(renditions, state.info?.audioTracks.orEmpty())
+                val alike = pickedAudioTracks(rows, pick, { it.language }, { it.commentary }, { it.described })
+                (alike.firstOrNull { it.selected } ?: alike.firstOrNull())?.let { row -> renditions.firstOrNull { it.index == row.index } }
+            }
+            val want = normalizeLang(state.preferredAudio?.language)
+            val match = kept
+                ?: (if (want.isEmpty()) null else renditions.firstOrNull { normalizeLang(it.language) == want })
+                ?: state.preferredAudio?.displayName
                     ?.let { t -> renditions.firstOrNull { it.name.equals(t, ignoreCase = true) } }
             if (match != null && !match.selected) engine.selectAudio(match.index)
             refreshAudioChoices()
@@ -416,21 +444,21 @@ internal class IosPlaybackController(
     val tracksKnown: Boolean get() = started || audioChoices.isNotEmpty()
 
     /** Plays the track another device names; false where there is none. */
-    fun selectAudioTrack(track: String): Boolean {
+    fun selectAudioTrack(track: String, viewers: Boolean = true): Boolean {
         val choice = askedAudio(audioChoices, track, rendition = { it.track }, surround = { it.surround }) ?: return false
-        selectAudio(choice)
+        selectAudio(choice, viewers)
         return true
     }
 
     /** Shows the subtitle another device names, null: none; false where there
      *  is none of that name. */
-    fun selectSubtitleTrack(track: String?): Boolean {
+    fun selectSubtitleTrack(track: String?, viewers: Boolean = true): Boolean {
         if (track == null) {
-            selectSubtitle(null)
+            selectSubtitle(null, viewers)
             return true
         }
         val choice = subtitleChoices.firstOrNull { it.available && subtitleName(it) == track } ?: return false
-        selectSubtitle(choice)
+        selectSubtitle(choice, viewers)
         return true
     }
 
@@ -530,10 +558,11 @@ internal class IosPlaybackController(
     fun savePlace(pos: Int): Job {
         val dur = (durationMs / 1000).toInt()
         val playedIn = session()?.let { (it.state.value as? SessionState.Open)?.id to it }
+        val tracks = picks.held
         return container.appScope.launch {
             runCatching {
                 val bearer = ownBearer() ?: return@launch
-                api.postProgress(itemId, ProgressBody(positionSec = pos, durationSec = dur, session = playedIn?.first), bearer)
+                api.postProgress(itemId, ProgressBody(positionSec = pos, durationSec = dur, session = playedIn?.first, tracks = tracks), bearer)
             }.onFailure { e ->
                 // Another device took it over: the player leaves.
                 val refusal = (e as? ApiStatusException)?.takeIf { it.status == 410 } ?: return@onFailure
@@ -623,7 +652,9 @@ internal class IosPlaybackController(
         loadKey += 1
     }
 
-    fun selectAudio(choice: AudioChoice) {
+    /** [viewers]: picked in this play, so held and saved at once - not one
+     *  a start brought along. */
+    fun selectAudio(choice: AudioChoice, viewers: Boolean = true) {
         val from = audioChoices.firstOrNull { it.selected }
         if (from?.index != choice.index) {
             event(
@@ -631,20 +662,31 @@ internal class IosPlaybackController(
                 mapOf("from" to (from?.language ?: from?.index?.toString().orEmpty()), "to" to (choice.language ?: choice.index.toString())),
             )
         }
-        pickedAudioLang = choice.language
+        val pick = AudioPick(pickLanguage(choice.language), choice.commentary, choice.described)
+        chosenAudio = pick
         engine.selectAudio(choice.index)
         refreshAudioChoices()
         followAudio()
+        if (viewers) {
+            picks.picked(pick)
+            saveProgress()
+        }
     }
 
     /** Off (null) or a track the overlay can draw — an extra's, a rendition
      *  of its master that AVPlayer draws. The viewer's from now on: a track
      *  stays on whatever the audio, an Off stays off. */
-    fun selectSubtitle(choice: SubtitleChoice?) {
+    fun selectSubtitle(choice: SubtitleChoice?, viewers: Boolean = true) {
         if (choice != null && !choice.available) return
         subtitleSession.viewerPicks(choice?.id)
         // "off" leaves the foreign-language parts on.
         showSubtitle(playingAudioLang())
+        if (viewers) {
+            picks.picked(
+                choice?.let { subtitlePickOf(it.tag, it.sdh, it.forced, it.commentary) } ?: SubtitlePick(PICKED_OFF),
+            )
+            saveProgress()
+        }
     }
 
     /** Loads the active track's cue file (?stream=) for the overlay. A
@@ -767,6 +809,8 @@ internal fun audioChoicesFor(
             selected = r.selected,
             track = certain[i]?.rendition,
             surround = certain[i]?.surround?.rendition,
+            commentary = matched[i]?.commentary == true,
+            described = matched[i]?.described == true,
         )
     }
 }

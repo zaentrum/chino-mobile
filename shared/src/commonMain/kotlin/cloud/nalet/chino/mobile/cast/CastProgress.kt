@@ -1,10 +1,14 @@
 package cloud.nalet.chino.mobile.cast
 
+import cloud.nalet.chino.mobile.data.api.AudioPick
 import cloud.nalet.chino.mobile.data.api.ProgressBody
+import cloud.nalet.chino.mobile.data.api.SubtitlePick
+import cloud.nalet.chino.mobile.data.api.TrackPicks
 import cloud.nalet.chino.mobile.data.downloads.ProgressSync
 import cloud.nalet.chino.mobile.data.downloads.SendOutcome
 import cloud.nalet.chino.mobile.data.downloads.sendOutcomeOf
 import kotlinx.coroutines.CancellationException
+import cloud.nalet.chino.mobile.ui.player.HeldPicks
 import cloud.nalet.chino.mobile.ui.player.ProgressGuard
 
 /*
@@ -51,6 +55,8 @@ data class CastProgressWrite(
     val final: Boolean,
     /** The play session it was played in, where there was one. */
     val session: String? = null,
+    /** The picks the play holds (change 11.C56). */
+    val tracks: TrackPicks? = null,
 )
 
 /** What [w] sends: the TV's position as it plays it now - with no age, so
@@ -58,7 +64,7 @@ data class CastProgressWrite(
  *  the title earlier without the server, sent later with its age
  *  (played_ms_ago), never goes over it. */
 fun castProgressBody(w: CastProgressWrite): ProgressBody =
-    ProgressBody(positionSec = w.positionSec, durationSec = w.durationSec, session = w.session)
+    ProgressBody(positionSec = w.positionSec, durationSec = w.durationSec, session = w.session, tracks = w.tracks)
 
 /**
  * Sends [w] through [post] (POST /items/{id}/progress for its account) and,
@@ -86,7 +92,7 @@ suspend fun writeCastProgress(
     }
     try {
         when {
-            failure == null -> progressSync?.keptElsewhere(w.accountId, w.itemId, w.positionSec, w.durationSec)
+            failure == null -> progressSync?.keptElsewhere(w.accountId, w.itemId, w.positionSec, w.durationSec, w.tracks)
             w.final && sendOutcomeOf(failure) != SendOutcome.Drop -> keepForLater(w, progressSync)
         }
     } catch (e: CancellationException) {
@@ -133,7 +139,7 @@ suspend fun sendCastProgress(
  *  for any other write: the next one, ten seconds on, says more. */
 suspend fun keepForLater(w: CastProgressWrite, progressSync: ProgressSync?) {
     if (!w.final) return
-    progressSync?.keepUnsent(w.accountId, w.itemId, w.positionSec, w.durationSec, w.session)
+    progressSync?.keepUnsent(w.accountId, w.itemId, w.positionSec, w.durationSec, w.session, w.tracks)
 }
 
 /** How often the position is written while the TV plays, as the phone's
@@ -192,6 +198,10 @@ class CastProgressReporter(
 
     private var tracked: Tracked? = null
 
+    /** The picks of each title cast, which its writes carry (change 11.C56):
+     *  those it started with, and those made while it plays. */
+    private val picks = HashMap<String, HeldPicks>()
+
     /** A load the phone sent, which the TV has not reported yet. */
     private var expected: Expected? = null
 
@@ -208,6 +218,22 @@ class CastProgressReporter(
 
     /** The item the TV plays and this phone writes; null for none. */
     val trackedItemId: String? get() = tracked?.itemId
+
+    /** A cast of [itemId] starts, by [kept] picks: anew, unless the TV plays
+     *  it already, where what was picked there stays. */
+    fun starts(itemId: String, kept: TrackPicks?) {
+        if (tracked?.itemId != itemId) picks.remove(itemId)
+        picks.getOrPut(itemId) { HeldPicks() }.restore(kept)
+    }
+
+    /** The viewer picked [audio] or [subtitle] for [itemId] on the TV: held,
+     *  and saved at once, paused too. */
+    fun picked(itemId: String, audio: AudioPick? = null, subtitle: SubtitlePick? = null) {
+        val held = picks.getOrPut(itemId) { HeldPicks() }
+        audio?.let(held::picked)
+        subtitle?.let(held::picked)
+        tracked?.takeIf { it.itemId == itemId }?.let { save(it, final = false) }
+    }
 
     /** The phone told the TV to play [itemId] from [startMs], as the load
      *  [load]: positions of it short of there are not played yet. A load
@@ -340,6 +366,7 @@ class CastProgressReporter(
         tracked = null
         expected = null
         silenced = null
+        picks.clear()
     }
 
     /** An account whose positions are written no more - the server deleted
@@ -350,6 +377,7 @@ class CastProgressReporter(
         silenced = accountId
         tracked = null
         expected = null
+        picks.clear()
     }
 
     /** The account [letGoUnwritten] named, while it is still signed in. */
@@ -382,7 +410,7 @@ class CastProgressReporter(
         if (t.writer != writer() || t.writer.accountId == silenced) return
         // Never a position short of the one a takeover started from.
         if (t.floorSec != null && pos < t.floorSec) return
-        write(CastProgressWrite(t.writer.accountId, t.itemId, pos, (t.durationMs / 1000L).toInt(), final, t.session))
+        write(CastProgressWrite(t.writer.accountId, t.itemId, pos, (t.durationMs / 1000L).toInt(), final, t.session, picks[t.itemId]?.held))
     }
 }
 

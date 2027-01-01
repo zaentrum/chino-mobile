@@ -189,7 +189,7 @@ class DownloadPlanner(
                 val itemAsk = async { api.getItem(itemId) }
                 val subsAsk = async { runCatching { api.itemSubtitles(itemId).subtitles }.getOrDefault(emptyList()) }
                 val segsAsk = async { runCatching { api.itemSegments(itemId).segments }.getOrDefault(emptyList()) }
-                val savedAsk = async { runCatching { api.getProgress(itemId).positionSec }.getOrNull() }
+                val savedAsk = async { runCatching { api.getProgress(itemId) }.getOrNull() }
                 val master = parseHlsMaster(masterText)
                 val variant = pickVariant(master.variants, quality)
                     ?: return@coroutineScope PlanResult.NotPossible(DownloadFailure.Stopped).also {
@@ -219,7 +219,8 @@ class DownloadPlanner(
                         quality = quality,
                         estimatedBytes = estimateBytes(variant, audios.size, probe.info.durationMs ?: item.durationMs),
                         server = apiBase(),
-                        savedPositionSec = savedAsk.await(),
+                        savedPositionSec = savedAsk.await()?.positionSec,
+                        savedTracks = savedAsk.await()?.tracks,
                     ),
                 )
             }

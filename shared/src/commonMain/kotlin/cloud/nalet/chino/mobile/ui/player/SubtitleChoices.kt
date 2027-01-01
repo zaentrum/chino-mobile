@@ -49,6 +49,11 @@ data class SubtitleChoice(
     /** Whether this player can show it; a picture format is listed but not
      *  selectable where nothing draws it. */
     val available: Boolean,
+    /** [lang] with the script or region its title names ([subtitleLanguage]). */
+    val tag: String = lang,
+    /** For the deaf and hard of hearing, or a commentary: its kind. */
+    val sdh: Boolean = false,
+    val commentary: Boolean = false,
 )
 
 /**
@@ -113,6 +118,9 @@ fun buildSubtitleChoices(
             kind = r.kind,
             forced = r.forced,
             available = r.available,
+            tag = subtitleLanguage(r.lang, r.title),
+            sdh = isSdhSubtitle(r.title),
+            commentary = saysCommentary(r.title),
         )
     }
     // The listed tracks and the foreign-language parts read alike: each is
@@ -125,7 +133,7 @@ fun buildSubtitleChoices(
             tag = { subtitleLanguage(it.first.lang, it.first.title) },
             own = { it.second.id.startsWith(EMBEDDED_SUBTITLE_PREFIX) },
             picture = { it.second.kind != SubtitleKind.Text },
-            retag = { kept, twin -> kept.first.copy(lang = twin.first.lang) to kept.second.copy(lang = twin.second.lang) },
+            retag = { kept, twin -> kept.first.copy(lang = twin.first.lang) to kept.second.copy(lang = twin.second.lang, tag = twin.second.tag) },
         )
     }.map { it.second }
 }

@@ -69,7 +69,7 @@ class DownloadPlannerTest {
             path.endsWith("/v1/items/film/subtitles") ->
                 respondJson("""{"subtitles":[{"id":"s-en","lang":"eng","url":"/api/v1/play/subs/s-en.vtt","format":"webvtt"},{"id":"s-fr","lang":"fre","url":"/api/v1/play/subs/s-fr.vtt"}]}""")
             path.endsWith("/v1/items/film/segments") -> respondJson("""{"segments":[{"kind":"credits","start_ms":7000000,"end_ms":7200000}]}""")
-            path.endsWith("/v1/items/film/progress") -> respondJson("""{"position_sec":1200}""")
+            path.endsWith("/v1/items/film/progress") -> respondJson("""{"position_sec":1200,"tracks":{"audio":{"language":"de"}}}""")
             path.endsWith("/v1/items/film") -> respondJson("""{"id":"film","title":"A Film","type":"movie","duration_ms":7200000}""")
             path.endsWith("/v1/me/stream-token") -> respondJson("""{"stream_token":"TOKEN"}""")
             path.endsWith("/v1/play/packaged-ids") -> respondJson("""{"ids":["film"]}""")
@@ -129,6 +129,12 @@ class DownloadPlannerTest {
         assertEquals(DownloadOffer.Available(plan.estimatedBytes), planner.offer("film", 720, null, audioPref = "eng"))
         // Where the original audio is the viewer's, one audio, and less.
         assertEquals(DownloadOffer.Available(2_000_000L * 7_200 / 8), planner.offer("film", 720, null, audioPref = "deu"))
+    }
+
+    @Test
+    fun aPlanKeepsThePicksOfTheSavedPlace11C56() = runTest {
+        val plan = assertIs<PlanResult.Ready>(planner.plan("film", 720, audioPref = "eng")).plan
+        assertEquals("de", plan.savedTracks?.audio?.language)
     }
 
     @Test
