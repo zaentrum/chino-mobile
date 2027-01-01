@@ -4,9 +4,13 @@ import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.MarkOrder
 import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.api.ProgressBody
+import cloud.nalet.chino.mobile.data.api.TrackPicks
 import cloud.nalet.chino.mobile.data.api.callsOf
 import cloud.nalet.chino.mobile.data.play.SessionEnded
 import cloud.nalet.chino.mobile.data.play.playAnswer
+import cloud.nalet.chino.mobile.ui.player.RESUME_FLOOR_SEC
+import cloud.nalet.chino.mobile.ui.player.over
+import cloud.nalet.chino.mobile.ui.player.picksAtPlace
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -37,6 +41,8 @@ data class PlayedPosition(
     val attempts: Int = 0,
     /** The play session it was played in, where there was one. */
     val session: String? = null,
+    /** The picks it was played with (change 11.C56). */
+    val tracks: TrackPicks? = null,
 ) {
     fun sameTitle(other: PlayedPosition): Boolean =
         lowerHost(server) == lowerHost(other.server) && accountId == other.accountId && itemId == other.itemId
@@ -142,8 +148,15 @@ class ProgressQueue(
     }
 
     /** Keeps [p] as the last position played of its title. */
-    suspend fun remember(p: PlayedPosition) = edit { book ->
-        book.copy(last = book.last.filterNot { it.sameTitle(p) } + p)
+    suspend fun remember(p: PlayedPosition, carryPicks: Boolean = true) = edit { book ->
+        val kept = if (carryPicks) p.carrying(book.last.firstOrNull { it.sameTitle(p) }) else p
+        book.copy(last = book.last.filterNot { it.sameTitle(p) } + kept)
+    }
+
+    /** [p] with the picks of an earlier position of its title still to send
+     *  that it doesn't say itself. */
+    suspend fun carried(p: PlayedPosition): PlayedPosition = mutex.withLock {
+        p.carrying(book().queue.firstOrNull { it.sameTitle(p) })
     }
 
     /** Forgets the last positions of the titles [keep] does not keep: only
@@ -387,8 +400,14 @@ class ProgressSync(
      *  player that played it. [openedFor]: the account the player opened
      *  for ([saveNow]); [session]: the play session it was played in. The job
      *  is done once the position was sent, or kept. */
-    fun save(itemId: String, positionSec: Int, durationSec: Int, openedFor: String? = null, session: String? = null): Job =
-        scope.launch { runCatching { saveNow(itemId, positionSec, durationSec, openedFor, session) } }
+    fun save(
+        itemId: String,
+        positionSec: Int,
+        durationSec: Int,
+        openedFor: String? = null,
+        session: String? = null,
+        tracks: TrackPicks? = null,
+    ): Job = scope.launch { runCatching { saveNow(itemId, positionSec, durationSec, openedFor, session, tracks) } }
 
     /** [save], waited for: what became of the position. Given [openedFor],
      *  the account the player opened for, it goes with that account's own
@@ -400,11 +419,12 @@ class ProgressSync(
         durationSec: Int,
         openedFor: String? = null,
         session: String? = null,
+        tracks: TrackPicks? = null,
     ): SendOutcome? {
         val accountId = account() ?: return null
         if (openedFor != null && accountId != openedFor) return null
         val bearer = openedFor?.let { ownBearer(it) ?: return null }?.value
-        val p = PlayedPosition(server(), accountId, itemId, positionSec, durationSec, now(), session = session)
+        val p = queue.carried(PlayedPosition(server(), accountId, itemId, positionSec, durationSec, now(), session = session, tracks = tracks))
         if (onPhone(accountId, itemId)) queue.remember(p)
         val outcome = send(p, bearer = bearer, queued = false)
         when (outcome) {
@@ -471,10 +491,11 @@ class ProgressSync(
      * phone kept of the title, so a queued position of it goes unsent, and
      * for a title on the phone it is where its download resumes here.
      */
-    suspend fun keptElsewhere(accountId: String, itemId: String, positionSec: Int, durationSec: Int) {
+    suspend fun keptElsewhere(accountId: String, itemId: String, positionSec: Int, durationSec: Int, tracks: TrackPicks? = null) {
         if (account() != accountId) return
-        val p = PlayedPosition(server(), accountId, itemId, positionSec, durationSec, now())
-        if (onPhone(accountId, itemId)) queue.remember(p)
+        val p = PlayedPosition(server(), accountId, itemId, positionSec, durationSec, now(), tracks = tracks)
+        // What was picked there is the server's to say.
+        if (onPhone(accountId, itemId)) queue.remember(p, carryPicks = false)
         queue.supersede(p)
     }
 
@@ -486,8 +507,15 @@ class ProgressSync(
      * and the account is signed in. For a title on the phone it is where its
      * download resumes here.
      */
-    suspend fun keepUnsent(accountId: String, itemId: String, positionSec: Int, durationSec: Int, session: String? = null) {
-        val p = PlayedPosition(server(), accountId, itemId, positionSec, durationSec, now(), session = session)
+    suspend fun keepUnsent(
+        accountId: String,
+        itemId: String,
+        positionSec: Int,
+        durationSec: Int,
+        session: String? = null,
+        tracks: TrackPicks? = null,
+    ) {
+        val p = queue.carried(PlayedPosition(server(), accountId, itemId, positionSec, durationSec, now(), session = session, tracks = tracks))
         if (onPhone(accountId, itemId)) queue.remember(p)
         if (queue.enqueue(p)) onQueued()
     }
@@ -496,6 +524,14 @@ class ProgressSync(
     suspend fun lastPlayedSec(itemId: String): Int? {
         val accountId = account() ?: return null
         return queue.lastPlayed(server(), accountId, itemId)?.positionSec
+    }
+
+    /** The picks kept with the last position played on this phone of
+     *  [itemId], where it resumes there. */
+    suspend fun lastPlayedPicks(itemId: String): TrackPicks? {
+        val accountId = account() ?: return null
+        val last = queue.lastPlayed(server(), accountId, itemId) ?: return null
+        return picksAtPlace(last.tracks, last.positionSec, last.durationSec)
     }
 
     /** Whether positions or watched marks of the account signed in now are
@@ -559,7 +595,7 @@ class ProgressSync(
         // Without a bearer of its own given, the client's - of the account
         // that played it all the same.
         withContext(callsOf(p.accountId)) {
-            post(p.itemId, ProgressBody(p.positionSec, p.durationSec, playedMsAgo = age, session = p.session), bearer)
+            post(p.itemId, ProgressBody(p.positionSec, p.durationSec, playedMsAgo = age, session = p.session, tracks = p.tracks), bearer)
         }
         onReach(true)
         SendOutcome.Sent
@@ -626,5 +662,15 @@ class ProgressSync(
         onReach(e is ApiStatusException && e.status !in SERVER_DOWN)
     }
 }
+
+/** This position, with [earlier]'s picks for what it doesn't say: not where
+ *  either is no place to resume at (barely started, finished), with which the
+ *  picks are forgotten. */
+private fun PlayedPosition.carrying(earlier: PlayedPosition?): PlayedPosition =
+    if (positionSec <= RESUME_FLOOR_SEC) {
+        this
+    } else {
+        copy(tracks = tracks.over(earlier?.let { picksAtPlace(it.tracks, it.positionSec, it.durationSec) }))
+    }
 
 private fun lowerHost(server: String): String = cloud.nalet.chino.mobile.data.ServerBootstrap.lowercaseHost(server)

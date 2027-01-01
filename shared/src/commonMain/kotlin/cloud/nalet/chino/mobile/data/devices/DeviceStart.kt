@@ -222,17 +222,17 @@ internal interface StartedPlayer {
  *  subtitle of that name, else the player's own. */
 internal suspend fun chooseTracks(wish: StartWish, player: StartedPlayer, controls: AskedControls) {
     val name = wish.audio
-    if (name != null && !controls.audio(name)) {
+    if (name != null && !controls.startAudio(name)) {
         fun List<TrackInfo>.named() = firstOrNull { it.rendition == name || it.surround?.rendition == name }
         var tracks = player.audioTracks()
         if (tracks.named() == null) tracks = player.moreAudioTracks()
         tracks.named()?.let { wanted ->
             val twins = tracks.filter { wanted.group != null && it.group == wanted.group && it !== wanted && (it.channels ?: 2) <= 2 && it.language == wanted.language }
             val alike = tracks.filter { wanted.language != null && it.language == wanted.language && it !== wanted }
-            (twins + alike).mapNotNull { it.rendition }.distinct().firstOrNull { controls.audio(it) }
+            (twins + alike).mapNotNull { it.rendition }.distinct().firstOrNull { controls.startAudio(it) }
         }
     }
-    if (wish.subtitleSaid) controls.subtitles(wish.subtitle)
+    if (wish.subtitleSaid) controls.startSubtitles(wish.subtitle)
 }
 
 /**

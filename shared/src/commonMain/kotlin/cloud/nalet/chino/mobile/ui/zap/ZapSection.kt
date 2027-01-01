@@ -169,7 +169,7 @@ fun ZapSection(
                 onRefused = model::onRefused,
                 onExpand = { index ->
                     model.onExpand(index)?.let { (itemId, resumeSec) ->
-                        nav.push(PlayerScreen(itemId = itemId, fromStart = false, resumeSec = resumeSec))
+                        nav.push(expandedPlayer(itemId, resumeSec))
                     }
                 },
             )
@@ -184,6 +184,12 @@ fun ZapSection(
         }
     }
 }
+
+/** The player a preview of [itemId] expands into, at the preview's position
+ *  [atSec]: no resume of the title, so it follows the settings, also where
+ *  the preview hadn't moved from the head (change 11.C56). */
+internal fun expandedPlayer(itemId: String, atSec: Int): PlayerScreen =
+    PlayerScreen(itemId = itemId, fromStart = false, resumeSec = atSec).also { it.followsSettings = true }
 
 @Composable
 private fun ZapPager(

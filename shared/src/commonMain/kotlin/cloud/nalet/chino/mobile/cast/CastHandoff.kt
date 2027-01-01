@@ -1,5 +1,11 @@
 package cloud.nalet.chino.mobile.cast
 
+import cloud.nalet.chino.mobile.data.api.TrackPicks
+import cloud.nalet.chino.mobile.ui.player.PICKED_OFF
+import cloud.nalet.chino.mobile.ui.player.pickedAudioTracks
+import cloud.nalet.chino.mobile.ui.player.pickedSubtitleTrack
+import cloud.nalet.chino.mobile.ui.player.saysCommentary
+import cloud.nalet.chino.mobile.ui.player.subtitleLanguage
 import cloud.nalet.chino.mobile.data.AppSettings
 import cloud.nalet.chino.mobile.data.api.ProgressResponse
 import cloud.nalet.chino.mobile.data.api.SidecarSubtitle
@@ -37,17 +43,67 @@ data class CastHandoff(
     /** The phone says where the TV starts - its player hands over where it
      *  is, or Play from start - even where the TV plays the title already. */
     val restart: Boolean,
+    /** The picks the play holds, which the TV's saves carry on (change
+     *  11.C56). */
+    val picks: TrackPicks? = null,
 )
 
 /** What a title opened while casting hands to the TV: from [startMs], with the
  *  audio and by the subtitle setting it would have started with here. */
-fun castAtOpening(startMs: Long, settings: AppSettings, firstAudio: TrackInfo?, fromStart: Boolean) = CastHandoff(
-    startMs = startMs,
-    playing = true,
-    audioLang = firstAudio?.language,
-    subtitle = CastSubtitleStart.Auto(settings.preferredSubLang),
-    restart = fromStart,
-)
+fun castAtOpening(
+    startMs: Long,
+    settings: AppSettings,
+    firstAudio: TrackInfo?,
+    fromStart: Boolean,
+    /** The title's kept picks, and the tracks to find them in (change
+     *  11.C56). The TV is told an audio's language alone. */
+    picks: TrackPicks? = null,
+    audioTracks: List<TrackInfo> = emptyList(),
+    sidecars: List<SidecarSubtitle> = emptyList(),
+): CastHandoff {
+    val auto = CastSubtitleStart.Auto(settings.preferredSubLang)
+    val (audioLang, subtitle) = keptStart(picks, audioTracks, sidecars)
+    return CastHandoff(
+        startMs = startMs,
+        playing = true,
+        audioLang = audioLang ?: firstAudio?.language,
+        subtitle = subtitle ?: auto,
+        restart = fromStart,
+        picks = picks,
+    )
+}
+
+/** The audio language and the subtitle [picks] start the TV with; null for
+ *  what they don't say or the title has no longer. */
+private fun keptStart(
+    picks: TrackPicks?,
+    audioTracks: List<TrackInfo>,
+    sidecars: List<SidecarSubtitle>,
+): Pair<String?, CastSubtitleStart?> {
+    val audio = picks?.audio?.let { pick ->
+        pickedAudioTracks(audioTracks, pick, { it.language }, { it.commentary }, { it.described }).firstOrNull()
+    }
+    val subtitle = picks?.subtitle?.let { pick ->
+        if (pick.language == PICKED_OFF) return@let CastSubtitleStart.Off
+        pickedSubtitleTrack(
+            sidecars,
+            pick,
+            tag = { subtitleLanguage(it.lang, it.label) },
+            sdh = { isSdhSubtitle(it.label) },
+            forced = { sidecarForced(it) },
+            commentary = { saysCommentary(it.label) },
+        )?.let { CastSubtitleStart.Sidecar(it.id, it.lang, sidecarForced(it), isSdhSubtitle(it.label)) }
+    }
+    return audio?.language to subtitle
+}
+
+/** This, with the title's kept [picks] over the settings': for a start that
+ *  reads them from the server (change 11.C56). The tracks a request names are
+ *  turned on after the load, and win. */
+fun CastMediaInput.withKeptPicks(picks: TrackPicks?, audioTracks: List<TrackInfo>): CastMediaInput {
+    val (lang, subtitle) = keptStart(picks, audioTracks, sidecars)
+    return copy(audioLang = lang ?: audioLang, subtitleStart = subtitle ?: subtitleStart, picks = picks)
+}
 
 /**
  * Where the TV continues from a phone's player at [positionMs] of a title

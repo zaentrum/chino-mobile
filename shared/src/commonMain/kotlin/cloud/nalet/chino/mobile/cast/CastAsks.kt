@@ -70,6 +70,13 @@ internal interface CastControls {
 
     suspend fun tracks(ids: List<Long>): Boolean
 
+    /** The viewer picked the audio, or the subtitle (null: none), asked for by
+     *  [track], and the TV has it (change 11.C56). A start's tracks are no
+     *  pick and don't come here. */
+    fun pickedAudio(track: String) = Unit
+
+    fun pickedSubtitle(track: String?) = Unit
+
     /** The TV's level, from 0 to 100, or whether it is mute. */
     suspend fun volume(level: Int?, muted: Boolean?): Boolean
 
@@ -204,8 +211,8 @@ internal class CastAsked(private val cast: CastControls, private val now: () -> 
 
         // A track the TV's media has not, unless it is still loading it, or
         // the names of its tracks are still being read.
-        suspend fun tracks(ids: List<Long>?): DeviceAnswer? = when {
-            ids != null -> tv { cast.tracks(ids) }
+        suspend fun tracks(ids: List<Long>?, picked: () -> Unit): DeviceAnswer? = when {
+            ids != null -> tv { cast.tracks(ids).also { if (it) picked() } }
             playing.state == "loading" || !cast.namesRead() -> DeviceAnswer.notNow
             else -> DeviceAnswer.cannotPlay
         }
@@ -231,8 +238,12 @@ internal class CastAsked(private val cast: CastControls, private val now: () -> 
                     DeviceAnswer.done("loading", 0)
                 }
             }
-            "audio" -> ask.track?.let { tracks(cast.audio(it)) } ?: DeviceAnswer.cannotPlay
-            "subtitles" -> if (ask.trackSaid) tracks(cast.subtitles(ask.track)) else DeviceAnswer.cannotPlay
+            "audio" -> ask.track?.let { track -> tracks(cast.audio(track)) { cast.pickedAudio(track) } } ?: DeviceAnswer.cannotPlay
+            "subtitles" -> if (ask.trackSaid) {
+                tracks(cast.subtitles(ask.track)) { cast.pickedSubtitle(ask.track) }
+            } else {
+                DeviceAnswer.cannotPlay
+            }
             "volume" -> if (ask.level == null && ask.muted == null) {
                 DeviceAnswer.cannotPlay
             } else {

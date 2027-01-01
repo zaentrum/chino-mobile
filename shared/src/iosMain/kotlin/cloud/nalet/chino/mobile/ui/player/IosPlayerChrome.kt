@@ -136,6 +136,9 @@ internal data class AudioChoice(
      *  device asks by; and its 5.1 companion's. */
     val track: String? = null,
     val surround: String? = null,
+    /** Its kind, as /play/info says it. */
+    val commentary: Boolean = false,
+    val described: Boolean = false,
 )
 
 @Composable

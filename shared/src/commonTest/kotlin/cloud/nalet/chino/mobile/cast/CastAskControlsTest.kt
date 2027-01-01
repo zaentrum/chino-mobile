@@ -2,6 +2,10 @@
 
 package cloud.nalet.chino.mobile.cast
 
+import cloud.nalet.chino.mobile.data.api.AudioPick
+import cloud.nalet.chino.mobile.data.api.SidecarSubtitle
+import cloud.nalet.chino.mobile.data.api.SubtitlePick
+import cloud.nalet.chino.mobile.data.api.TrackInfo
 import cloud.nalet.chino.mobile.data.devices.Ask
 import cloud.nalet.chino.mobile.data.devices.Control
 import cloud.nalet.chino.mobile.data.devices.DeviceAnswer
@@ -75,7 +79,11 @@ class CastAskControlsTest {
         override fun underWay() = casts
         override fun meantToPlay(status: RemoteMediaStatus) = true
         override fun title(itemId: String): CastTitle? = null
-        override fun tracks(tag: CastTag) = CastTracksSeen(emptyList(), emptyList(), null, null, null)
+        var seen = CastTracksSeen(emptyList(), emptyList(), null, null, null)
+        override fun tracks(tag: CastTag) = seen
+        override fun picked(itemId: String, audio: AudioPick?, subtitle: SubtitlePick?) {
+            told += "picked ${audio ?: subtitle}"
+        }
         override fun coming(itemId: String) = false
         override fun load(itemId: String) {
             told += "load $itemId"
@@ -96,6 +104,37 @@ class CastAskControlsTest {
     }
 
     private fun cast(block: suspend TestScope.(Cast) -> Unit) = runTest { block(Cast(this)) }
+
+    @Test
+    fun aTrackAskedOfTheCastIsAPickWithItsKind11C56() = cast { c ->
+        c.phone.seen = CastTracksSeen(
+            tracks = listOf(
+                TvTrack(2, TvTrackType.Audio, "de", "German Commentary"),
+                TvTrack(1000, TvTrackType.Text, "en", "English", sidecarId = "s1", sdh = true),
+            ),
+            active = emptyList(),
+            master = null,
+            masterUrl = null,
+            sidecars = listOf(SidecarSubtitle(id = "s1", lang = "eng", url = "u", label = "English SDH")),
+            audio = listOf(TrackInfo(name = "German Commentary", language = "ger", commentary = true)),
+        )
+        // The phone's own controls, and another device's ask.
+        assertEquals(Outcome.Done, askOwnCast(c.asks, Ask(Control.Audio, "audio", track = "tv:2"), testScheduler.currentTime).outcome)
+        c.asks.take(asked("subtitles", track = "tv:1000", cast = true)) { 4_000L }
+        c.asks.take(asked("subtitles", trackSaid = true, cast = true)) { 4_000L }
+        assertEquals(
+            listOf(
+                "picked ${AudioPick("de", commentary = true)}",
+                "picked ${SubtitlePick("en", sdh = true)}",
+                "picked ${SubtitlePick("off")}",
+            ),
+            c.phone.told,
+        )
+        // A track the TV hasn't is none.
+        c.phone.told.clear()
+        c.asks.take(asked("audio", track = "tv:9", cast = true)) { 4_000L }
+        assertEquals(emptyList(), c.phone.told)
+    }
 
     @Test
     fun aTvThatDoesNotAnswerIsNotCastingAndIsToldNothing() = cast { c ->

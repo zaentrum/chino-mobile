@@ -825,6 +825,10 @@ data class TrackInfo(
     val forced: Boolean = false,
     /** An audio track in the title's original language (change 12.C10). */
     val original: Boolean = false,
+    /** An audio track that is a commentary, or describes the picture: the
+     *  kind a pick is found again by. */
+    val commentary: Boolean = false,
+    val described: Boolean = false,
     val channels: Int? = null,
     /** The audio group the track is in (its GROUP-ID), for a client served
      *  the 5.1 companions next to the stereo tracks (`eac3` in its caps): the
@@ -1077,6 +1081,33 @@ data class ProgressResponse(
      *  minutes): no resume point, position_sec 0. An older chino-api leaves
      *  it out. */
     val finished: Boolean = false,
+    /** The audio and the subtitles picked for the title, with a resume point
+     *  only (change 11.C56). An older chino-api leaves it out. */
+    val tracks: TrackPicks? = null,
+)
+
+/** A picked audio track, by its language and kind. */
+@Serializable
+data class AudioPick(
+    val language: String,
+    val commentary: Boolean = false,
+    val described: Boolean = false,
+)
+
+/** A picked subtitle, by its language and kind; "off" for none. */
+@Serializable
+data class SubtitlePick(
+    val language: String,
+    val sdh: Boolean = false,
+    val forced: Boolean = false,
+    val commentary: Boolean = false,
+)
+
+/** What was picked for a title; one left out keeps what the server has. */
+@Serializable
+data class TrackPicks(
+    val audio: AudioPick? = null,
+    val subtitle: SubtitlePick? = null,
 )
 
 @Serializable
@@ -1094,6 +1125,8 @@ data class ProgressBody(
     /** The play session it was played in: the server writes no place of one
      *  another device took over (410, moved). */
     val session: String? = null,
+    /** The picks this play holds (change 11.C56). */
+    val tracks: TrackPicks? = null,
 )
 
 /** POST /v1/me/available's body and answer: `{"ids": [...]}`; an answer

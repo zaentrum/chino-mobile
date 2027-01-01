@@ -9,6 +9,7 @@ import cloud.nalet.chino.mobile.cast.resumeSecOf
 import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.api.SidecarSubtitle
+import cloud.nalet.chino.mobile.data.api.TrackPicks
 import cloud.nalet.chino.mobile.data.downloads.AvailabilityCheck
 import cloud.nalet.chino.mobile.data.downloads.DownloadedTitle
 import cloud.nalet.chino.mobile.data.downloads.Reach
@@ -51,6 +52,8 @@ data class DownloadedSession(
     /** It plays here although a device is connected to cast to: the server
      *  can't be reached, or the cast failed before the TV was asked. */
     val castAside: Boolean = false,
+    /** The title's kept picks, where they were asked for (change 11.C56). */
+    val picks: TrackPicks? = null,
 )
 
 /** What playing a title from the phone comes to. */
@@ -94,12 +97,13 @@ suspend fun downloadedSession(
     fromStart: Boolean,
     resumeSec: Int,
     castFailed: Boolean = false,
+    readPicks: Boolean = false,
 ): LocalPlay {
     // Asked on the caller's thread - the player's, the main one - where the
     // Cast framework answers for itself.
     val casting = container.playsOnAnotherScreen()
     if (casting && !castFailed && container.serverReach.state.value != Reach.Unreachable) return LocalPlay.None
-    val play = playFromThePhone(context, container, itemId, fromStart, resumeSec)
+    val play = playFromThePhone(context, container, itemId, fromStart, resumeSec, readPicks)
     return if (casting && play is LocalPlay.Ready) LocalPlay.Ready(play.session.copy(castAside = true)) else play
 }
 
@@ -109,6 +113,7 @@ private suspend fun playFromThePhone(
     itemId: String,
     fromStart: Boolean,
     resumeSec: Int,
+    readPicks: Boolean,
 ): LocalPlay = withContext(Dispatchers.IO) {
     val owner = container.activeOwner.value ?: return@withContext LocalPlay.None
     val engine = DownloadEngine.get(context)
@@ -134,13 +139,31 @@ private suspend fun playFromThePhone(
         // server, what this phone played last, else where the server had the
         // account as it downloaded it - never nothing, so that the session
         // writes its positions (S2).
+        // The picks go with the place: the server's where it is asked and
+        // answers, else what this phone kept with its own.
+        val answerAsk = async {
+            val wanted = readPicks || !(fromStart || handoff)
+            if (wanted && online && !container.progressSync.hasUnsent(itemId)) {
+                withTimeoutOrNull(SERVER_WAIT_MS) { runCatching { container.chinoApi.getProgress(itemId) }.getOrNull() }
+            } else {
+                null
+            }
+        }
         val savedAsk = async {
+            if (fromStart || handoff) {
+                null
+            } else {
+                answerAsk.await()?.let(::resumeSecOf)
+                    ?: container.progressSync.lastPlayedSec(itemId) ?: claim.savedPositionSec ?: 0
+            }
+        }
+        val picksAsk = async {
+            if (!readPicks) return@async null
+            val answer = answerAsk.await()
             when {
-                fromStart || handoff -> null
-                online && !container.progressSync.hasUnsent(itemId) ->
-                    withTimeoutOrNull(SERVER_WAIT_MS) { runCatching { resumeSecOf(container.chinoApi.getProgress(itemId)) }.getOrNull() }
-                        ?: container.progressSync.lastPlayedSec(itemId) ?: claim.savedPositionSec ?: 0
-                else -> container.progressSync.lastPlayedSec(itemId) ?: claim.savedPositionSec ?: 0
+                answer != null -> answer.tracks
+                container.progressSync.lastPlayedSec(itemId) != null -> container.progressSync.lastPlayedPicks(itemId)
+                else -> claim.savedTracks
             }
         }
         val neighboursAsk = async { neighbours(container, title, online) }
@@ -171,6 +194,7 @@ private suspend fun playFromThePhone(
                 heading = composePlayerTitle(title.item, title.seriesTitle),
                 prevEpisodeId = prev,
                 nextEpisodeId = next,
+                picks = picksAsk.await(),
             ),
         )
     }

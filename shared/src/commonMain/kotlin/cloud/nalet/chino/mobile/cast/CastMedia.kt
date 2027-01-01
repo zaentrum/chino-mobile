@@ -205,6 +205,8 @@ data class CastMediaInput(
      *  TV plays for this phone plays on. */
     val restart: Boolean = false,
     val receiverCaps: String = RECEIVER_CAPS,
+    /** The picks the play holds, which the TV's saves carry (change 11.C56). */
+    val picks: cloud.nalet.chino.mobile.data.api.TrackPicks? = null,
 ) {
     /** What the TV is to play with. */
     val tracks: CastTrackWish get() = CastTrackWish(audioLang, audioPref, subtitleStart)

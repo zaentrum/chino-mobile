@@ -105,7 +105,9 @@ actual class PlayerScreen actual constructor(
 
     internal actual var ordered: Boolean = false
 
-    internal actual fun anew() = PlayerScreen(itemId, fromStart, resumeSec, extraId)
+    internal actual fun anew() = PlayerScreen(itemId, fromStart, resumeSec, extraId).also { it.followsSettings = followsSettings }
+
+    internal actual var followsSettings: Boolean = false
 
     @Composable
     actual override fun Content() {
@@ -118,6 +120,10 @@ actual class PlayerScreen actual constructor(
         var loadAttempt by remember { mutableStateOf(0) }
         // What this opening of the title plays by, over every load of it.
         val playChoice = remember(itemId) { PlayChoice() }
+        // The picks this play holds, over every load of it (change 11.C56),
+        // and whether it starts by the title's kept ones.
+        val picks = remember(itemId) { HeldPicks() }
+        val readPicks = extraId == null && readsPicks(followsSettings, resumeSec, opened = opening != null)
         var state by remember { mutableStateOf<IosPlayState?>(null) }
         var loadError by remember { mutableStateOf<String?>(null) }
         var reportDraft by remember { mutableStateOf<String?>(null) }
@@ -204,7 +210,7 @@ actual class PlayerScreen actual constructor(
                         }
                     }
                 }
-                val loaded = loadPlayState(container, playChoice, itemId, fromStart, resumeSec, extraId, extra, opening.pass())
+                val loaded = loadPlayState(container, playChoice, itemId, fromStart, resumeSec, extraId, extra, opening.pass(), picks, readPicks)
                 state = loaded
                 // The scrub previews once the player is up, not before it: a
                 // title's thumbnails.vtt can take chino-stream many seconds
@@ -349,6 +355,7 @@ actual class PlayerScreen actual constructor(
             ready == null -> PlayerLoading()
             else -> IosPlaybackSurface(
                 state = ready,
+                picks = picks,
                 again = opening?.again,
                 held = { opening?.held == true },
                 openedFor = openedFor,
@@ -361,7 +368,7 @@ actual class PlayerScreen actual constructor(
                 // Replace, so back from the next episode does not walk the chain.
                 onSwitchItem = { id ->
                     handedSession.hand(id, play.handOn())
-                    nav.replace(PlayerScreen(itemId = id, fromStart = true))
+                    nav.replace(PlayerScreen(itemId = id, fromStart = true).also { it.followsSettings = true })
                 },
                 onExtraMissing = {
                     notAvailable = ExtraPlayback.NotAvailable(title = ready.extra?.item?.title, link = ready.extra?.link)
@@ -453,6 +460,8 @@ private suspend fun loadPlayState(
     extra: ExtraPlayback.Ready?,
     /** The session's pass, null without one. */
     sessionsPass: String?,
+    picks: HeldPicks,
+    readPicks: Boolean,
 ): IosPlayState = coroutineScope {
     val mode = PlayerMode.of(extraId)
     val api = container.chinoApi
@@ -461,8 +470,13 @@ private suspend fun loadPlayState(
     val handoff = !fromStart && resumeSec > 1
     // The saved position matters only when neither "from start" nor a
     // hand-off says where to begin. Null = it could not be read.
+    // The title's kept picks come with its saved place (change 11.C56).
     val saved = async {
-        if (!mode.progress || fromStart || handoff) null else runCatching { api.getProgress(itemId).positionSec }.getOrNull()
+        val wantsPlace = !(fromStart || handoff)
+        if (!mode.progress || !(wantsPlace || readPicks)) return@async null
+        val answer = runCatching { api.getProgress(itemId) }.getOrNull()
+        if (readPicks) picks.restore(answer?.tracks)
+        answer?.positionSec?.takeIf { wantsPlace }
     }
     val info = async {
         if (mode.playInfo) runCatching { api.playInfo(itemId, caps = caps.ifEmpty { null }) }.getOrNull() else extra?.info
@@ -595,6 +609,7 @@ private class AskedSurface {
 @Composable
 private fun IosPlaybackSurface(
     state: IosPlayState,
+    picks: HeldPicks,
     /** Where and how it stood before a start took its place. */
     again: Stands?,
     /** Whether it may not play yet: a start of another device loads it. */
@@ -624,7 +639,7 @@ private fun IosPlaybackSurface(
 ) {
     val container = LocalAppContainer.current
     val settings by container.playbackSettings.current.collectAsState(initial = AppSettings())
-    val c = remember { IosPlaybackController(state, container, openedFor, onSwitchItem, session, again, held) }
+    val c = remember { IosPlaybackController(state, container, openedFor, onSwitchItem, session, again, held, picks) }
 
     DisposableEffect(c) {
         c.onPlays = onPlays
@@ -817,6 +832,10 @@ private fun IosPlaybackSurface(
             override fun audio(track: String) = c.selectAudioTrack(track)
 
             override fun subtitles(track: String?) = c.selectSubtitleTrack(track)
+
+            override fun startAudio(track: String) = c.selectAudioTrack(track, viewers = false)
+
+            override fun startSubtitles(track: String?) = c.selectSubtitleTrack(track, viewers = false)
 
             override fun volume(level: Int?, muted: Boolean?) {
                 level?.let { c.setVolume(it / 100f) }

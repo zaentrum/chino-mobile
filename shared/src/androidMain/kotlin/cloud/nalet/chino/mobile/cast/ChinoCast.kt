@@ -14,7 +14,10 @@ import cloud.nalet.chino.mobile.currentTimeMillis
 import cloud.nalet.chino.mobile.data.AppContainer
 import cloud.nalet.chino.mobile.data.api.ApiStatusException
 import cloud.nalet.chino.mobile.data.api.PlayInfo
+import cloud.nalet.chino.mobile.data.api.AudioPick
 import cloud.nalet.chino.mobile.data.api.ProgressBody
+import cloud.nalet.chino.mobile.data.api.SubtitlePick
+import cloud.nalet.chino.mobile.data.api.TrackPicks
 import cloud.nalet.chino.mobile.data.api.SidecarSubtitle
 import cloud.nalet.chino.mobile.data.api.TrackInfo
 import cloud.nalet.chino.mobile.data.api.callAccountOr
@@ -677,6 +680,7 @@ internal object ChinoCast {
         _failure.value = null
         failing = false
         recoveryLoad = null
+        if (input.extraId == null) reporter.starts(input.itemId, input.picks)
         val result = busyWith {
             ensureService()
             try {
@@ -1257,8 +1261,11 @@ internal object ChinoCast {
                 restart = true,
             )
         }
-        val input = inputOf(c, itemId)
-        val saved = if (positionMs == null) orNothing { resumeSecOf(c.chinoApi.getProgress(itemId)) } else null
+        // The title's kept picks, with its saved place or wherever a request
+        // starts it (change 11.C56).
+        val answer = orNothing { c.chinoApi.getProgress(itemId) }
+        val input = inputOf(c, itemId, answer?.tracks)
+        val saved = if (positionMs == null) answer?.let(::resumeSecOf) else null
         val length = (input.durationMs ?: 0L) / 1000.0
         val resume = ResumeInput(savedSec = saved, durationSec = length)
         return input.copy(
@@ -1271,7 +1278,7 @@ internal object ChinoCast {
     }
 
     /** [itemId] as the phone casts a title from its head ([load]). */
-    private suspend fun inputOf(c: AppContainer, itemId: String): CastMediaInput {
+    private suspend fun inputOf(c: AppContainer, itemId: String, picks: TrackPicks? = null): CastMediaInput {
         val base = c.config.apiBaseUrl.trimEnd('/')
         val item = c.chinoApi.getItem(itemId)
         val info = orNothing { c.chinoApi.playInfo(itemId, caps = RECEIVER_CAPS) }
@@ -1292,7 +1299,7 @@ internal object ChinoCast {
             subtitleStart = start.subtitle,
             writesProgress = true,
             restart = start.restart,
-        )
+        ).withKeptPicks(picks, info?.audioTracks.orEmpty())
     }
 
     /** What is kept of the title [tag] names, where its cast is one of the
@@ -1303,7 +1310,7 @@ internal object ChinoCast {
 
     private fun seenTracks(tag: CastTag): CastTracksSeen {
         val of = kept(tag)
-        return CastTracksSeen(tvTracks(), Tv.activeTrackIds(), of?.master, of?.masterUrl, of?.sidecars)
+        return CastTracksSeen(tvTracks(), Tv.activeTrackIds(), of?.master, of?.masterUrl, of?.sidecars, of?.audioTracks.orEmpty())
     }
 
     /** What the TV is meant to do with what it plays: play or wait. */
@@ -1415,6 +1422,8 @@ internal object ChinoCast {
         }
 
         override fun placeMs(status: RemoteMediaStatus) = reporter.placeMs(status.tag?.load, status.positionMs)
+
+        override fun picked(itemId: String, audio: AudioPick?, subtitle: SubtitlePick?) = reporter.picked(itemId, audio, subtitle)
 
         override fun handOver(atMs: Long) {
             reporter.letGo(atMs)

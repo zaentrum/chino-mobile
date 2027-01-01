@@ -139,6 +139,8 @@ import cloud.nalet.chino.mobile.data.downloads.DeviceKind
 import cloud.nalet.chino.mobile.data.play.PLAY_OPEN_LIMIT_MS
 import cloud.nalet.chino.mobile.ui.downloads.LocalDeviceKind
 import cloud.nalet.chino.mobile.data.devices.AskedControls
+import cloud.nalet.chino.mobile.data.api.AudioPick
+import cloud.nalet.chino.mobile.data.api.SubtitlePick
 import cloud.nalet.chino.mobile.data.devices.AskedPlayer
 import cloud.nalet.chino.mobile.data.devices.SAVE_WAIT_MS
 import cloud.nalet.chino.mobile.data.devices.Stands
@@ -258,7 +260,9 @@ actual class PlayerScreen actual constructor(
 
     internal actual var ordered: Boolean = false
 
-    internal actual fun anew() = PlayerScreen(itemId, fromStart, resumeSec, extraId)
+    internal actual fun anew() = PlayerScreen(itemId, fromStart, resumeSec, extraId).also { it.followsSettings = followsSettings }
+
+    internal actual var followsSettings: Boolean = false
 
     @Composable
     actual override fun Content() {
@@ -376,6 +380,11 @@ actual class PlayerScreen actual constructor(
         // answers 404 (at the load, or once playing).
         var notAvailable: ExtraPlayback.NotAvailable? by remember { mutableStateOf(null) }
         val appContext = LocalContext.current.applicationContext
+        // The picks this play holds, over every load of it (change 11.C56),
+        // and whether it starts by the title's kept ones.
+        val picks = remember(itemId) { HeldPicks() }
+        val readPicks = extraId == null && readsPicks(followsSettings, resumeSec, opened = opening != null)
+
         LaunchedEffect(itemId, fromStart, resumeSec, extraId, attempt) {
             ready = null
             stop = null
@@ -417,7 +426,7 @@ actual class PlayerScreen actual constructor(
                     // stream asks them: a download's menu has the shape it
                     // has online.
                     val languagesAsk = async { subtitleLanguagesForDownload(container) }
-                    val local = cloud.nalet.chino.mobile.downloads.downloadedSession(appContext, container, itemId, fromStart, resumeSec, castFailed = playsHere)
+                    val local = cloud.nalet.chino.mobile.downloads.downloadedSession(appContext, container, itemId, fromStart, resumeSec, castFailed = playsHere, readPicks = readPicks)
                     // Played from the phone, or not at all: no session, and
                     // one handed on ends here. One started for another device
                     // has one, so that the others see and steer it.
@@ -428,6 +437,7 @@ actual class PlayerScreen actual constructor(
                     }
                     when (local) {
                         is cloud.nalet.chino.mobile.downloads.LocalPlay.Ready -> {
+                            picks.restore(local.session.picks)
                             val languages = languagesAsk.await()
                             ready = opened(downloadedPlayState(local.session, itemId, base, caps, playChoice, container.playSettings(playChoice), languages))
                             // A device is connected, and the server can't be
@@ -482,7 +492,8 @@ actual class PlayerScreen actual constructor(
                 // in turn each took the client's 10 s read timeout - 20 s
                 // before the player was built.
                 val savedAsk = async {
-                    if (!playerMode.progress || fromStart || handoff) {
+                    val wantsPlace = !(fromStart || handoff)
+                    if (!playerMode.progress || !(wantsPlace || readPicks)) {
                         null
                     } else {
                         // A title of the phone's played on it without the
@@ -490,12 +501,22 @@ actual class PlayerScreen actual constructor(
                         // its newer position first, else starts from it
                         // (savedPositionToStream). A finished title has no
                         // resume point (resumeSecOf).
-                        savedPositionToStream(
+                        val place = savedPositionToStream(
                             hasUnsent = { container.progressSync.hasUnsent(itemId) },
                             flush = { container.progressSync.flush() },
-                            lastPlayedSec = { container.progressSync.lastPlayedSec(itemId) },
-                            serverSec = { runCatching { resumeSecOf(container.chinoApi.getProgress(itemId)) }.getOrNull() },
+                            lastPlayedSec = {
+                                if (readPicks) picks.restore(container.progressSync.lastPlayedPicks(itemId))
+                                container.progressSync.lastPlayedSec(itemId)
+                            },
+                            serverSec = {
+                                runCatching {
+                                    val answer = container.chinoApi.getProgress(itemId)
+                                    if (readPicks) picks.restore(answer.tracks)
+                                    resumeSecOf(answer)
+                                }.getOrNull()
+                            },
                         )
+                        place.takeIf { wantsPlace }
                     }
                 }
                 val infoAsk = async {
@@ -663,7 +684,7 @@ actual class PlayerScreen actual constructor(
                 // built, so it never starts here.
                 if (castTakes()) {
                     play.end()
-                    castStart = castAtOpening(startMs, settings, firstAudio, fromStart)
+                    castStart = castAtOpening(startMs, settings, firstAudio, fromStart, picks.held, info?.audioTracks.orEmpty(), sidecarSubs)
                 }
                 // The scrub previews once the player is up, not before it: a
                 // title's thumbnails.vtt can take chino-stream many seconds
@@ -684,12 +705,13 @@ actual class PlayerScreen actual constructor(
                 // proxy in front of it says it is down (502-504): it plays
                 // here, from its download, and says why.
                 val here = if (extraId == null && castTakes() && cloud.nalet.chino.mobile.cast.serverDidNotAnswer(e)) {
-                    cloud.nalet.chino.mobile.downloads.downloadedSession(appContext, container, itemId, fromStart, resumeSec, castFailed = true)
+                    cloud.nalet.chino.mobile.downloads.downloadedSession(appContext, container, itemId, fromStart, resumeSec, castFailed = true, readPicks = readPicks)
                         as? cloud.nalet.chino.mobile.downloads.LocalPlay.Ready
                 } else {
                     null
                 }
                 if (here != null) {
+                    picks.restore(here.session.picks)
                     container.serverReach.report(answered = false)
                     ready = downloadedPlayState(here.session, itemId, container.config.apiBaseUrl.trimEnd('/'), CodecCaps.queryParam(appContext), playChoice, container.playSettings(playChoice), container.subtitleLanguages.current)
                     container.toasts.tryEmit(Toast(playingHereToast(device), ToastKind.Information))
@@ -904,7 +926,9 @@ actual class PlayerScreen actual constructor(
                         scope.launch {
                             val here = cloud.nalet.chino.mobile.downloads.downloadedSession(
                                 appContext, container, itemId, fromStart = false, resumeSec = (again.startMs / 1000L).toInt(), castFailed = true,
+                                readPicks = readPicks,
                             ) as? cloud.nalet.chino.mobile.downloads.LocalPlay.Ready
+                            picks.restore(here?.session?.picks)
                             ready = if (here != null) {
                                 if (serverDown) {
                                     ChinoCast.dismissFailure()
@@ -936,6 +960,7 @@ actual class PlayerScreen actual constructor(
             )
             else -> PlaybackSurface(
                 state = ready!!,
+                picks = picks,
                 held = { opening?.held == true },
                 session = session,
                 itemId = itemId,
@@ -962,6 +987,7 @@ actual class PlayerScreen actual constructor(
                             it.startedFrom = stand.passOn()
                             // One visit, one session: the episode is named in it.
                             it.handedSession = play.handOn()
+                            it.followsSettings = true
                             if (playsHere) it.opening = PlayerOpening(playsHere = true)
                         },
                     )
@@ -1539,6 +1565,8 @@ private class AskedSurface {
 @Composable
 private fun PlaybackSurface(
     state: PlayState,
+    /** The picks this play holds, which each save carries (change 11.C56). */
+    picks: HeldPicks,
     /** Whether it may not play yet: a start of another device loads it. */
     held: () -> Boolean,
     /** The play session it streams in: it signs each link as it is asked
@@ -1624,7 +1652,7 @@ private fun PlaybackSurface(
         // be reached (ProgressSync); nothing once another account than the
         // one it opened for is signed in - the dispose after a sign-out too.
         val playedIn = (session?.state?.value as? SessionState.Open)?.id
-        return container.progressSync.save(itemId, pos, durationSec = (durMs / 1000L).toInt(), openedFor = account, session = playedIn)
+        return container.progressSync.save(itemId, pos, durationSec = (durMs / 1000L).toInt(), openedFor = account, session = playedIn, tracks = picks.held)
     }
 
     fun saveProgress(p: ExoPlayer) {
@@ -1848,6 +1876,7 @@ private fun PlaybackSurface(
     var pickedAudio by remember { mutableStateOf<String?>(null) }
     DisposableEffect(player) {
         var audioSet = false
+        var audioPreferred = false
         var subtitlesSet = false
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(p: Boolean) {
@@ -1898,12 +1927,35 @@ private fun PlaybackSurface(
                 if (t.isEmpty) return
                 // Once per player: the viewer's audio pick, if they made one;
                 // the subtitle waits for the tracks it brings.
+                // Else the title's kept one (change 11.C56), by its language
+                // and kind: asked for by its language first, so the output
+                // rule takes its 5.1 or its stereo version.
                 if (!audioSet) {
-                    audioSet = true
-                    val pick = pickedAudio?.let { name -> audioTracks.firstOrNull { it.name == name && it.playable && !it.selected } }
-                    if (pick != null) {
-                        applyAudioSelection(player, pick)
-                        return
+                    val kept = picks.held?.audio
+                    if (pickedAudio != null) {
+                        audioSet = true
+                        val pick = audioTracks.firstOrNull { it.name == pickedAudio && it.playable && !it.selected }
+                        if (pick != null) {
+                            applyAudioSelection(player, pick)
+                            return
+                        }
+                    } else if (kept != null && audioTracks.isNotEmpty()) {
+                        val candidates = pickedAudioTracks(audioTracks.filter { it.playable }, kept, { it.language }, { it.commentary }, { it.described })
+                        when (val step = audioStep(candidates, audioTracks.firstOrNull { it.selected }, kept, { it.language }, mayPrefer = !audioPreferred)) {
+                            is AudioStep.Prefer -> {
+                                audioPreferred = true
+                                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                    .setPreferredAudioLanguage(step.language)
+                                    .build()
+                                return
+                            }
+                            is AudioStep.Select -> {
+                                audioSet = true
+                                applyAudioSelection(player, step.track)
+                                return
+                            }
+                            AudioStep.Keep -> audioSet = true
+                        }
                     }
                 }
                 // The player's listed subtitle for the audio playing
@@ -1915,6 +1967,17 @@ private fun PlaybackSurface(
                 // language, text before PGS.
                 val audioLang = playingAudioLanguage(audioTracks, state.firstAudioLang)
                 val menu = subtitleMenuOf(subtitleTracks, state.subtitlePref, state.audioPref, state.serverSubtitleLanguages)
+                // The title's kept subtitle, or its Off, is the viewer's
+                // (change 11.C56).
+                subtitleSession.restorePick(
+                    picks.held?.subtitle,
+                    menu.top + menu.more,
+                    id = { it.key },
+                    tag = { it.tag.ifEmpty { it.language.orEmpty() } },
+                    sdh = { it.sdh },
+                    forced = { it.forced },
+                    commentary = { saysCommentary(it.title) },
+                )
                 if (subtitleSession.playerDecides(audioLang)) {
                     // Among the menu's tracks, in its order: a language's
                     // plain track first, the file's own before a sidecar.
@@ -2261,6 +2324,7 @@ private fun PlaybackSurface(
                 // The phone says where: the TV continues from here, even
                 // where it played this title for this phone before.
                 restart = true,
+                picks = picks.held,
             )
             player.pause()
             onCastStart(handoff)
@@ -2340,17 +2404,30 @@ private fun PlaybackSurface(
         player.volume = volume
     }
 
-    fun selectAudio(track: AudioTrack) {
+    // [viewers]: picked in this play, so held and saved at once - not one a
+    // start brought along.
+    fun selectAudio(track: AudioTrack, viewers: Boolean = true) {
         if (track.playable) {
             pickedAudio = track.name
             applyAudioSelection(player, track)
+            if (viewers) {
+                picks.picked(AudioPick(pickLanguage(track.language), track.commentary, track.described))
+                saveProgress(player)
+            }
         }
     }
 
     // The viewer's from now on: a track stays on whatever the audio, an Off
     // stays off.
-    fun selectSubtitle(track: SubtitleTrack?) {
+    fun selectSubtitle(track: SubtitleTrack?, viewers: Boolean = true) {
         subtitleSession.viewerPicks(track?.key)
+        if (viewers) {
+            picks.picked(
+                track?.let { subtitlePickOf(it.tag.ifEmpty { it.language.orEmpty() }, it.sdh, it.forced, saysCommentary(it.title)) }
+                    ?: SubtitlePick(PICKED_OFF),
+            )
+            saveProgress(player)
+        }
         // "off" leaves the foreign-language parts on.
         val on = subtitleKeyOn(
             subtitleSession,
@@ -2622,20 +2699,28 @@ private fun PlaybackSurface(
 
         override fun tracksKnown() = !player.currentTracks.isEmpty
 
-        override fun audio(track: String): Boolean {
+        override fun audio(track: String) = audioNamed(track, viewers = true)
+
+        override fun startAudio(track: String) = audioNamed(track, viewers = false)
+
+        fun audioNamed(track: String, viewers: Boolean): Boolean {
             val found = audioTracks.firstOrNull { it.playable && audioName(it) == track } ?: return false
-            selectAudio(found)
+            selectAudio(found, viewers)
             return true
         }
 
-        override fun subtitles(track: String?): Boolean {
+        override fun subtitles(track: String?) = subtitlesNamed(track, viewers = true)
+
+        override fun startSubtitles(track: String?) = subtitlesNamed(track, viewers = false)
+
+        fun subtitlesNamed(track: String?, viewers: Boolean): Boolean {
             if (track == null) {
-                selectSubtitle(null)
+                selectSubtitle(null, viewers)
                 return true
             }
             val menu = subtitleMenuOf(subtitleTracks, state.subtitlePref, state.audioPref, state.serverSubtitleLanguages)
             val found = (menu.top + menu.more).firstOrNull { subtitleName(it) == track } ?: return false
-            selectSubtitle(found)
+            selectSubtitle(found, viewers)
             return true
         }
 
@@ -3112,6 +3197,7 @@ private fun CastStarting(
             subtitleStart = handoff.subtitle,
             writesProgress = state.writable,
             restart = handoff.restart,
+            picks = handoff.picks,
         )
         // Played here from its download: the TV gets it from the server as a
         // streamed title, never a file of the phone's.

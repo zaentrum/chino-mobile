@@ -1,17 +1,26 @@
 package cloud.nalet.chino.mobile.cast
 
+import cloud.nalet.chino.mobile.data.api.AudioPick
 import cloud.nalet.chino.mobile.data.api.SidecarSubtitle
+import cloud.nalet.chino.mobile.data.api.SubtitlePick
+import cloud.nalet.chino.mobile.data.api.TrackInfo
 import cloud.nalet.chino.mobile.data.play.PlayerShows
 import cloud.nalet.chino.mobile.data.play.Shown
 import cloud.nalet.chino.mobile.ui.player.HlsMaster
 import cloud.nalet.chino.mobile.ui.player.MasterSubtitle
+import cloud.nalet.chino.mobile.ui.player.PICKED_OFF
 import cloud.nalet.chino.mobile.ui.player.SubtitleKind
+import cloud.nalet.chino.mobile.ui.player.displayName
 import cloud.nalet.chino.mobile.ui.player.isSdhSubtitle
 import cloud.nalet.chino.mobile.ui.player.languageTag
+import cloud.nalet.chino.mobile.ui.player.pickLanguage
 import cloud.nalet.chino.mobile.ui.player.sameSubtitleKey
+import cloud.nalet.chino.mobile.ui.player.saysCommentary
 import cloud.nalet.chino.mobile.ui.player.sidecarForced
 import cloud.nalet.chino.mobile.ui.player.sidecarSubtitleName
 import cloud.nalet.chino.mobile.ui.player.subtitleKind
+import cloud.nalet.chino.mobile.ui.player.subtitleLanguage
+import cloud.nalet.chino.mobile.ui.player.subtitlePickOf
 import kotlin.math.roundToInt
 
 /*
@@ -31,6 +40,9 @@ internal class CastTracksSeen(
     val master: HlsMaster?,
     val masterUrl: String?,
     val sidecars: List<SidecarSubtitle>?,
+    /** The title's audio tracks as /play/info describes them, empty while they
+     *  were not read: a track's kind. */
+    val audio: List<TrackInfo> = emptyList(),
 )
 
 /** The folder of a rendition's playlist, [uri] as the master at [master]
@@ -138,6 +150,32 @@ internal fun castSubtitleIds(seen: CastTracksSeen, name: String?): List<Long>? {
     if (name == null) return rest
     val wanted = text.firstOrNull { !it.forced && it.isCalled(name, seen) } ?: return null
     return rest + wanted.id
+}
+
+/** The pick of the audio asked for by [name] (change 11.C56); null where
+ *  the TV has none of that name or its kind can't be told. */
+internal fun castAudioPick(seen: CastTracksSeen, name: String): AudioPick? {
+    val track = seen.tracks.firstOrNull { it.type == TvTrackType.Audio && it.isCalled(name, seen) } ?: return null
+    val folder = castTrackName(track, seen)
+    val info = seen.audio.firstOrNull { folder != null && (it.rendition == folder || it.surround?.rendition == folder) }
+        ?: seen.audio.singleOrNull { track.name != null && it.displayName == track.name }
+        ?: return null
+    return AudioPick(pickLanguage(track.language ?: info.language), info.commentary, info.described)
+}
+
+/** The pick of the subtitle asked for by [name], null: off; null where the TV
+ *  has none of that name. */
+internal fun castSubtitlePick(seen: CastTracksSeen, name: String?): SubtitlePick? {
+    if (name == null) return SubtitlePick(PICKED_OFF)
+    val track = seen.tracks.firstOrNull { it.type == TvTrackType.Text && !it.forced && it.isCalled(name, seen) } ?: return null
+    val sidecar = track.sidecarId?.let { id -> seen.sidecars?.firstOrNull { it.id == id } }
+    val title = sidecar?.label ?: track.name
+    return subtitlePickOf(
+        subtitleLanguage(sidecar?.lang ?: track.language, title),
+        sdh = track.sdh || isSdhSubtitle(title),
+        forced = false,
+        commentary = saysCommentary(title),
+    )
 }
 
 /** What the cast's beats tell the person's other devices. [volume]: the TV's

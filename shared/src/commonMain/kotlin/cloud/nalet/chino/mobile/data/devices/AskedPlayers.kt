@@ -70,6 +70,12 @@ interface AskedControls {
      *  name. */
     fun subtitles(track: String?): Boolean
 
+    /** [audio] and [subtitles] for the tracks a start brought along: shown,
+     *  but no pick of the viewer's in this play (change 11.C56). */
+    fun startAudio(track: String): Boolean = audio(track)
+
+    fun startSubtitles(track: String?): Boolean = subtitles(track)
+
     /** The level (0 to 100) and whether it is mute. */
     fun volume(level: Int?, muted: Boolean?)
 
